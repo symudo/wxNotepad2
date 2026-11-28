@@ -1,8 +1,9 @@
-﻿#include "MongooseServer.h"
-#include "pch.h"
+﻿#include "pch.h"
+#include "MongooseServer.h"
 #include "events.h"
 #include "mainFrame.h"
 #include "App.h"
+#include <algorithm>
 MongooseServer::MongooseServer(MainFrame* mainFrame) :m_mainFrame(mainFrame) {
 }
 
@@ -27,9 +28,18 @@ bool MongooseServer::Start(int port, const wxString& html) {
     m_host_127 = "127.0.0.1:" + std::to_string(m_port);
     m_host_local = "localhost:" + std::to_string(m_port);
 
-    m_thread = std::thread(&MongooseServer::Run, this, m_host_127);
+    std::promise<bool> startPromise;
+    std::future<bool> startFuture = startPromise.get_future();
+    m_thread = std::thread(&MongooseServer::Run, this, m_host_127, std::move(startPromise));
 
-    return true;
+    bool started = startFuture.get();
+    if (!started) {
+        m_running = false;
+        if (m_thread.joinable()) {
+            m_thread.join();
+        }
+    }
+    return started;
 }
 
 void MongooseServer::Stop() {
@@ -48,7 +58,7 @@ void MongooseServer::Stop() {
     }
 }
 
-void MongooseServer::Run(std::string address) {
+void MongooseServer::Run(std::string address, std::promise<bool> startPromise) {
     mg_mgr_init(&m_mgr);
     //尝试监听
     struct mg_connection* fn_conn = mg_http_listen(&m_mgr, address.c_str(), EventHandler, this);
@@ -56,8 +66,10 @@ void MongooseServer::Run(std::string address) {
     if (fn_conn == NULL) {
         m_running = false;
         mg_mgr_free(&m_mgr);
+        startPromise.set_value(false);
         return;
     }
+    startPromise.set_value(true);
 
     while (m_running) {
         mg_mgr_poll(&m_mgr, 100); // 每 100 毫秒检查一次网络事件
@@ -69,16 +81,21 @@ void MongooseServer::Run(std::string address) {
         }
 
         for (const auto& res : toSend) {
-            std::lock_guard<std::mutex> lock(m_sessionMutex);
-            // 根据 ID 找连接
-            auto it = m_sessions.find(res.requestId);
-            if (it != m_sessions.end()) {
-                struct mg_connection* c = it->second;
+            struct mg_connection* c = nullptr;
+            {
+                std::lock_guard<std::mutex> lock(m_sessionMutex);
+                // 根据 ID 找连接并在持锁区内移除，避免持锁调 mg_http_reply 触发 MG_EV_ERROR 重入死锁
+                auto it = m_sessions.find(res.requestId);
+                if (it != m_sessions.end()) {
+                    c = it->second;
+                    m_sessions.erase(it);
+                }
+            }
+            if (c) {
                 mg_http_reply(c, 200,
                     "Content-Type: application/json; charset=utf-8\r\n"
                     "Access-Control-Allow-Origin: *\r\n",
                     "%s", res.jsonData.c_str());
-                m_sessions.erase(it);
             }
         }
     }
@@ -117,13 +134,16 @@ void MongooseServer::EventHandler(struct mg_connection* c, int ev, void* ev_data
                 "");
             return;
         }
-        //验证 Token（全局变量验证）
+        //验证 Token（拒绝空 Token）
         struct mg_str* tokenHeader = mg_http_get_header(hm, "X-Notepad-Token");
         bool isTokenValid = false;
-        if (tokenHeader != NULL) {
-            wxString receivedToken = wxString::FromUTF8(tokenHeader->buf, tokenHeader->len);
-            if (receivedToken == GetMyAppInstance()->GetToken()) {
-                isTokenValid = true;
+        if (tokenHeader != NULL && tokenHeader->len > 0) {
+            wxString expectedToken = GetMyAppInstance()->GetToken();
+            if (!expectedToken.IsEmpty()) {
+                wxString receivedToken = wxString::FromUTF8(tokenHeader->buf, tokenHeader->len);
+                if (receivedToken == expectedToken) {
+                    isTokenValid = true;
+                }
             }
         }
 
@@ -152,12 +172,20 @@ void MongooseServer::EventHandler(struct mg_connection* c, int ev, void* ev_data
             // 仅处理 /api 路径的 POST 请求
 
             char action[32] = { 0 };
-            // 如果 POST 请求中没有 action 参数，也视为无效请求
+            // 如果 POST 请求中没有 action 参数，返回在线状态供油猴脚本探测
             if (mg_http_get_var(&hm->query, "action", action, sizeof(action)) <= 0) {
                 mg_http_reply(c, 200,
                     "Content-Type: application/json\r\n"
                     "Access-Control-Allow-Origin: *\r\n",
                     "{\"status\":\"online\"}");
+                break;
+            }
+
+            if (!self->m_mainFrame || !self->m_running) {
+                mg_http_reply(c, 503,
+                    "Content-Type: application/json\r\n"
+                    "Access-Control-Allow-Origin: *\r\n",
+                    "{\"status\":\"error\",\"message\":\"Service Unavailable\"}");
                 break;
             }
 
@@ -167,35 +195,32 @@ void MongooseServer::EventHandler(struct mg_connection* c, int ev, void* ev_data
                 std::lock_guard<std::mutex> lock(self->m_sessionMutex);
                 rid = self->m_nextRequestId++;
                 self->m_sessions[rid] = c;
-                *(uint64_t*)&c->data[0] = rid;
             }
 
-            // 封装纯数据任务
-            auto task = new NoteTask();
-            task->requestId = rid;
-            task->action = wxString::FromUTF8(action);
+            // 按值封装纯数据任务（避免裸指针队列丢弃泄漏），并按 query 长度动态分配缓冲避免 4096 截断
+            NoteTask task;
+            task.requestId = rid;
+            task.action = wxString::FromUTF8(action);
 
-            char buf[4096] = { 0 };
-            if (mg_http_get_var(&hm->query, "url", buf, sizeof(buf)) > 0) {
-                task->url = wxString::FromUTF8(buf);
+            std::vector<char> varBuf(hm->query.len + 1, '\0');
+            int urlLen = mg_http_get_var(&hm->query, "url", varBuf.data(), varBuf.size());
+            if (urlLen > 0) {
+                task.url = wxString::FromUTF8(varBuf.data(), static_cast<size_t>(urlLen));
             }
 
-            memset(buf, 0, sizeof(buf));
-            if (mg_http_get_var(&hm->query, "title", buf, sizeof(buf)) > 0) {
-                task->title = wxString::FromUTF8(buf);
+            std::fill(varBuf.begin(), varBuf.end(), '\0');
+            int titleLen = mg_http_get_var(&hm->query, "title", varBuf.data(), varBuf.size());
+            if (titleLen > 0) {
+                task.title = wxString::FromUTF8(varBuf.data(), static_cast<size_t>(titleLen));
             }
 
             if (hm->body.len > 0) {
-                task->content = wxString::FromUTF8(hm->body.buf, hm->body.len);
+                task.content = wxString::FromUTF8(hm->body.buf, hm->body.len);
             }
 
-            if (self->m_mainFrame && self->m_running) {
-                wxThreadEvent* evt = new wxThreadEvent(wxEVT_THREAD, EVT_HTTP_REQUEST);
-                evt->SetPayload(task);
-                wxQueueEvent(self->m_mainFrame, evt);
-            } else {
-                delete task;
-            }
+            wxThreadEvent* evt = new wxThreadEvent(wxEVT_THREAD, EVT_HTTP_REQUEST);
+            evt->SetPayload<NoteTask>(task);
+            wxQueueEvent(self->m_mainFrame, evt);
         } else {
             mg_http_reply(c, 405, "Access-Control-Allow-Origin: *\r\n", "Method Not Allowed");
         }
@@ -206,10 +231,14 @@ void MongooseServer::EventHandler(struct mg_connection* c, int ev, void* ev_data
     case MG_EV_CLOSE:
     case MG_EV_ERROR:
     {
-        uint64_t rid = *(uint64_t*)&c->data[0];
-        if (rid > 0) {
-            std::lock_guard<std::mutex> lock(self->m_sessionMutex);
-            self->m_sessions.erase(rid);
+        // 遍历清理该连接关联的全部未完成请求，防止 Keep-Alive 多请求覆盖导致残留悬空连接指针 UAF
+        std::lock_guard<std::mutex> lock(self->m_sessionMutex);
+        for (auto it = self->m_sessions.begin(); it != self->m_sessions.end(); ) {
+            if (it->second == c) {
+                it = self->m_sessions.erase(it);
+            } else {
+                ++it;
+            }
         }
         break;
     }

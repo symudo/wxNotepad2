@@ -8,6 +8,7 @@
 #endif
 #include "wx/splitter.h"  
 #include "wx/simplebook.h"  
+#include <wx/webrequest.h>
 #include "MySTC.h"
 
 class MyTreeCtrl;
@@ -41,7 +42,7 @@ public:
     int GetCurrentSimplebookPageID() { return m_simplebook->GetSelection(); }
     void FreezeSplitter()const { m_splitter->Freeze(); }
     void ThawSplitter()const { m_splitter->Thaw(); }
-    void RestartServer();
+    bool RestartServer();
 
     MySTC* m_scintilla;
     MyCardViewPanel* m_cardViewPanel;
@@ -227,10 +228,12 @@ private:
     bool m_PinToTop = false;
     bool m_enableNetServer = false;
     bool m_treeVisible = true;
+    bool m_exiting = false;
     int m_savedSplitterPos = 400;
     int m_currentNoteID = -1;
     int m_autoSaveDelayMs = 1000;
     wxTimer m_autoSaveTimer;
+    wxWebRequest m_updateRequest;
     HWND m_hMainFrame;
     MongooseServer* m_server;
 
@@ -245,10 +248,10 @@ private:
     void CreateMyToolBar();
     void InitUI();
     void InitBind();
-    void StartServer();
+    bool StartServer();
 
     void OnQuit(wxCommandEvent& event);
-    void PersistStateBeforeExit();
+    bool PersistStateBeforeExit(bool closeDialogs = true);
     void OnAbout(wxCommandEvent& event);
     void OnClose(wxCloseEvent& event);
     void OnSaveNote(wxCommandEvent& event);

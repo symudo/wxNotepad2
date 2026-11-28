@@ -10,7 +10,7 @@
 
 MyCard::MyCard(wxWindow* parent, const CardData& data, wxWindowID id)
     : wxPanel(parent, id, wxDefaultPosition, wxDefaultSize, wxBORDER_SIMPLE | wxFULL_REPAINT_ON_RESIZE),
-    Id(data.id), noteId(data.noteId), m_treeItemId(data.treeItemId){
+    Id(data.id), noteId(data.noteId), m_treeItemId(data.treeItemId), m_rawContentPreview(data.contentPreview){
     SetDoubleBuffered(true);
 
     wxColour bgColor;       // 主面板背景
@@ -44,12 +44,13 @@ MyCard::MyCard(wxWindow* parent, const CardData& data, wxWindowID id)
     if (data.type == 0){
         iconBitmap = icon_folder.GetBitmap(wxDefaultSize);
     } else{
-        iconBitmap = icon_note.GetBitmap(wxDefaultSize);;
+        iconBitmap = icon_note.GetBitmap(wxDefaultSize);
     }
     m_iconBitmap = new wxStaticBitmap(titleBar, wxID_ANY, iconBitmap);
     titleSizer->Add(m_iconBitmap, 0, wxALIGN_CENTER_VERTICAL | wxALL, 2);
 
-    m_titleText = new wxStaticText(titleBar, wxID_ANY, data.name, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+    m_titleText = new wxStaticText(titleBar, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+    m_titleText->SetLabelText(data.name);
     m_titleText->SetForegroundColour(primaryTextColor);
     wxFont titleFont = GetFont();
     titleFont.SetPointSize(titleFont.GetPointSize() + 5);
@@ -61,13 +62,15 @@ MyCard::MyCard(wxWindow* parent, const CardData& data, wxWindowID id)
 
     titleSizer->Add(m_titleText, 0, wxALIGN_CENTER_VERTICAL | wxALL, 0);
     titleSizer->AddSpacer(FromDIP(40));
-    m_infoText = new wxStaticText(titleBar, wxID_ANY, data.info, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+    m_infoText = new wxStaticText(titleBar, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+    m_infoText->SetLabelText(data.info);
     m_infoText->SetForegroundColour(secondaryTextColor);
     m_infoText->SetBackgroundColour(titleBgColor); // 继承背景色
     titleSizer->Add(m_infoText, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxLEFT, // 垂直居中
         5);
 
-    m_dateText = new wxStaticText(titleBar, wxID_ANY, data.date, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+    m_dateText = new wxStaticText(titleBar, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+    m_dateText->SetLabelText(data.date);
     m_dateText->SetForegroundColour(secondaryTextColor);
     m_dateText->SetBackgroundColour(titleBgColor); // 继承背景色
     titleSizer->Add(m_dateText, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxLEFT, 5);
@@ -80,11 +83,11 @@ MyCard::MyCard(wxWindow* parent, const CardData& data, wxWindowID id)
     mainSizer->Add(titleBar, 0, wxEXPAND);
 
     //内容预览文本
-    m_contentPreviewText = new wxStaticText(this, wxID_ANY, data.contentPreview, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END | wxALIGN_LEFT);
+    m_contentPreviewText = new wxStaticText(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END | wxALIGN_LEFT);
+    m_contentPreviewText->SetLabelText(m_rawContentPreview);
     m_contentPreviewText->SetForegroundColour(primaryTextColor);
     wxFont contentFont = GetFont();
     m_contentPreviewText->SetFont(contentFont);
-    m_contentPreviewText->Wrap(FromDIP(200));
     mainSizer->Add(m_contentPreviewText, 1, wxEXPAND | wxALL, 5);
 
     // 确保内容预览文本继承 MyCard 的背景色
@@ -118,6 +121,7 @@ void MyCard::UpdateContentWrap(int newParentWidth){
     int wrapWidth = cardWidth - (2 * border);
 
     if (wrapWidth > 0){
+        m_contentPreviewText->SetLabelText(m_rawContentPreview);
         m_contentPreviewText->Wrap(wrapWidth);
 
         // 重新布局 MyCard 自身 Sizer 以适应新的换行高度
@@ -128,7 +132,7 @@ void MyCard::UpdateContentWrap(int newParentWidth){
 void MyCard::OnLeftDClick(wxMouseEvent& event){
     event.StopPropagation();
     wxCommandEvent customEvent(EVT_CARD_LEFT_DCLICK, GetId());
-    customEvent.SetClientData(new wxTreeItemId(m_treeItemId));
+    customEvent.SetInt(Id);
     wxPostEvent(wxGetTopLevelParent(this), customEvent);
     //event.Skip();
 }
@@ -193,8 +197,16 @@ void MyCardViewPanel::LoadCards(const std::vector<CardData>& cards){
     if (cards.empty()){
         ShowEmptyMessage();
     } else{
+        int panelWidth = GetClientSize().GetWidth();
+        int maxWidth = panelWidth - FromDIP(5) * 2;
         for (const CardData& data : cards){
             MyCard* card = new MyCard(this, data, wxID_ANY);
+            if (panelWidth > FromDIP(20)){
+                card->UpdateContentWrap(panelWidth);
+                if (maxWidth > 0){
+                    card->SetMaxSize(wxSize(maxWidth, wxDefaultCoord));
+                }
+            }
             m_cardList.push_back(card);
             m_mainSizer->Add(card, 0, wxEXPAND | wxALL, FromDIP(5));
         }
@@ -230,13 +242,17 @@ void MyCardViewPanel::ApplyTheme(bool isDark, bool reloadCards) {
         ::SetWindowTheme(hwndPanel, isDark ? L"DarkMode_Explorer" : L"Explorer", NULL);
         ::SendMessageW(hwndPanel, WM_THEMECHANGED, 0, 0);
     }
-    SetBackgroundColour(isDark ? ThemeColours::DarkBgBase : ThemeColours::LightBgBase);
+    const wxColour bgColor = isDark ? ThemeColours::DarkBgBase : ThemeColours::LightBgBase;
+    SetBackgroundColour(bgColor);
     if (m_emptyMessageText) {
         m_emptyMessageText->SetForegroundColour(isDark ? ThemeColours::DarkTextSecondary : wxColour(128, 128, 128));
+        m_emptyMessageText->SetBackgroundColour(bgColor);
     }
     m_cachedIconColor.clear();
     if (reloadCards && !m_currentCards.empty()) {
         LoadCards(m_currentCards);
+    } else {
+        Refresh();
     }
 }
 

@@ -17,6 +17,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <random>
 #include <vector>
 #include <wx/settings.h>
 #include <wx/fileconf.h>
@@ -168,10 +169,12 @@ inline wxString CutStringForPreview(const wxString& str) {
         const wxString& line = lines[i];
         size_t lineLen = line.Length();
 
-        if (currentLen + lineLen + (lineCount > 0 ? 1 : 0) > MAX_PREVIEW_LEN - 3) {
-            size_t remaining = MAX_PREVIEW_LEN - 3 - currentLen - (lineCount > 0 ? 1 : 0);
-            if (remaining > 0) {
-                if (lineCount > 0) result += "\n";
+        const size_t sep = (lineCount > 0 ? 1 : 0);
+        const size_t limit = MAX_PREVIEW_LEN - 3;
+        if (currentLen + lineLen + sep > limit) {
+            if (currentLen + sep < limit) {
+                size_t remaining = limit - currentLen - sep;
+                if (sep > 0) result += "\n";
                 result += line.Left(remaining);
             }
             result += "...";
@@ -443,27 +446,50 @@ inline wxString SanitizeName(wxString str) {
 }
 
 inline wxString SanitizeAndGetUniqueName(const wxString& basePath, const wxString& originalName, bool isFolder) {
-    // 1. 清理文件名中的非法字符
-    // Windows 文件名不允许的特殊字符：\ / : * ? " < > |
-    wxString cleanedName = originalName;
+    // 1. 清理文件名中的控制字符与 Windows 非法字符：\ / : * ? " < > |
+    wxString cleanedName;
+    cleanedName.reserve(originalName.length());
+    for (size_t i = 0; i < originalName.length(); ++i) {
+        wxUniChar ch = originalName[i];
+        unsigned int code = ch.GetValue();
+        if (code < 0x20 || code == 0x7F) {
+            continue;
+        }
+        if (ch == L'\\' || ch == L'/' || ch == L':' || ch == L'*' ||
+            ch == L'?' || ch == L'"' || ch == L'<' || ch == L'>' || ch == L'|') {
+            cleanedName += L'_';
+        } else {
+            cleanedName += ch;
+        }
+    }
 
-    // 清理非法字符：使用下划线 '_' 替换
-    cleanedName.Replace("\\", "_");
-    cleanedName.Replace("/", "_");
-    cleanedName.Replace(":", "_");
-    cleanedName.Replace("*", "_");
-    cleanedName.Replace("?", "_");
-    cleanedName.Replace("\"", "_");
-    cleanedName.Replace("<", "_");
-    cleanedName.Replace(">", "_");
-    cleanedName.Replace("|", "_");
-
-    // 清理文件名首尾的空格和点
-    cleanedName.Trim(true).Trim(false);
+    // 清理文件名首尾空白及末尾的点
+    cleanedName.Trim(false);
+    while (!cleanedName.IsEmpty()) {
+        wxUniChar last = cleanedName.Last();
+        if (last == L' ' || last == L'\t' || last == L'.') {
+            cleanedName.RemoveLast();
+        } else {
+            break;
+        }
+    }
 
     // 如果清理后文件名为空，给一个默认名
     if (cleanedName.IsEmpty()) {
         cleanedName = L"未命名";
+    }
+
+    // 规避 Windows 保留设备名（CON/PRN/AUX/NUL/COM1-9/LPT1-9，含带扩展前缀如 CON.txt）
+    wxString baseStem = cleanedName;
+    int dotPos = baseStem.Find(L'.');
+    if (dotPos != wxNOT_FOUND) {
+        baseStem = baseStem.Left(dotPos);
+    }
+    wxString upperStem = baseStem.Upper();
+    if (upperStem == L"CON" || upperStem == L"PRN" || upperStem == L"AUX" || upperStem == L"NUL" ||
+        (upperStem.length() == 4 && (upperStem.StartsWith(L"COM") || upperStem.StartsWith(L"LPT")) &&
+         upperStem[3] >= L'1' && upperStem[3] <= L'9')) {
+        cleanedName += L"_";
     }
 
     // 2. 文件名去重
@@ -477,11 +503,9 @@ inline wxString SanitizeAndGetUniqueName(const wxString& basePath, const wxStrin
         // 注意：wxFileName 构造函数可以处理目录和文件名
         wxFileName checkFile(basePath, finalName, isFolder ? "" : "txt");
         if (isFolder) {
-            // **【修复】** 检查文件夹是否存在
-            exists = wxFileName::DirExists(checkFile.GetFullPath());
+            exists = wxFileName::DirExists(checkFile.GetFullPath()) || wxFileName::FileExists(checkFile.GetFullPath());
         } else {
-            // **【修复】** 检查文件是否存在
-            exists = wxFileName::FileExists(checkFile.GetFullPath());
+            exists = wxFileName::FileExists(checkFile.GetFullPath()) || wxFileName::DirExists(checkFile.GetFullPath());
         }
 
         if (exists) {
@@ -502,7 +526,20 @@ struct PathInfo {
     int depth;
     bool operator<(const PathInfo& other) const {
         if (this->fullpath != other.fullpath) {
-            return this->fullpath < other.fullpath;
+            // 按路径组件逐段比较：将路径分隔符视为最小序数，保证 dir 及其子孙严格连续排在 dir1/dir-2 之前
+            const size_t n1 = this->fullpath.length();
+            const size_t n2 = other.fullpath.length();
+            const size_t minLen = std::min(n1, n2);
+            for (size_t i = 0; i < minLen; ++i) {
+                wxUniChar c1 = this->fullpath[i];
+                wxUniChar c2 = other.fullpath[i];
+                int k1 = (c1 == L'\\' || c1 == L'/') ? -1 : static_cast<int>(c1.GetValue());
+                int k2 = (c2 == L'\\' || c2 == L'/') ? -1 : static_cast<int>(c2.GetValue());
+                if (k1 != k2) {
+                    return k1 < k2;
+                }
+            }
+            return n1 < n2;
         }
         return this->isDir > other.isDir;
     }
@@ -573,24 +610,30 @@ inline int ConvertWxFlagsToWinMods(int wxFlags) {
 }
 
 //将 wxAcceleratorEntry 的键码转换为 WinAPI 的 VK_XXX
-// 仅处理 F 键和字母
 inline int ConvertWxKeyToWinVK(int wxKey) {
-    // C++代码：处理 Fn 键
+    // 处理 Fn 键
     if (wxKey >= WXK_F1 && wxKey <= WXK_F12) {
-        // WXK_F1 通常是 340，VK_F1 是 0x70，它们不是直接对应的
-        // 但它们是顺序排列的，所以可以通过偏移量计算
         return VK_F1 + (wxKey - WXK_F1);
     }
 
-    // C++代码：处理字母键 (VK_A, VK_B 等与大写字母的 ASCII 码相同)
+    // 处理字母键 (VK_A..VK_Z 与大写 ASCII 相同)
     if (wxKey >= 'A' && wxKey <= 'Z') {
         return wxKey;
     }
+    if (wxKey >= 'a' && wxKey <= 'z') {
+        return wxKey - 'a' + 'A';
+    }
 
-    // C++代码：处理其他常用键，例如：
+    // 处理主键盘数字键 ('0'..'9' 与 VK 相同)
+    if (wxKey >= '0' && wxKey <= '9') {
+        return wxKey;
+    }
+
+    // 处理常用功能键
+    if (wxKey == WXK_SPACE) return VK_SPACE;
+    if (wxKey == WXK_TAB) return VK_TAB;
     if (wxKey == WXK_RETURN) return VK_RETURN;
     if (wxKey == WXK_ESCAPE) return VK_ESCAPE;
-    // TODO: 根据需要添加其他键的映射
 
     return 0; // 无法识别的键码返回 0
 }
@@ -670,7 +713,8 @@ inline wxString ValidateAndExtractColor(const wxString& full_color_str, const wx
         auto color_code = full_color_str.Mid(1, 6);
         bool is_valid_hex = true;
         for (int i = 0; i < 6; i++){
-            if (!std::isxdigit(color_code.GetChar(i))){
+            wxUniChar ch = color_code.GetChar(i);
+            if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))){
                 is_valid_hex = false;
                 break;
             }
@@ -680,6 +724,33 @@ inline wxString ValidateAndExtractColor(const wxString& full_color_str, const wx
         }
     }
     return default_color;
+}
+
+inline bool IsValidNetToken(const wxString& token) {
+    if (token.IsEmpty() || token.length() > 128) {
+        return false;
+    }
+    for (size_t i = 0; i < token.length(); ++i) {
+        wxUniChar ch = token[i];
+        if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+              (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline wxString GenerateRandomToken(size_t len = 24) {
+    if (len == 0) len = 24;
+    static constexpr char kChars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
+    std::random_device rd;
+    std::uniform_int_distribution<size_t> dist(0, sizeof(kChars) - 2);
+    std::string out;
+    out.reserve(len);
+    for (size_t i = 0; i < len; ++i) {
+        out.push_back(kChars[dist(rd)]);
+    }
+    return wxString::FromAscii(out.c_str());
 }
 
 inline int NormalizeAutoSaveDelayMs(long value){

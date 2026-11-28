@@ -13,8 +13,8 @@
 
 MyTreeCtrl::MyTreeCtrl(wxWindow* parent, MainFrame* mainFrame, wxWindowID id, const wxPoint& pos, const wxSize& size, long style)
     : wxTreeCtrl(parent, id, pos, size, style), m_mainFrame(mainFrame), m_imageListTreeCtrl(nullptr), m_isDragging(false), m_dropPosition(0){
-    Initialization();
     ApplyTheme(GetMyAppInstance()->GetDarkMode());
+    Initialization();
 }
 
 MyTreeCtrl::~MyTreeCtrl(){
@@ -103,8 +103,22 @@ void MyTreeCtrl::ShowRecent(){
 }
 
 void MyTreeCtrl::HideRecent(){
+    auto it = m_idToItem.find(RecentRootID);
+    if (it == m_idToItem.end() || !it->second.IsOk()){
+        m_idToData.erase(RecentRootID);
+        m_idToItem.erase(RecentRootID);
+        return;
+    }
+    wxTreeItemId recentRoot = it->second;
+    wxTreeItemId sel = GetSelection();
+    if (sel.IsOk() && (sel == recentRoot || IsTreeItemDescendant(recentRoot, sel))){
+        auto folderIt = m_idToItem.find(FolderRootID);
+        if (folderIt != m_idToItem.end() && folderIt->second.IsOk()){
+            SelectItem(folderIt->second);
+        }
+    }
     SetEvtHandlerEnabled(false);
-    Delete(m_idToItem[RecentRootID]);
+    Delete(recentRoot);
     SetEvtHandlerEnabled(true);
     m_idToData.erase(RecentRootID);
     m_idToItem.erase(RecentRootID);
@@ -131,8 +145,22 @@ void MyTreeCtrl::ShowTags(){
 }
 
 void MyTreeCtrl::HideTags(){
+    auto it = m_idToItem.find(TagsRootID);
+    if (it == m_idToItem.end() || !it->second.IsOk()){
+        m_idToData.erase(TagsRootID);
+        m_idToItem.erase(TagsRootID);
+        return;
+    }
+    wxTreeItemId tagsRoot = it->second;
+    wxTreeItemId sel = GetSelection();
+    if (sel.IsOk() && (sel == tagsRoot || IsTreeItemDescendant(tagsRoot, sel))){
+        auto folderIt = m_idToItem.find(FolderRootID);
+        if (folderIt != m_idToItem.end() && folderIt->second.IsOk()){
+            SelectItem(folderIt->second);
+        }
+    }
     SetEvtHandlerEnabled(false);
-    Delete(m_idToItem[TagsRootID]);
+    Delete(tagsRoot);
     SetEvtHandlerEnabled(true);
     m_idToData.erase(TagsRootID);
     m_idToItem.erase(TagsRootID);
@@ -595,53 +623,84 @@ inline bool MyTreeCtrl::IsTreeItemDescendant(wxTreeItemId parent, wxTreeItemId c
     return false;
 }
 
-void MyTreeCtrl::OnChangeNoteTags(wxTreeEvent& event){
-    //批量删除和添加tag的功能
-    wxTreeItemId itemId = event.GetItem();
-    auto str = event.GetString();
-    auto tagToDel = static_cast<std::vector<int>*>(event.GetClientData());
+void MyTreeCtrl::OnMyCardViewPanelDClick(wxCommandEvent& event){
+    int nodeId = event.GetInt();
+    // 标签子节点不在 m_idToItem 中（避免与 PATHS.ID 冲突），停留在标签根时直接按 TAGS.ID 查找活子节点
+    auto tagsIt = m_idToItem.find(TagsRootID);
+    if (tagsIt != m_idToItem.end() && tagsIt->second.IsOk() && GetSelection() == tagsIt->second){
+        wxTreeItemIdValue cookie;
+        for (wxTreeItemId ch = GetFirstChild(tagsIt->second, cookie); ch.IsOk(); ch = GetNextChild(tagsIt->second, cookie)){
+            auto* data = static_cast<MyTreeItemData*>(GetItemData(ch));
+            if (data && data->GetID() == nodeId){
+                SelectItem(ch);
+                break;
+            }
+        }
+        event.Skip();
+        return;
+    }
+    auto it = m_idToItem.find(nodeId);
+    if (it != m_idToItem.end() && it->second.IsOk() && IsTreeItemAlive(it->second)){
+        SelectItem(it->second);
+    }
+    event.Skip();
+}
+
+void MyTreeCtrl::ApplyNoteTagChanges(const wxString& newTagsText, const std::vector<int>& deletedTagIds){
+    wxTreeItemId itemId = GetSelection();
     if (!itemId.IsOk()){
-        delete tagToDel;
+        return;
+    }
+    auto* itemData = static_cast<MyTreeItemData*>(GetItemData(itemId));
+    if (!itemData || itemData->IsFolder()){
         return;
     }
     sqlite3* db = GetMyAppInstance()->db;
+    if (!db) return;
     sqlite3_exec(db, "BEGIN;", nullptr, nullptr, nullptr);
-    //首先处理标签删除
-    if (tagToDel){
-        for (auto tagID : *tagToDel){
-            RemoveTagForNote(itemId, tagID);
-        }
-        delete tagToDel;
+    // 首先处理标签删除
+    for (int tagID : deletedTagIds){
+        RemoveTagForNote(itemId, tagID);
     }
-    //然后处理标签添加（同时支持空格、Tab 与换行分隔）
-    wxString normalized = str;
+    // 然后处理标签添加（同时支持空格、Tab 与换行分隔）
+    wxString normalized = newTagsText;
     normalized.Replace(L"\r\n", L" ");
     normalized.Replace(L"\r", L" ");
     normalized.Replace(L"\n", L" ");
     normalized.Replace(L"\t", L" ");
     auto TagStrs = wxSplit(normalized, ' ');
     for (auto tagName : TagStrs){
-        if (tagName.IsEmpty())continue;
+        if (tagName.IsEmpty()) continue;
         int existID = CheckTagExits(tagName);
         if (existID == -1){
-            //不存在新tag，先添加
             int newTagID = AddNewTag(db, tagName);
             if (newTagID <= 0) continue;
             m_TagsList[newTagID] = tagName;
-            //bug修正：只有tags根节点显示时才添加实际节点
+            // 只有 tags 根节点显示时才添加实际节点
             if (m_idToItem.count(TagsRootID) && m_idToItem[TagsRootID].IsOk()){
-                auto order = GetChildrenCount(m_idToItem[TagsRootID]);
+                auto order = GetChildrenCount(m_idToItem[TagsRootID], false);
                 MyTreeItemData* newTagData = new MyTreeItemData(newTagID, TagsRootID, tagName, order, TreeIcon::ICON_TAG, -1, false, false, false);
-                auto newTagItem = AppendItem(m_idToItem[TagsRootID], tagName, TreeIcon::ICON_TAG, -1, newTagData);
+                AppendItem(m_idToItem[TagsRootID], tagName, TreeIcon::ICON_TAG, -1, newTagData);
             }
-            //再为当前笔记添加
             AddTagForNote(itemId, newTagID);
         } else{
-            //存在tag，直接添加
             AddTagForNote(itemId, existID);
         }
     }
     sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+}
+
+void MyTreeCtrl::OnChangeNoteTags(wxTreeEvent& event){
+    // 兼容旧事件路径：先接管并释放裸指针，再走统一同步逻辑
+    std::unique_ptr<std::vector<int>> tagToDel(static_cast<std::vector<int>*>(event.GetClientData()));
+    wxTreeItemId itemId = event.GetItem();
+    if (!itemId.IsOk()){
+        return;
+    }
+    if (GetSelection() != itemId){
+        SelectItem(itemId);
+    }
+    ApplyNoteTagChanges(event.GetString(), tagToDel ? *tagToDel : std::vector<int>{});
 }
 
 inline int MyTreeCtrl::GetTreeItemType(wxTreeItemId item){
@@ -670,7 +729,7 @@ inline int MyTreeCtrl::GetTreeItemType(wxTreeItemId item){
 void MyTreeCtrl::RestoreNoteContent(){
     auto currentItem = GetSelection();
     int type = GetTreeItemType(currentItem);
-    if (type != FolderItemID)return;
+    if (type != FolderItemID && type != WebCollectionItemID) return;
     auto data = static_cast<MyTreeItemData*>(GetItemData(currentItem));
     if (!data || data->IsFolder())return;
 
@@ -797,7 +856,7 @@ void MyTreeCtrl::AddTagForNote(wxTreeItemId item, int tagID){
     int pathID = itemData->GetID();
 
     sqlite3* db = GetMyAppInstance()->db;
-    const char* sql = "INSERT INTO PATHS_TAGS (PATH_ID, TAG_ID) VALUES (?, ?);";
+    const char* sql = "INSERT OR IGNORE INTO PATHS_TAGS (PATH_ID, TAG_ID) VALUES (?, ?);";
     sqlite3_stmt* stmt = nullptr;
 
     int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
@@ -1133,10 +1192,16 @@ void MyTreeCtrl::OnTreeKeyDown(wxTreeEvent& event){
         case ErrorTypeID:return;
         case TrashItemID:
         {
+            wxTreeItemId parentItem = GetItemParent(selectedItem);
             sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
             DeleteItemAndData(db, selectedItem);
             sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
             Delete(selectedItem);
+            if (parentItem.IsOk()){
+                sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+                UpdateNodeOrderForParent(db, parentItem);
+                sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+            }
             return;
         }
         case FolderItemID:
@@ -1370,6 +1435,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
     {
         info = MakePath(currentItem) + GetItemText(currentItem);
         m_mainFrame->SetStatusText(info, 0);
+        m_mainFrame->switchToCardViewPanel();
 
         auto cardList = new std::vector<CardData>();
         evt.SetClientData(cardList);
@@ -1579,7 +1645,7 @@ void MyTreeCtrl::AddWebCollection(const wxString& url, const wxString& title, co
     wxString newNoteName = (title == wxEmptyString) ? wxString(L"新记录") : title;
     const auto& parentItem = m_idToItem[WebCollectionRootID];
     const auto& parentData = m_idToData[WebCollectionRootID];
-    int order = GetChildrenCount(parentItem);
+    int order = GetChildrenCount(parentItem, false);
     int parentID = parentData->GetID();
     sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
     auto newItemID = AppendNewRecordToPaths(db, newNoteName, parentID, 0, order, TreeIcon::ICON_NOTE, -1);
@@ -1661,10 +1727,13 @@ void MyTreeCtrl::ExecuteGlobalSearch(const wxString& findText){
 
 void MyTreeCtrl::RenameCurrentItem(wxString& newName){
     auto selectedItem = GetSelection();
-    if (!selectedItem.IsOk())return;
+    if (!selectedItem.IsOk()) return;
+    int itemType = GetTreeItemType(selectedItem);
+    if (itemType != FolderItemID && itemType != WebCollectionItemID) return;
     auto name = SanitizeName(newName);
-    if (name.IsEmpty())return;
+    if (name.IsEmpty()) return;
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(selectedItem));
+    if (!itemData) return;
     auto oldName = itemData->GetName();
     if (oldName == name)return;
     bool fileModified = GetItemText(selectedItem).EndsWith("*");
@@ -1934,6 +2003,15 @@ void MyTreeCtrl::InitTreeCtrlIcons(){
     TREE_ICON_TABLE(AS_LIST_ADD)
 #undef AS_LIST_ADD
     SetImageList(m_imageListTreeCtrl);
+    memset(m_IconCache, 0, sizeof(m_IconCache));
+    for (const auto& [id, item] : m_idToItem){
+        if (id > 0 && item.IsOk()){
+            auto dataIt = m_idToData.find(id);
+            if (dataIt != m_idToData.end() && dataIt->second && (dataIt->second->GetStateIcon() & 0x80)){
+                SetItemImage(item, GetIconIndex(dataIt->second->GetStateIcon()));
+            }
+        }
+    }
     if (oldList) {
         delete oldList;
     }
@@ -2155,12 +2233,18 @@ void MyTreeCtrl::OnDeleteItem(wxCommandEvent& event){
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
     if (itemData == nullptr || !itemData->IsTrashed())
         return;
+    wxTreeItemId parentItem = GetItemParent(item);
     sqlite3* db = GetMyAppInstance()->db;
     sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
     DeleteItemAndData(db, item);
     sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
     //  SelectItem(GetItemParent(item));
     Delete(item);
+    if (parentItem.IsOk()){
+        sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+        UpdateNodeOrderForParent(db, parentItem);
+        sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    }
     event.Skip();
 }
 
@@ -2200,7 +2284,7 @@ void MyTreeCtrl::OnNewFolder(wxCommandEvent& event){
     // 根据clickedItem是否为文件夹来确定父节点和顺序
     if (clickedItemData->IsFolder()){
         parentItem = clickedItem;
-        order = GetChildrenCount(parentItem);
+        order = GetChildrenCount(parentItem, false);
         parentID = clickedItemData->GetID();
     } else{
         parentItem = GetItemParent(clickedItem);
@@ -2216,29 +2300,7 @@ void MyTreeCtrl::OnNewFolder(wxCommandEvent& event){
         return;
     }
 
-    // 2. 在map和wxTreeCtrl中创建新文件夹节点
-    folderData = new MyTreeItemData(newItemID, parentID, newFolderName, order, TreeIcon::ICON_DEFAULT_FOLDER, -1, true, false, false);
-
-    if (clickedItemData->IsFolder()){
-        // 如果是文件夹，作为子节点追加
-        folderItem = AppendItem(parentItem, newFolderName, TreeIcon::ICON_DEFAULT_FOLDER, -1, folderData);
-    } else{
-        // 如果是笔记，作为兄弟节点插入
-        folderItem = InsertItem(parentItem, clickedItem, newFolderName, TreeIcon::ICON_DEFAULT_FOLDER, -1, folderData);
-    }
-
-    // 检查 folderItem 是否创建成功
-    if (!folderItem.IsOk()){
-        _wxLogError(L"无法创建树节点。");
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        delete folderData;
-        return;
-    }
-
-    m_idToItem[newItemID] = folderItem;
-    m_idToData[newItemID] = folderData;
-
-    // 3. 更新后续兄弟节点的NODE_ORDER（仅当新文件夹插入到中间时）
+    // 2. 更新后续兄弟节点的数据库 NODE_ORDER（在 COMMIT 前完成，失败回滚不污染 UI/map）
     if (!clickedItemData->IsFolder()){
         sqlite3_stmt* stmt = nullptr;
         const char* sql = "UPDATE PATHS SET NODE_ORDER = ? WHERE ID = ?;";
@@ -2251,9 +2313,9 @@ void MyTreeCtrl::OnNewFolder(wxCommandEvent& event){
         }
 
         int i = order + 1;
-        for (auto it = GetNextSibling(folderItem); it.IsOk(); it = GetNextSibling(it)){
+        for (auto it = GetNextSibling(clickedItem); it.IsOk(); it = GetNextSibling(it)){
             auto itData = static_cast<MyTreeItemData*>(GetItemData(it));
-            itData->SetNodeOrder(i);
+            if (!itData) continue;
 
             sqlite3_bind_int(stmt, 1, i);
             sqlite3_bind_int(stmt, 2, itData->GetID());
@@ -2270,7 +2332,37 @@ void MyTreeCtrl::OnNewFolder(wxCommandEvent& event){
         sqlite3_finalize(stmt);
     }
 
-    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK){
+        _wxLogError("SQL commit error: %s", sqlite3_errmsg(db));
+        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        return;
+    }
+
+    // 3. 数据库提交成功后，再同步创建树节点与更新内存状态
+    folderData = new MyTreeItemData(newItemID, parentID, newFolderName, order, TreeIcon::ICON_DEFAULT_FOLDER, -1, true, false, false);
+    if (clickedItemData->IsFolder()){
+        folderItem = AppendItem(parentItem, newFolderName, TreeIcon::ICON_DEFAULT_FOLDER, -1, folderData);
+    } else{
+        folderItem = InsertItem(parentItem, clickedItem, newFolderName, TreeIcon::ICON_DEFAULT_FOLDER, -1, folderData);
+    }
+
+    if (!folderItem.IsOk()){
+        _wxLogError(L"无法创建树节点。");
+        delete folderData;
+        return;
+    }
+
+    m_idToItem[newItemID] = folderItem;
+    m_idToData[newItemID] = folderData;
+    if (!clickedItemData->IsFolder()){
+        int i = order + 1;
+        for (auto it = GetNextSibling(folderItem); it.IsOk(); it = GetNextSibling(it)){
+            if (auto itData = static_cast<MyTreeItemData*>(GetItemData(it))){
+                itData->SetNodeOrder(i++);
+            }
+        }
+    }
+
     if (!IsExpanded(parentItem)){ Expand(parentItem); }
 
     SelectItem(folderItem);
@@ -2301,7 +2393,7 @@ bool MyTreeCtrl::CreateNoteWithContent(const wxString& initialTitle, const wxStr
     // 根据clickedItem是否为文件夹来确定父节点和顺序
     if (clickedItemData->IsFolder()){
         parentItem = clickedItem;
-        order = GetChildrenCount(parentItem);
+        order = GetChildrenCount(parentItem, false);
         parentID = clickedItemData->GetID();
     } else{
         parentItem = GetItemParent(clickedItem);
@@ -2309,7 +2401,7 @@ bool MyTreeCtrl::CreateNoteWithContent(const wxString& initialTitle, const wxStr
         parentID = clickedItemData->GetParentID();
     }
 
-    // 在数据库中插入新笔记路径记录
+    // 1. 在数据库中插入新笔记路径记录与笔记记录
     auto newItemID = AppendNewRecordToPaths(db, newNoteName, parentID, 0, order, TreeIcon::ICON_NOTE, -1);
     if (newItemID == -1){
         sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
@@ -2335,61 +2427,70 @@ bool MyTreeCtrl::CreateNoteWithContent(const wxString& initialTitle, const wxStr
         return false;
     }
     sqlite3_finalize(stmt);
-    // 2. 在map和wxTreeCtrl中创建新笔记节点
 
-    noteData = new MyTreeItemData(newItemID, parentID, newNoteName, order, TreeIcon::ICON_NOTE, noteID, false, false, false);
-    if (clickedItemData->IsFolder()){
-        // 如果是文件夹，作为子节点追加
-        noteItem = AppendItem(parentItem, newNoteName, TreeIcon::ICON_NOTE, -1, noteData);
-    } else{
-        // 如果是笔记，作为兄弟节点插入
-        noteItem = InsertItem(parentItem, clickedItem, newNoteName, TreeIcon::ICON_NOTE, -1, noteData);
-    }
-
-    if (!noteItem.IsOk()){
-        _wxLogError(L"无法创建树节点。");
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        delete noteData;
-        return false;
-    }
-
-    m_idToItem[newItemID] = noteItem;
-    m_idToData[newItemID] = noteData;
-
-    // 3. 更新后续兄弟节点的NODE_ORDER（仅当新笔记插入到中间时）
+    // 2. 更新后续兄弟节点的数据库 NODE_ORDER（在 COMMIT 前完成，失败回滚不污染 UI/map）
     if (!clickedItemData->IsFolder()){
-        sqlite3_stmt* stmt = nullptr;
-        const char* sql = "UPDATE PATHS SET NODE_ORDER = ? WHERE ID = ?;";
-        int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
+        sqlite3_stmt* orderStmt = nullptr;
+        const char* orderSql = "UPDATE PATHS SET NODE_ORDER = ? WHERE ID = ?;";
+        int orderRc = sqlite3_prepare_v2(db, orderSql, -1, &orderStmt, nullptr);
 
-        if (rc != SQLITE_OK){
+        if (orderRc != SQLITE_OK){
             _wxLogError(L"SQL 语句准备失败: %s", sqlite3_errmsg(db));
             sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
             return false;
         }
 
         int i = order + 1;
-        for (auto it = GetNextSibling(noteItem); it.IsOk(); it = GetNextSibling(it)){
+        for (auto it = GetNextSibling(clickedItem); it.IsOk(); it = GetNextSibling(it)){
             auto itData = static_cast<MyTreeItemData*>(GetItemData(it));
-            itData->SetNodeOrder(i); // 更新内存中的数据
+            if (!itData) continue;
 
-            // 绑定并执行更新
-            sqlite3_bind_int(stmt, 1, i);
-            sqlite3_bind_int(stmt, 2, itData->GetID());
+            sqlite3_bind_int(orderStmt, 1, i);
+            sqlite3_bind_int(orderStmt, 2, itData->GetID());
 
-            if (sqlite3_step(stmt) != SQLITE_DONE){
+            if (sqlite3_step(orderStmt) != SQLITE_DONE){
                 _wxLogError("SQL error updating NODE_ORDER: %s", sqlite3_errmsg(db));
-                sqlite3_finalize(stmt);
+                sqlite3_finalize(orderStmt);
                 sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
                 return false;
             }
-            sqlite3_reset(stmt); // 重置stmt
+            sqlite3_reset(orderStmt);
             i++;
         }
-        sqlite3_finalize(stmt);
+        sqlite3_finalize(orderStmt);
     }
 
-    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK){
+        _wxLogError("SQL commit error: %s", sqlite3_errmsg(db));
+        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        return false;
+    }
+
+    // 3. 数据库提交成功后，再同步创建树节点与更新内存状态
+    noteData = new MyTreeItemData(newItemID, parentID, newNoteName, order, TreeIcon::ICON_NOTE, noteID, false, false, false);
+    if (clickedItemData->IsFolder()){
+        noteItem = AppendItem(parentItem, newNoteName, TreeIcon::ICON_NOTE, -1, noteData);
+    } else{
+        noteItem = InsertItem(parentItem, clickedItem, newNoteName, TreeIcon::ICON_NOTE, -1, noteData);
+    }
+
+    if (!noteItem.IsOk()){
+        _wxLogError(L"无法创建树节点。");
+        delete noteData;
+        return false;
+    }
+
+    m_idToItem[newItemID] = noteItem;
+    m_idToData[newItemID] = noteData;
+    if (!clickedItemData->IsFolder()){
+        int i = order + 1;
+        for (auto it = GetNextSibling(noteItem); it.IsOk(); it = GetNextSibling(it)){
+            if (auto itData = static_cast<MyTreeItemData*>(GetItemData(it))){
+                itData->SetNodeOrder(i++);
+            }
+        }
+    }
+
     if (!IsExpanded(parentItem)){ Expand(parentItem); }
     // UI操作
     SelectItem(noteItem);
@@ -2400,6 +2501,11 @@ bool MyTreeCtrl::CreateNoteWithContent(const wxString& initialTitle, const wxStr
 }
 
 void MyTreeCtrl::OnNewTag(wxCommandEvent& event){
+    auto tagsRootIt = m_idToItem.find(TagsRootID);
+    if (tagsRootIt == m_idToItem.end() || !tagsRootIt->second.IsOk()){
+        return;
+    }
+    wxTreeItemId parentItem = tagsRootIt->second;
     sqlite3* db = GetMyAppInstance()->db;
     sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
 
@@ -2422,11 +2528,19 @@ void MyTreeCtrl::OnNewTag(wxCommandEvent& event){
     } while (found); // 直到找到不重复的名称
 
     int newTagID = AddNewTag(db, tagName);
-    auto parentItem = m_idToItem[TagsRootID];
-    auto order = GetChildrenCount(parentItem);
-    m_TagsList[newTagID] = tagName;
+    if (newTagID <= 0){
+        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        return;
+    }
+    auto order = GetChildrenCount(parentItem, false);
     MyTreeItemData* newTagData = new MyTreeItemData(newTagID, TagsRootID, tagName, order, TreeIcon::ICON_TAG, -1, false, false, false);
     auto newTagItem = AppendItem(parentItem, tagName, TreeIcon::ICON_TAG, -1, newTagData);
+    if (!newTagItem.IsOk()){
+        delete newTagData;
+        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        return;
+    }
+    m_TagsList[newTagID] = tagName;
     sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
     SelectItem(newTagItem);
     ScheduleEditLabel(newTagItem);
@@ -2479,16 +2593,26 @@ void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
     sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
     // 遍历并导入每个文件
     bool allSuccess = true;
+    std::vector<int> createdIds;
     for (const wxString& path : paths){
-        if (!ImportSingleNote(clickedItem, path)){
+        if (!ImportSingleNote(clickedItem, path, &createdIds)){
             allSuccess = false; // 标记失败
             break;
         }
     }
-    if (allSuccess){
-        sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    if (allSuccess && sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK){
     } else{
         sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        SetEvtHandlerEnabled(false);
+        for (auto it = createdIds.rbegin(); it != createdIds.rend(); ++it){
+            auto itemIt = m_idToItem.find(*it);
+            if (itemIt != m_idToItem.end() && itemIt->second.IsOk()){
+                Delete(itemIt->second);
+            }
+            m_idToItem.erase(*it);
+            m_idToData.erase(*it);
+        }
+        SetEvtHandlerEnabled(true);
         _wxLogMessage(L"导入中断，已回滚更改。");
     }
     Thaw();
@@ -2734,14 +2858,19 @@ void MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTre
 }
 
 // 读取文本
-inline static wxString ReadFileContentWithEncoding(const wxString& filePath){
+inline static wxString ReadFileContentWithEncoding(const wxString& filePath, bool& outOk){
+    outOk = false;
     wxFile file;
     if (!file.Open(filePath, wxFile::read)){
         return wxEmptyString;
     }
 
     const wxFileOffset len = file.Length();
-    if (len <= 0){
+    if (len < 0){
+        return wxEmptyString;
+    }
+    if (len == 0){
+        outOk = true;
         return wxEmptyString;
     }
     char* rawBuffer = static_cast<char*>(malloc(static_cast<size_t>(len)));
@@ -2773,9 +2902,17 @@ inline static wxString ReadFileContentWithEncoding(const wxString& filePath){
         static wxMBConvUTF16BE utf16be;
         convToUse = &utf16be;
     }
+
+    // 仅含 BOM 的空文件直接返回空串，避免回退本地编码把 BOM 解成乱码
+    if (static_cast<size_t>(len) <= bomOffset){
+        free(rawBuffer);
+        outOk = true;
+        return wxEmptyString;
+    }
+
     wxString content(rawBuffer + bomOffset, *convToUse, static_cast<size_t>(len - bomOffset));
 
-    if (content.IsEmpty() && len > 0){
+    if (content.IsEmpty() && bomOffset == 0 && len > 0){
         // 非 UTF-8 无 BOM 文件优先按系统本地编码（如中文 Windows GBK）解码，失败再回退 ISO-8859-1
         content = wxString(rawBuffer, wxConvLocal, static_cast<size_t>(len));
         if (content.IsEmpty()) {
@@ -2784,19 +2921,30 @@ inline static wxString ReadFileContentWithEncoding(const wxString& filePath){
     }
 
     free(rawBuffer);
+    outOk = true;
 
     return content;
 }
 
-bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& filepath){
+bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& filepath, std::vector<int>* createdIds){
     if (!root.IsOk()) return false;
     auto rootData = static_cast<MyTreeItemData*>(GetItemData(root));
     if (!rootData) return false;
 
-    int order = GetChildrenCount(root);
+    bool readOk = false;
+    wxString noteString = ReadFileContentWithEncoding(filepath, readOk);
+    if (!readOk){
+        _wxLogError(L"无法读取要导入的文件：%s", filepath);
+        return false;
+    }
+
+    int order = GetChildrenCount(root, false);
     int parentID = rootData->GetID();
     wxFileName file{ filepath };
     auto name = file.GetName();
+    if (name.IsEmpty()){
+        name = file.GetFullName();
+    }
     sqlite3* db = GetMyAppInstance()->db;
 
     auto newItemID = AppendNewRecordToPaths(db, name, parentID, TreeIcon::ICON_NOTE, order, TreeIcon::ICON_NOTE, -1);
@@ -2804,7 +2952,6 @@ bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& file
         _wxLogError(L"无法在数据库PATHS中创建新笔记。");
         return false;
     }
-    wxString noteString = ReadFileContentWithEncoding(filepath);
     auto noteID = AppendNewRecordToNotes(db, noteString, newItemID);
     if (noteID == -1){
         _wxLogError(L"无法在数据库NOTES中创建新笔记。");
@@ -2834,6 +2981,9 @@ bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& file
     }
     m_idToItem[newItemID] = noteItem;
     m_idToData[newItemID] = noteData;
+    if (createdIds){
+        createdIds->push_back(static_cast<int>(newItemID));
+    }
     return true;
 }
 
@@ -2841,22 +2991,37 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
     if (!root.IsOk()) return;
     auto rootData = static_cast<MyTreeItemData*>(GetItemData(root));
     if (!rootData) return;
-    int maxDepth;
+    int maxDepth = 0;
     auto Paths = GetTextFilesAndDirs(currentFolderPath, maxDepth);
     //用于储存当前节点层级的数组
     std::vector<int> folderIndex(maxDepth + 1, 0);
     folderIndex[0] = rootData->GetID();
 
+    wxString normalizedFolderPath = currentFolderPath;
+    wxChar sep = wxFileName::GetPathSeparator();
+    while (normalizedFolderPath.length() > 3 && normalizedFolderPath.EndsWith(sep)){
+        normalizedFolderPath.RemoveLast();
+    }
+    wxFileName rootNameOnly(normalizedFolderPath);
+    wxString rootDirName = rootNameOnly.GetFullName();
+    wxString redundantPrefix = rootDirName.IsEmpty() ? wxString() : (rootDirName + sep);
+    wxString baseDirWithSep = currentFolderPath.EndsWith(sep) ? currentFolderPath : (currentFolderPath + sep);
+
     sqlite3* db = GetMyAppInstance()->db;
     Freeze();
     sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
     bool shouldRollback = false;
+    std::vector<int> createdIds;
     for (auto& currentPath : Paths){
         int parentIndex = currentPath.depth - 1;
+        if (parentIndex < 0 || parentIndex >= static_cast<int>(folderIndex.size())){
+            shouldRollback = true;
+            break;
+        }
         auto parentID = folderIndex[parentIndex];
         auto parentItem = m_idToItem[parentID];
         if (currentPath.isDir){
-            auto order = GetChildrenCount(parentItem);
+            auto order = GetChildrenCount(parentItem, false);
             auto name = currentPath.name;
 
             auto newItemID = AppendNewRecordToPaths(db, name, parentID, TreeIcon::ICON_DEFAULT_FOLDER, order, TreeIcon::ICON_DEFAULT_FOLDER, -1);
@@ -2876,29 +3041,36 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
 
             m_idToItem[newItemID] = folderItem;
             m_idToData[newItemID] = folderData;
+            createdIds.push_back(static_cast<int>(newItemID));
             folderIndex[currentPath.depth] = newItemID;
         } else{
-            wxFileName rootNameOnly(currentFolderPath);
-            auto rootDirName = rootNameOnly.GetName();
-            wxString redundantPrefix = rootDirName + wxFileName::GetPathSeparator();
             wxString pathAfterCorrection = currentPath.fullpath;
-            if (!rootDirName.IsEmpty() && pathAfterCorrection.StartsWith(redundantPrefix)){
-                // 如果 fullpath 是 "a/xxx.txt"，则移除 "a/"
+            if (!redundantPrefix.IsEmpty() && pathAfterCorrection.StartsWith(redundantPrefix)){
+                // 如果 fullpath 是 "a/xxx.txt"，则移除 "a/"（兼容目录名含点号如 "v1.0"）
                 pathAfterCorrection.Remove(0, redundantPrefix.Length());
             }
 
-            wxString fullFilePath = currentFolderPath + wxFileName::GetPathSeparator() + pathAfterCorrection;
+            wxString fullFilePath = baseDirWithSep + pathAfterCorrection;
 
-            if (!ImportSingleNote(parentItem, fullFilePath)){
+            if (!ImportSingleNote(parentItem, fullFilePath, &createdIds)){
                 shouldRollback = true;
                 break;
             }
         }
     }
-    if (shouldRollback){
+    if (shouldRollback || sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK){
         sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-    } else{
-        sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+        SetEvtHandlerEnabled(false);
+        for (auto it = createdIds.rbegin(); it != createdIds.rend(); ++it){
+            auto itemIt = m_idToItem.find(*it);
+            if (itemIt != m_idToItem.end() && itemIt->second.IsOk()){
+                Delete(itemIt->second);
+            }
+            m_idToItem.erase(*it);
+            m_idToData.erase(*it);
+        }
+        SetEvtHandlerEnabled(true);
+        _wxLogMessage(L"导入文件夹中断，已回滚更改。");
     }
     Thaw();
     Expand(root);
@@ -2907,8 +3079,10 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
 wxTreeItemId MyTreeCtrl::CopyItemRecursivelyAndMoveData(const wxTreeItemId& itemToCopy, const wxTreeItemId& parentItem, std::unordered_map<int, wxTreeItemId>& mapToUpdate){
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(itemToCopy));
     if (!itemData) return wxTreeItemId();
-    SetItemData(itemToCopy, nullptr); //从原节点解绑数据
-    wxTreeItemId newItem = AppendItem(parentItem, itemData->GetName(), GetIconIndex(itemData->GetStateIcon()), -1, itemData);
+    wxTreeItemId newItem = AppendItem(parentItem, itemData->GetName(), GetIconIndex(itemData->GetStateIcon()), -1, nullptr);
+    if (!newItem.IsOk()) return wxTreeItemId();
+    SetItemData(itemToCopy, nullptr); // 确认新节点创建成功后再解绑转移所有权，避免泄漏
+    SetItemData(newItem, itemData);
     mapToUpdate[itemData->GetID()] = newItem;
     m_idToItem[itemData->GetID()] = newItem;//直接覆盖原map值
     if (ItemHasChildren(itemToCopy)){
@@ -2953,27 +3127,28 @@ bool MyTreeCtrl::UpdateNodeOrderForParent(sqlite3* db, wxTreeItemId parentItem){
     return true;
 }
 
-bool MyTreeCtrl::SelectPrevItem(){
-    if (!m_prev.IsOk() || !m_hiddenRoot.IsOk()) {
-        m_prev.Unset();
+bool MyTreeCtrl::IsTreeItemAlive(const wxTreeItemId& target) const{
+    if (!target.IsOk() || !m_hiddenRoot.IsOk()){
         return false;
     }
     // 仅从存活根节点向下遍历校验句柄，绝不对可能已被 Delete() 释放的野句柄调用 Win32 API
     std::vector<wxTreeItemId> stack{ m_hiddenRoot };
-    bool alive = false;
-    while (!stack.empty()) {
+    while (!stack.empty()){
         wxTreeItemId cur = stack.back();
         stack.pop_back();
-        if (cur == m_prev) {
-            alive = true;
-            break;
+        if (cur == target){
+            return true;
         }
         wxTreeItemIdValue cookie;
-        for (wxTreeItemId ch = GetFirstChild(cur, cookie); ch.IsOk(); ch = GetNextChild(cur, cookie)) {
+        for (wxTreeItemId ch = GetFirstChild(cur, cookie); ch.IsOk(); ch = GetNextChild(cur, cookie)){
             stack.push_back(ch);
         }
     }
-    if (!alive) {
+    return false;
+}
+
+bool MyTreeCtrl::SelectPrevItem(){
+    if (!IsTreeItemAlive(m_prev)){
         m_prev.Unset();
         return false;
     }
@@ -3059,6 +3234,7 @@ int MyTreeCtrl::GetIconIndex(int stateicon){
     }
     if (m_IconCache[index_icon][index_color])return m_IconCache[index_icon][index_color];
     auto imgList = GetImageList();
+    if (!imgList) return 0;
     auto size = imgList->GetSize();
     wxBitmapBundle bundle;
     wxBitmap bitmap;
@@ -3098,19 +3274,16 @@ int MyTreeCtrl::GetIconIndex(int stateicon){
 }
 
 wxTreeItemId MyTreeCtrl::TreeSwapSiblings(wxTreeItemId& currentItem, int direction){
-    Freeze();
     wxTreeItemId targetItem;
     if (direction == -1){
         targetItem = GetPrevSibling(currentItem);
     } else if (direction == 1){
         targetItem = GetNextSibling(currentItem);
     } else{
-        Thaw();
         return wxTreeItemId();
     }
 
     if (!targetItem.IsOk()){
-        Thaw();
         return currentItem;
     }
     wxTreeItemId oldUp, oldDown;
@@ -3121,29 +3294,86 @@ wxTreeItemId MyTreeCtrl::TreeSwapSiblings(wxTreeItemId& currentItem, int directi
         oldUp = currentItem;
         oldDown = targetItem;
     }
-    //要把oldDown插入到oldUp之前
-    //先用InsertItem方法在oldUp之前插入oldDown副本，然后转移所有oldDown子节点到副本下
+    wxTreeItemId parentItem = GetItemParent(oldDown);
     auto oldUpData = static_cast<MyTreeItemData*>(GetItemData(oldUp));
     auto oldDownData = static_cast<MyTreeItemData*>(GetItemData(oldDown));
+    if (!parentItem.IsOk() || !oldUpData || !oldDownData){
+        return currentItem;
+    }
+
+    // 1. 先预计算交换后的 NODE_ORDER 并提交数据库事务，失败则回滚且不破坏 UI
+    std::vector<std::pair<int, int>> newOrders;
+    int orderIdx = 0;
+    wxTreeItemIdValue cookie;
+    for (wxTreeItemId ch = GetFirstChild(parentItem, cookie); ch.IsOk(); ch = GetNextChild(parentItem, cookie)){
+        if (ch == oldUp){
+            newOrders.emplace_back(oldDownData->GetID(), orderIdx++);
+        } else if (ch == oldDown){
+            newOrders.emplace_back(oldUpData->GetID(), orderIdx++);
+        } else if (auto* d = static_cast<MyTreeItemData*>(GetItemData(ch))){
+            newOrders.emplace_back(d->GetID(), orderIdx++);
+        }
+    }
+
+    sqlite3* db = GetMyAppInstance()->db;
+    if (sqlite3_exec(db, "BEGIN;", nullptr, nullptr, nullptr) != SQLITE_OK){
+        _wxLogError("SQL begin error: %s", sqlite3_errmsg(db));
+        return currentItem;
+    }
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = "UPDATE PATHS SET NODE_ORDER = ? WHERE ID = ?;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
+        _wxLogError("SQL prepare error updating NODE_ORDER: %s", sqlite3_errmsg(db));
+        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        return currentItem;
+    }
+    for (const auto& [id, ord] : newOrders){
+        if (sqlite3_bind_int(stmt, 1, ord) != SQLITE_OK ||
+            sqlite3_bind_int(stmt, 2, id) != SQLITE_OK ||
+            sqlite3_step(stmt) != SQLITE_DONE){
+            _wxLogError("SQL error updating NODE_ORDER: %s", sqlite3_errmsg(db));
+            sqlite3_finalize(stmt);
+            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+            return currentItem;
+        }
+        sqlite3_reset(stmt);
+    }
+    sqlite3_finalize(stmt);
+    if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK){
+        _wxLogError("SQL commit error updating NODE_ORDER: %s", sqlite3_errmsg(db));
+        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        return currentItem;
+    }
+
+    // 2. 数据库提交成功后，再使用 GetPrevSibling 锚点同步 UI 树，避免依赖 GetNodeOrder() 位置索引
+    Freeze();
+    wxTreeItemId prevSib = GetPrevSibling(oldUp);
+    wxTreeItemId newUp = prevSib.IsOk()
+        ? InsertItem(parentItem, prevSib, oldDownData->GetName(), GetIconIndex(oldDownData->GetStateIcon()), -1, nullptr)
+        : PrependItem(parentItem, oldDownData->GetName(), GetIconIndex(oldDownData->GetStateIcon()), -1, nullptr);
+    if (!newUp.IsOk()){
+        Thaw();
+        return currentItem;
+    }
     SetItemData(oldDown, nullptr);
-    auto newUp = InsertItem(GetItemParent(oldDown), oldDownData->GetNodeOrder() - 1, oldDownData->GetName(), GetIconIndex(oldDownData->GetStateIcon()), -1, oldDownData);
+    SetItemData(newUp, oldDownData);
     std::unordered_map<int, wxTreeItemId> mapToUpdate;
     m_idToItem[oldDownData->GetID()] = newUp;
-    wxTreeItemIdValue cookie;
     auto child = GetFirstChild(oldDown, cookie);
     while (child.IsOk()){
         CopyItemRecursivelyAndMoveData(child, newUp, mapToUpdate);
         child = GetNextChild(oldDown, cookie);
     }
+    SetEvtHandlerEnabled(false);
     Delete(oldDown);
-    sqlite3* db = GetMyAppInstance()->db;
-    sqlite3_exec(db, "BEGIN;", nullptr, nullptr, nullptr);
-    if (!UpdateNodeOrderForParent(db, GetItemParent(newUp))){
-        _wxLogError("SQL error updating NODE_ORDER: %s", sqlite3_errmsg(db));
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        wxExit();
+    SetEvtHandlerEnabled(true);
+
+    int syncOrder = 0;
+    for (wxTreeItemId ch = GetFirstChild(parentItem, cookie); ch.IsOk(); ch = GetNextChild(parentItem, cookie), ++syncOrder){
+        if (auto* d = static_cast<MyTreeItemData*>(GetItemData(ch))){
+            d->SetNodeOrder(syncOrder);
+        }
     }
-    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
     Thaw();
     return newUp;
 }
@@ -3163,7 +3393,7 @@ wxTreeItemId MyTreeCtrl::FindOrCreateWebCollectionNote(const wxTreeItemId& paren
     sqlite3* db = GetMyAppInstance()->db;
     sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
     auto parentData = static_cast<MyTreeItemData*>(GetItemData(parentItem));
-    int order = GetChildrenCount(parentItem);
+    int order = GetChildrenCount(parentItem, false);
     int parentID = parentData->GetID();
     auto newItemID = AppendNewRecordToPaths(db, targetText, parentID, TreeIcon::ICON_NOTE, order, TreeIcon::ICON_NOTE, -1);
     if (newItemID == -1){
@@ -3271,129 +3501,232 @@ wxTreeItemId MyTreeCtrl::TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem
     if (m_idToItem.count(TrashRootID) && toItem == m_idToItem[TrashRootID]){
         EnsureTrashLoaded();
     }
-    Freeze();
     MyTreeItemData* tempData = static_cast<MyTreeItemData*>(GetItemData(fromItem));
-    if (!tempData){ Thaw(); return wxTreeItemId(); }
+    if (!tempData) return wxTreeItemId();
     int oldID = tempData->GetID();
-    //处理笔记保存
+    //处理笔记保存（独立事务，必须在开移动事务前完成）
     int fromItemType = GetTreeItemType(fromItem);
     if ((fromItemType == FolderItemID || fromItemType == WebCollectionItemID) && tempData->GetNoteID() != -1){
-        //储存笔记内容
         m_mainFrame->SaveNoteContent(tempData->GetNoteID());
-        //修改显示名称
         auto name = GetItemText(fromItem);
         if (name.EndsWith("*")){
             name.RemoveLast(1);
             SetItemText(fromItem, name);
         }
     }
-    //容器，记录要处理数据库的节点
-    std::unordered_map<int, wxTreeItemId> mapToUpdate;
-    //记录要清理的节点，包括来源的父节点、目标本身（如果是文件夹）或目标的父节点（作为兄弟插入）
+
     wxTreeItemId oldParent = GetItemParent(fromItem);
+    if (!oldParent.IsOk()) return wxTreeItemId();
 
     //确定新的父节点和插入点
     wxTreeItemId newItem, newParentItem, insertBeforeItem;
     auto newParentItemData = static_cast<MyTreeItemData*>(GetItemData(toItem));
+    if (!newParentItemData) return wxTreeItemId();
     if (newParentItemData->IsFolder()){
         newParentItem = toItem;
     } else{
         newParentItem = GetItemParent(toItem);
-        newParentItemData = static_cast<MyTreeItemData*>(GetItemData(newParentItem));
+        newParentItemData = newParentItem.IsOk() ? static_cast<MyTreeItemData*>(GetItemData(newParentItem)) : nullptr;
         insertBeforeItem = toItem;
     }
-    //获取新父节点的ID
+    if (!newParentItem.IsOk() || !newParentItemData) return wxTreeItemId();
     int newParentID = newParentItemData->GetID();
-    //复制所有节点
+
+    // 1. 先只读收集子树 ID 与移动后的父节点顺序，先执行数据库事务（失败直接回滚，绝不破坏 UI 或 wxExit）
+    std::vector<int> subtreeIds;
+    {
+        std::vector<wxTreeItemId> stack{ fromItem };
+        while (!stack.empty()){
+            wxTreeItemId cur = stack.back();
+            stack.pop_back();
+            if (auto* d = static_cast<MyTreeItemData*>(GetItemData(cur))){
+                subtreeIds.push_back(d->GetID());
+            }
+            wxTreeItemIdValue ck;
+            for (wxTreeItemId ch = GetFirstChild(cur, ck); ch.IsOk(); ch = GetNextChild(cur, ck)){
+                stack.push_back(ch);
+            }
+        }
+    }
+
+    std::vector<std::pair<int, int>> orderUpdates;
+    auto collectOrders = [&](wxTreeItemId parent, bool isNewParent){
+        int ord = 0;
+        bool inserted = false;
+        wxTreeItemIdValue ck;
+        for (wxTreeItemId ch = GetFirstChild(parent, ck); ch.IsOk(); ch = GetNextChild(parent, ck)){
+            if (ch == fromItem) continue;
+            if (isNewParent && insertBeforeItem.IsOk() && ch == insertBeforeItem){
+                orderUpdates.emplace_back(oldID, ord++);
+                inserted = true;
+            }
+            if (auto* d = static_cast<MyTreeItemData*>(GetItemData(ch))){
+                orderUpdates.emplace_back(d->GetID(), ord++);
+            }
+        }
+        if (isNewParent && !inserted){
+            orderUpdates.emplace_back(oldID, ord++);
+        }
+    };
+    if (newParentItem == oldParent){
+        collectOrders(newParentItem, true);
+    } else{
+        collectOrders(newParentItem, true);
+        collectOrders(oldParent, false);
+    }
+
+    sqlite3* db = GetMyAppInstance()->db;
+    if (sqlite3_exec(db, "BEGIN;", nullptr, nullptr, nullptr) != SQLITE_OK){
+        _wxLogError("SQL begin error: %s", sqlite3_errmsg(db));
+        return wxTreeItemId();
+    }
+
+    // 1.1 更新受影响节点的 NODE_ORDER
+    {
+        sqlite3_stmt* stmt = nullptr;
+        const char* sql = "UPDATE PATHS SET NODE_ORDER = ? WHERE ID = ?;";
+        if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
+            _wxLogError("SQL prepare error updating NODE_ORDER: %s", sqlite3_errmsg(db));
+            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+            return wxTreeItemId();
+        }
+        for (const auto& [id, ord] : orderUpdates){
+            if (sqlite3_bind_int(stmt, 1, ord) != SQLITE_OK ||
+                sqlite3_bind_int(stmt, 2, id) != SQLITE_OK ||
+                sqlite3_step(stmt) != SQLITE_DONE){
+                _wxLogError("SQL error updating NODE_ORDER: %s", sqlite3_errmsg(db));
+                sqlite3_finalize(stmt);
+                sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+                return wxTreeItemId();
+            }
+            sqlite3_reset(stmt);
+        }
+        sqlite3_finalize(stmt);
+    }
+
+    // 1.2 更新顶层节点的 PARENT_ID
+    {
+        const char* sql = "UPDATE PATHS SET PARENT_ID = ? WHERE ID = ?;";
+        sqlite3_stmt* stmt = nullptr;
+        int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
+        if (rc != SQLITE_OK || sqlite3_bind_int(stmt, 1, newParentID) != SQLITE_OK ||
+            sqlite3_bind_int(stmt, 2, oldID) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE){
+            _wxLogError("SQL error updating PARENT_ID: %s", sqlite3_errmsg(db));
+            sqlite3_finalize(stmt);
+            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+            return wxTreeItemId();
+        }
+        sqlite3_finalize(stmt);
+    }
+
+    // 1.3 更新 TRASHED 字段
+    if (flag == 2 || flag == 3){
+        int isTrashed_int = (flag == 2) ? 1 : 0;
+        sqlite3_stmt* stmt = nullptr;
+        const char* sql = "UPDATE PATHS SET TRASHED = ? WHERE ID = ?;";
+        if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
+            _wxLogError(wxT("SQL 预处理错误: %s"), wxString::FromUTF8(sqlite3_errmsg(db)));
+            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+            return wxTreeItemId();
+        }
+        for (int subId : subtreeIds){
+            if (sqlite3_bind_int(stmt, 1, isTrashed_int) != SQLITE_OK ||
+                sqlite3_bind_int(stmt, 2, subId) != SQLITE_OK ||
+                sqlite3_step(stmt) != SQLITE_DONE){
+                _wxLogError(wxT("SQL 执行 UPDATE TRASHED 失败: %s, ID: %d"), wxString::FromUTF8(sqlite3_errmsg(db)), subId);
+                sqlite3_finalize(stmt);
+                sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+                return wxTreeItemId();
+            }
+            sqlite3_reset(stmt);
+        }
+        sqlite3_finalize(stmt);
+    }
+
+    // 1.4 清除 URL 字段
+    if (flag == 2 || flag == 4){
+        sqlite3_stmt* stmt = nullptr;
+        const char* sql = "UPDATE NOTES SET URL = NULL WHERE PATH_ID = ?;";
+        if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
+            _wxLogError(wxT("SQL 预处理错误: %s"), wxString::FromUTF8(sqlite3_errmsg(db)));
+            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+            return wxTreeItemId();
+        }
+        for (int subId : subtreeIds){
+            if (sqlite3_bind_int(stmt, 1, subId) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE){
+                _wxLogError(wxT("SQL 执行 UPDATE URL 失败: %s, ID: %d"), wxString::FromUTF8(sqlite3_errmsg(db)), subId);
+                sqlite3_finalize(stmt);
+                sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+                return wxTreeItemId();
+            }
+            sqlite3_reset(stmt);
+        }
+        sqlite3_finalize(stmt);
+    }
+
+    if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK){
+        _wxLogError("SQL commit error in TreeMoveItem: %s", sqlite3_errmsg(db));
+        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        return wxTreeItemId();
+    }
+
+    // 2. 数据库提交成功后，再同步 UI 树与内存映射（使用 GetPrevSibling 锚点并校验 newItem.IsOk()）
+    Freeze();
+    std::unordered_map<int, wxTreeItemId> mapToUpdate;
     if (insertBeforeItem.IsOk()){
-        SetItemData(fromItem, nullptr);
-        auto insertBeforeItemData = static_cast<MyTreeItemData*>(GetItemData(insertBeforeItem));
-        newItem = InsertItem(newParentItem, insertBeforeItemData->GetNodeOrder(), tempData->GetName(), GetIconIndex(tempData->GetStateIcon()), -1, tempData);//插入在节点前
-        mapToUpdate[oldID] = newItem;
-        m_idToItem[oldID] = newItem;
-        wxTreeItemIdValue cookie;
-        auto child = GetFirstChild(fromItem, cookie);
-        while (child.IsOk()){
-            CopyItemRecursivelyAndMoveData(child, newItem, mapToUpdate);
-            child = GetNextChild(fromItem, cookie);
+        wxTreeItemId prevSib = GetPrevSibling(insertBeforeItem);
+        newItem = prevSib.IsOk()
+            ? InsertItem(newParentItem, prevSib, tempData->GetName(), GetIconIndex(tempData->GetStateIcon()), -1, nullptr)
+            : PrependItem(newParentItem, tempData->GetName(), GetIconIndex(tempData->GetStateIcon()), -1, nullptr);
+        if (newItem.IsOk()){
+            SetItemData(fromItem, nullptr);
+            SetItemData(newItem, tempData);
+            mapToUpdate[oldID] = newItem;
+            m_idToItem[oldID] = newItem;
+            wxTreeItemIdValue cookie;
+            auto child = GetFirstChild(fromItem, cookie);
+            while (child.IsOk()){
+                CopyItemRecursivelyAndMoveData(child, newItem, mapToUpdate);
+                child = GetNextChild(fromItem, cookie);
+            }
         }
     } else{
         newItem = CopyItemRecursivelyAndMoveData(fromItem, newParentItem, mapToUpdate);
     }
+
+    if (!newItem.IsOk()){
+        Thaw();
+        return wxTreeItemId();
+    }
+
+    SetEvtHandlerEnabled(false);
     Delete(fromItem);
+    SetEvtHandlerEnabled(true);
 
-    sqlite3* db = GetMyAppInstance()->db;
-    sqlite3_exec(db, "BEGIN;", nullptr, nullptr, nullptr);
-    //数据库操作:1.更新影响到的节点的order，2.更新isTrashed字段,3.更新顶层节点的parentId
-    if (!UpdateNodeOrderForParent(db, newParentItem) || !UpdateNodeOrderForParent(db, oldParent)){
-        _wxLogError("SQL error updating NODE_ORDER: %s", sqlite3_errmsg(db));
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        wxExit();
-    }
-
-    m_idToData[oldID]->SetParentID(newParentID);
-    const char* sql = "UPDATE PATHS SET PARENT_ID = ? WHERE ID = ?;";
-    sqlite3_stmt* stmt = nullptr;
-    int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-    if (rc != SQLITE_OK || sqlite3_bind_int(stmt, 1, tempData->GetParentID()) != SQLITE_OK ||
-        sqlite3_bind_int(stmt, 2, tempData->GetID()) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE){
-        _wxLogError("SQL error updating PARENT_ID: %s", sqlite3_errmsg(db));
-        sqlite3_finalize(stmt);
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        wxExit();
-    }
-    sqlite3_finalize(stmt);
-
+    tempData->SetParentID(newParentID);
     if (flag == 2 || flag == 3){
         bool newTrashed = (flag == 2);
-
-        sqlite3_stmt* stmt = nullptr;
-        const char* sql = "UPDATE PATHS SET TRASHED = ? WHERE ID = ?;";
-        int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-        if (rc != SQLITE_OK){
-            _wxLogError(wxT("SQL 预处理错误: %s"), wxString::FromUTF8(sqlite3_errmsg(db)));
-            sqlite3_finalize(stmt);
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-            wxExit();
-        }
-        int isTrashed_int = newTrashed ? 1 : 0;
-
-        for (const auto& [mapItemid, mapItem] : mapToUpdate){
-            m_idToData[mapItemid]->SetTrashed(newTrashed);
-
-            if ((sqlite3_bind_int(stmt, 1, isTrashed_int) != SQLITE_OK) || (sqlite3_bind_int(stmt, 2, mapItemid) != SQLITE_OK) || (sqlite3_step(stmt) != SQLITE_DONE)){
-                _wxLogError(wxT("SQL 执行 UPDATE TRASHED 失败: %s, ID: %d"), wxString::FromUTF8(sqlite3_errmsg(db)), mapItemid);
-                sqlite3_finalize(stmt);
-                sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-                wxExit();
+        for (int subId : subtreeIds){
+            auto dIt = m_idToData.find(subId);
+            if (dIt != m_idToData.end() && dIt->second){
+                dIt->second->SetTrashed(newTrashed);
             }
-            sqlite3_reset(stmt);
         }
-        sqlite3_finalize(stmt);
     }
-    if (flag == 2 || flag == 4){
-        //清除url字段
-        sqlite3_stmt* stmt = nullptr;
-        const char* sql = "UPDATE NOTES SET URL = NULL WHERE PATH_ID = ?;";
-        int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-        if (rc != SQLITE_OK){
-            _wxLogError(wxT("SQL 预处理错误: %s"), wxString::FromUTF8(sqlite3_errmsg(db)));
-            sqlite3_finalize(stmt);
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-            wxExit();
-        }
-        for (const auto& [mapItemid, _] : mapToUpdate){
-            if ((sqlite3_bind_int(stmt, 1, mapItemid) != SQLITE_OK) || (sqlite3_step(stmt) != SQLITE_DONE)){
-                _wxLogError(wxT("SQL 执行 UPDATE URL 失败: %s, ID: %d"), wxString::FromUTF8(sqlite3_errmsg(db)), mapItemid);
-                sqlite3_finalize(stmt);
-                sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-                wxExit();
+    auto syncMemOrder = [&](wxTreeItemId parent){
+        int ord = 0;
+        wxTreeItemIdValue ck;
+        for (wxTreeItemId ch = GetFirstChild(parent, ck); ch.IsOk(); ch = GetNextChild(parent, ck), ++ord){
+            if (auto* d = static_cast<MyTreeItemData*>(GetItemData(ch))){
+                d->SetNodeOrder(ord);
             }
-            sqlite3_reset(stmt);
         }
-        sqlite3_finalize(stmt);
+    };
+    syncMemOrder(newParentItem);
+    if (oldParent != newParentItem){
+        syncMemOrder(oldParent);
     }
-    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+
     Thaw();
     SelectItem(newItem);
     return newItem;

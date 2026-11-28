@@ -1,4 +1,5 @@
-﻿#include <wx/dialog.h>
+﻿#pragma once
+#include <wx/dialog.h>
 #include <wx/arrstr.h>
 #include <wx/textctrl.h>
 #include <wx/wrapsizer.h> // 用于标签的流式布局
@@ -17,8 +18,9 @@ class TagDialog : public wxDialog {
 public:
     TagDialog(MainFrame* parent, const std::unordered_set<int>& existingTagIds, const std::unordered_map<int, wxString>& allTagsList);
     virtual ~TagDialog() override { if (m_deletedTagIds != nullptr) delete m_deletedTagIds; }
-    // 返回结果：获取用户标记为删除的标签ID列表
+    // 返回结果：获取用户标记为删除的标签ID列表与新标签输入文本
     const std::vector<int>* GetDeletedTagIds() const { return m_deletedTagIds; }
+    wxString GetNewTagsString() const { return m_newTagsTextCtrl ? m_newTagsTextCtrl->GetValue() : wxString(); }
 
 private:
     // UI 控件
@@ -87,14 +89,14 @@ private:
 
 class AboutDialog : public wxDialog {
 public:
-    AboutDialog(MainFrame* parent) :wxDialog((wxFrame*)parent, wxID_ANY, L"关于", wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE) {
+    AboutDialog(wxWindow* parent) : wxDialog(parent, wxID_ANY, L"关于", wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE) {
         wxIconBundle appIcons = LoadAppIconBundle();
         wxIcon appIcon = appIcons.GetIcon(wxSize(FromDIP(48), FromDIP(48)));
         wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
         wxBoxSizer* IconSizer = new wxBoxSizer(wxHORIZONTAL);
 
         wxStaticBitmap* appIconBitmap = new wxStaticBitmap(this, wxID_ANY, appIcon);
-        IconSizer->Add(appIconBitmap, 0, wxALL, 7);
+        IconSizer->Add(appIconBitmap, 0, wxALL, FromDIP(7));
 
         wxString versionText = wxString::Format(
             L"wxNotepad2 v%d.%d.%d\n"
@@ -115,10 +117,10 @@ public:
         wxString dataInfo = L"\n本产品根据GNU GPLv3许可提供给您。";
         topSizer->Add(new wxStaticText(this, wxID_ANY, dataInfo), 0, wxALL, 0);
 
-        mainSizer->Add(topSizer, 0, wxALL,25);
+        mainSizer->Add(topSizer, 0, wxALL, FromDIP(25));
 
         wxButton* okButton = new wxButton(this, wxID_OK, L"确定");
-        mainSizer->Add(okButton, 0, wxALIGN_CENTER_HORIZONTAL|wxALL , 15);
+        mainSizer->Add(okButton, 0, wxALIGN_CENTER_HORIZONTAL | wxALL, FromDIP(15));
 
         SetSizerAndFit(mainSizer);
         ApplyDialogTheme(this, GetMyAppInstance()->GetDarkMode());

@@ -12,19 +12,20 @@ wxIMPLEMENT_APP(MyApp);
 
 void MyApp::UpdateThemeColor() {
     wxConfigBase* config = wxConfigBase::Get();
+    wxString final_color;
     if (m_DarkMode) {
         wxTheApp->SetAppearance(wxApp::Appearance::Dark);
         wxString full_color_str = config ? config->Read("MainWindow/DarkModeThemeColor", "#B0B0B0") : wxString("#B0B0B0");
-        wxString final_color = ValidateAndExtractColor(full_color_str, "B0B0B0");
-        const char* final_color_code = final_color.c_str();
-        strcpy(themeColor, final_color_code);
+        final_color = ValidateAndExtractColor(full_color_str, "B0B0B0");
     } else {
         wxTheApp->SetAppearance(wxApp::Appearance::Light);
         wxString full_color_str = config ? config->Read("MainWindow/DefaultThemeColor", "#1F1F1F") : wxString("#1F1F1F");
-        wxString final_color = ValidateAndExtractColor(full_color_str, "1F1F1F");
-        const char* final_color_code = final_color.c_str();
-        strcpy(themeColor, final_color_code);
+        final_color = ValidateAndExtractColor(full_color_str, "1F1F1F");
     }
+    wxScopedCharBuffer asciiBuf = final_color.ToAscii();
+    const char* src = (asciiBuf.data() && asciiBuf.length() == 6) ? asciiBuf.data() : (m_DarkMode ? "B0B0B0" : "1F1F1F");
+    memcpy(themeColor, src, 6);
+    themeColor[6] = '\0';
 }
 
 bool MyApp::OnInit() {
@@ -219,7 +220,12 @@ bool MyApp::OnInit() {
     UpdateThemeColor();
 
     m_port = config->ReadLong("Network/Port", 8080);
-    g_apiToken = config->Read("Network/APIToken", L"default_token");
+    g_apiToken = config->Read("Network/APIToken", wxEmptyString);
+    if (g_apiToken.IsEmpty() || g_apiToken == L"default_token" || !IsValidNetToken(g_apiToken)) {
+        g_apiToken = GenerateRandomToken();
+        config->Write("Network/APIToken", g_apiToken);
+        config->Flush();
+    }
 
     MainFrame* frame;
     if (m_useExternalDB) {
@@ -261,9 +267,10 @@ bool MyApp::OnCmdLineParsed(wxCmdLineParser& parser) {
     wxString providedPath;
     if (parser.Found("d", &providedPath)) {
         wxFileName fn(providedPath);
+        fn.MakeAbsolute();
         if (fn.GetFullName().Lower() == wxString("wxnotepad.db")) {
             if (fn.IsDirWritable() || wxFileName::DirExists(fn.GetPath())) {
-                DBFilePath = providedPath;
+                DBFilePath = fn.GetFullPath();
                 m_useExternalDB = true;
             } else {
                 wxMessageBox(L"无法在指定路径创建或打开数据库：\n" + providedPath, L"错误", wxOK | wxICON_ERROR);

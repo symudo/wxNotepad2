@@ -92,18 +92,9 @@ public:
 
     void ExecuteGlobalSearch(const wxString& findText);
     void RenameCurrentItem(wxString& newName);
-    void OnMyCardViewPanelDClick(wxCommandEvent& event){
-        wxTreeItemId* itemPtr = static_cast<wxTreeItemId*>(event.GetClientData());
-        if (itemPtr){
-            wxTreeItemId item = *itemPtr;
-            delete itemPtr;
-            if (item.IsOk()){
-                SelectItem(item);
-            }
-        }
-        event.Skip();
-    }
+    void OnMyCardViewPanelDClick(wxCommandEvent& event);
     void OnChangeNoteTags(wxTreeEvent& event);
+    void ApplyNoteTagChanges(const wxString& newTagsText, const std::vector<int>& deletedTagIds);
     inline int GetTreeItemType(wxTreeItemId item);
     void RestoreNoteContent();//通过重新发送事件来还原笔记内容
     bool SelectPrevItem();
@@ -187,6 +178,7 @@ private:
 
     //事件辅助，非数据库操作
     inline bool IsTreeItemDescendant(wxTreeItemId parent, wxTreeItemId child);
+    bool IsTreeItemAlive(const wxTreeItemId& target) const;
     //事件辅助，数据库操作
     wxTreeItemId TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem, int flag);
     long long AppendNewRecordToPaths(sqlite3* db, wxString& name, int parentID, int type, int order, int stateIcon, int noteID, int trashed);
@@ -218,7 +210,7 @@ private:
 
     void ExportNode(const wxString& path, const wxTreeItemId& item);
     void RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item);
-    bool ImportSingleNote(const wxTreeItemId& root, const wxString& filepath);
+    bool ImportSingleNote(const wxTreeItemId& root, const wxString& filepath, std::vector<int>* createdIds = nullptr);
     void RecursiveImportFolder(const wxTreeItemId& parentTreeItem, const wxString& currentFolderPath);
     //递归复制节点，并处理data，不涉及数据库
     wxTreeItemId CopyItemRecursivelyAndMoveData(const wxTreeItemId& itemToCopy, const wxTreeItemId& targetParent, std::unordered_map<int, wxTreeItemId>& mapToUpdate);

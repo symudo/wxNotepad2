@@ -324,8 +324,6 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     SetControlState();
 
     Bind(wxEVT_BUTTON, &SettingDialog::OnOK, this, wxID_OK);
-    m_ImagePreviewMaxSize->Bind(wxEVT_KILL_FOCUS, &SettingDialog::OnTextCtrlKillFocus, this);
-    m_RecentItemMaxValue->Bind(wxEVT_KILL_FOCUS, &SettingDialog::OnTextCtrlKillFocus, this);
     m_hotkey->Bind(wxEVT_KEY_DOWN, &SettingDialog::OnHotkeyPressed, this);
 
     m_netApply->Bind(wxEVT_BUTTON, &SettingDialog::OnNetApply, this);
@@ -410,7 +408,10 @@ void SettingDialog::LoadConfig() {
         originData.dm_linkContent[i] = linkContent;
     }
     originData.dm_port = config.ReadLong("Network/Port", 8080);
-    originData.dm_token = config.Read("Network/APIToken", L"default_token");
+    originData.dm_token = config.Read("Network/APIToken", App->GetToken());
+    if (!IsValidNetToken(originData.dm_token)) {
+        originData.dm_token = App->GetToken();
+    }
 }
 
 void SettingDialog::SaveConfig() const {
@@ -529,15 +530,24 @@ void SettingDialog::GetControlState() {
 }
 
 void SettingDialog::OnOK(wxCommandEvent& event) {
-    // 主动同步带校验器的数字输入框，避免修改后直接按回车未触发 KILL_FOCUS 导致沿用旧值
+    // 主动同步并校验数字输入框，任一非法即阻止关闭对话框
     for (wxTextCtrl* ctrl : { m_ImagePreviewMaxSize, m_RecentItemMaxValue }) {
         if (ctrl) {
             if (wxValidator* validator = ctrl->GetValidator()) {
-                if (validator->Validate(ctrl)) {
-                    validator->TransferFromWindow();
+                if (!validator->Validate(this)) {
+                    ctrl->SetFocus();
+                    return;
                 }
+                validator->TransferFromWindow();
             }
         }
+    }
+    wxString tokenVal = m_token ? m_token->GetValue() : wxString();
+    if (!IsValidNetToken(tokenVal)) {
+        wxMessageBox(L"自定义 Token 不能为空，且仅允许英文字母、数字、下划线(_)与短横线(-)，长度不超过 128 位。",
+            L"参数错误", wxOK | wxICON_WARNING, this);
+        if (m_token) m_token->SetFocus();
+        return;
     }
     GetControlState();
     if (changedData != originData) {
@@ -546,45 +556,79 @@ void SettingDialog::OnOK(wxCommandEvent& event) {
     EndModal(wxID_OK);
 }
 
-void SettingDialog::OnTextCtrlKillFocus(wxFocusEvent& event) {
-    wxTextCtrl* textCtrl = wxDynamicCast(event.GetEventObject(), wxTextCtrl);
-    if (textCtrl) {
-        wxValidator* validator = textCtrl->GetValidator();
-        if (validator) {
-            if (validator->Validate(textCtrl)) {
-                validator->TransferFromWindow();
-            }
-        }
-    }
-    event.Skip();
-}
-
 void SettingDialog::OnHotkeyPressed(wxKeyEvent& event) {
     int keycode = event.GetKeyCode();
     int modifiers = event.GetModifiers();
 
-    if (keycode == WXK_CONTROL || keycode == WXK_ALT || keycode == WXK_SHIFT) {
+    // 放行 Tab 切焦点与 Esc 取消对话框
+    if (modifiers == wxMOD_NONE && (keycode == WXK_TAB || keycode == WXK_ESCAPE)) {
         event.Skip();
-        m_hotkey->SetValue(L"无");
         return;
     }
+
+    // Backspace/Delete 显式清空热键
+    if (modifiers == wxMOD_NONE && (keycode == WXK_BACK || keycode == WXK_DELETE)) {
+        m_hotkey->SetValue(L"无");
+        event.Skip(false);
+        return;
+    }
+
+    // 忽略纯修饰键（含左右 Win 键与锁定键），不覆写原热键
+    if (keycode == WXK_CONTROL || keycode == WXK_ALT || keycode == WXK_SHIFT ||
+        keycode == WXK_RAW_CONTROL || keycode == WXK_WINDOWS_LEFT || keycode == WXK_WINDOWS_RIGHT ||
+        keycode == WXK_WINDOWS_MENU || keycode == WXK_CAPITAL || keycode == WXK_NUMLOCK || keycode == WXK_SCROLL) {
+        event.Skip(false);
+        return;
+    }
+
+    // 仅允许带修饰键的组合或 F1~F12 功能键，防止无修饰单键劫持系统输入
+    bool isFunctionKey = (keycode >= WXK_F1 && keycode <= WXK_F12);
+    if (modifiers == wxMOD_NONE && !isFunctionKey) {
+        event.Skip(false);
+        return;
+    }
+
     wxAcceleratorEntry accelEntry(modifiers, keycode, wxID_ANY);
     wxString hotkeyString = accelEntry.ToString();
-    m_hotkey->SetValue(hotkeyString);
+    if (!hotkeyString.IsEmpty()) {
+        m_hotkey->SetValue(hotkeyString);
+    }
     event.Skip(false);
 }
 
 void SettingDialog::OnNetApply(wxCommandEvent& event) {
     auto App = GetMyAppInstance();
-    changedData.dm_port = m_portSpin->GetValue();
-    changedData.dm_token = m_token->GetValue();
+    int newPort = m_portSpin->GetValue();
+    wxString newToken = m_token->GetValue();
+    if (!IsValidNetToken(newToken)) {
+        wxMessageBox(L"自定义 Token 不能为空，且仅允许英文字母、数字、下划线(_)与短横线(-)，长度不超过 128 位。",
+            L"参数错误", wxOK | wxICON_WARNING, this);
+        m_token->SetFocus();
+        event.Skip(false);
+        return;
+    }
+
+    int oldPort = App->GetPort();
+    wxString oldToken = App->GetToken();
+    App->SetPort(newPort);
+    App->SetToken(newToken);
+
+    if (!m_parent || !m_parent->RestartServer()) {
+        App->SetPort(oldPort);
+        App->SetToken(oldToken);
+        event.Skip(false);
+        return;
+    }
+
+    changedData.dm_port = newPort;
+    changedData.dm_token = newToken;
+    originData.dm_port = newPort;
+    originData.dm_token = newToken;
     wxFileConfig config{ wxEmptyString,wxEmptyString,App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE };
     config.Write("Network/Port", changedData.dm_port);
     config.Write("Network/APIToken", changedData.dm_token);
-    GetMyAppInstance()->SetPort(changedData.dm_port);
-    GetMyAppInstance()->SetToken(changedData.dm_token);
+    config.Flush();
 
-    m_parent->RestartServer();
     wxLaunchDefaultBrowser(wxString::Format("http://localhost:%d", changedData.dm_port));
     event.Skip(false);
 }

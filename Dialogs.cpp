@@ -31,10 +31,10 @@ TagDialog::TagDialog(MainFrame* parent, const std::unordered_set<int>& existingT
     // 2. 应用对话框整体深浅色主题（在创建自定义配色 Token 前调用，避免覆盖芯片配色）
     ApplyDialogTheme(this, GetMyAppInstance()->GetDarkMode());
 
-    // 3. 填充当前笔记已有标签 Token 及全局可选标签库
+    // 3. 先完成外层布局确立滚动面板宽度，再填充标签并计算 FitInside
+    Layout();
     PopulateExistingTags();
     PopulateAvailableTags();
-
     Layout();
     CenterOnParent();
 
@@ -194,7 +194,6 @@ void TagDialog::OnQuickAddTag(wxCommandEvent& event) {
         m_newTagsTextCtrl->SetValue(trimmed);
         m_newTagsTextCtrl->SetInsertionPointEnd();
     }
-    btn->Disable();
 }
 
 // C++ 代码
@@ -244,7 +243,7 @@ void TagDialog::AddTagToken(int tagId, const wxString& tagName) {
     wxBitmapButton* deleteBtn = new wxBitmapButton(
         tagToken,
         wxID_ANY,
-        wxArtProvider::GetBitmap(wxART_CLOSE, wxART_BUTTON, wxSize(12, 12))
+        wxArtProvider::GetBitmap(wxART_CLOSE, wxART_BUTTON, FromDIP(wxSize(12, 12)))
     );
 
     // 应用按钮背景色
@@ -288,16 +287,7 @@ void TagDialog::OnTagTokenDelete(wxCommandEvent& event) {
 }
 
 void TagDialog::OnOK(wxCommandEvent& event) {
-    // 1. 解析新标签文本框内容
-    wxString input = m_newTagsTextCtrl->GetValue();
-    wxTreeEvent evt(EVT_UPDATE_NOTE_TAGS);
-
-    evt.SetItem(m_parent->m_tree->GetSelection());
-    evt.SetString(input);
-    evt.SetClientData(m_deletedTagIds);
-    m_deletedTagIds = nullptr;
-    wxPostEvent(m_parent, evt);
-    //TODO：在这里构造结果和事件数据结构，发送到父窗口
+    // 结果由调用方在 ShowModal() == wxID_OK 后同步读取，避免异步事件裸指针泄漏
     EndModal(wxID_OK);
 }
 

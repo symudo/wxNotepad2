@@ -23,7 +23,7 @@ MyTrayIcon::MyTrayIcon(MainFrame* frame): m_frame(frame), wxTaskBarIcon(){
     }
     Bind(wxEVT_TASKBAR_LEFT_DCLICK, [this](wxTaskBarIconEvent&){m_frame->Show(true); m_frame->Iconize(false); SetForegroundWindow((HWND)m_frame->GetHandle()); });
     Bind(wxEVT_MENU, [this](wxCommandEvent&){m_frame->Show(true); m_frame->Iconize(false); SetForegroundWindow((HWND)m_frame->GetHandle()); }, MainFrame::MENU_TRAY_RESTORE);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&){m_frame->OnExit(); }, MainFrame::MENU_TRAY_EXIT);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&){ if (m_frame && !m_frame->IsBeingDeleted()) m_frame->OnExit(); }, MainFrame::MENU_TRAY_EXIT);
 }
 
 wxMenu* MyTrayIcon::CreatePopupMenu(){

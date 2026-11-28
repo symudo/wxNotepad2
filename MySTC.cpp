@@ -5,6 +5,7 @@
 #include "App.h"
 #include "Helper.h"
 #include "SVG_ICON.h"
+#include <algorithm>
 #include <thread>
 MySTC::MySTC(wxWindow* parent, MainFrame* mainFrame, wxWindowID id) : wxStyledTextCtrl(parent, id), m_mainFrame(mainFrame) {
     wxConfigBase* config = wxConfigBase::Get();
@@ -132,11 +133,9 @@ void MySTC::InitRegExprAndIndicators() {
 
     IndicatorSetStyle(INDIC_COLOR_FULLBOX, wxSTC_INDIC_HIDDEN);
     IndicatorSetHoverStyle(INDIC_COLOR_FULLBOX, wxSTC_INDIC_FULLBOX);
-    IndicatorSetFlags(INDIC_COLOR_FULLBOX, wxSTC_INDICFLAG_VALUEFORE);
     IndicatorSetUnder(INDIC_COLOR_FULLBOX, true);
 
     IndicatorSetStyle(INDIC_COLOR_TEXTFORE, wxSTC_INDIC_HIDDEN);
-    IndicatorSetFlags(INDIC_COLOR_TEXTFORE, wxSTC_INDICFLAG_VALUEFORE);
     IndicatorSetHoverStyle(INDIC_COLOR_TEXTFORE, wxSTC_INDIC_TEXTFORE);
     //选中高亮
     IndicatorSetStyle(INDIC_MATCHES_HIGHLIGHT, wxSTC_INDIC_ROUNDBOX);
@@ -234,9 +233,10 @@ void MySTC::UpdateUrlIndicators() {
     int length = GetTextLength();
     if (length == 0)return;
     int totalLines = GetLineCount();
-    int startLine = DocLineFromVisible(GetFirstVisibleLine());
+    int firstVis = GetFirstVisibleLine();
+    int startLine = DocLineFromVisible(firstVis);
 
-    int endLine = std::min(startLine + LinesOnScreen(), totalLines - 1);
+    int endLine = std::min(DocLineFromVisible(firstVis + LinesOnScreen()), totalLines - 1);
     // 获取可见区域的范围
     int startPos = PositionFromLine(startLine);
     int endPos = GetLineEndPosition(endLine);
@@ -309,9 +309,10 @@ void MySTC::UpdateColorIndicators() {
     int length = GetTextLength();
     if (length == 0)return;
     int totalLines = GetLineCount();
-    int startLine = DocLineFromVisible(GetFirstVisibleLine());
+    int firstVis = GetFirstVisibleLine();
+    int startLine = DocLineFromVisible(firstVis);
 
-    int endLine = std::min(startLine + LinesOnScreen(), totalLines - 1);
+    int endLine = std::min(DocLineFromVisible(firstVis + LinesOnScreen()), totalLines - 1);
     // 获取可见区域的范围
     int startPos = PositionFromLine(startLine);
     int endPos = GetLineEndPosition(endLine);
@@ -360,18 +361,15 @@ void MySTC::UpdateColorIndicators() {
                 search_start = match_end_byte + 1;
                 continue;
             }
-            int match_start_char = ConvertBytePosToCharPos(text_wx, match_start_byte);
-            int match_end_char = ConvertBytePosToCharPos(text_wx, match_end_byte);
-            int char_len = match_end_char - match_start_char;
-            if (char_len <= 0) {
-                search_start = match_end_byte + 1;
-                continue;
-            }
-            wxString matchedColorCode = text_wx.Mid(match_start_char, char_len);
+            wxString matchedColorCode = wxString::FromUTF8(text_utf8.data() + match_start_byte, indicator_byte_len);
 
             wxColour color;
             if (color.Set(matchedColorCode)) {
                 auto colorValue = static_cast<int>(color.GetRGBA());
+                // Scintilla 将 indicator value == 0 视为清除指示器，为 #00000000 赋予极低非零 Alpha 保活
+                if (colorValue == 0) {
+                    colorValue = 0x01000000;
+                }
 
                 SetIndicatorCurrent(INDIC_COLOR_FULLBOX);
                 SetIndicatorValue(colorValue);
@@ -452,7 +450,11 @@ void MySTC::UpdateCustomFolding() {
         if (!m_hasCustomFolding) {
             return; // 文档原本就没有自定义折叠层级（如刚打开的纯文本大文件），0 次 SendMessage 直接返回
         }
+        ShowLines(0, lineCount - 1);
         for (int i = 0; i < lineCount; ++i) {
+            if (!GetFoldExpanded(i)) {
+                SetFoldExpanded(i, true);
+            }
             if (GetFoldLevel(i) != wxSTC_FOLDLEVELBASE) {
                 SetFoldLevel(i, wxSTC_FOLDLEVELBASE);
             }
@@ -540,8 +542,12 @@ void MySTC::UpdateCustomFolding() {
         }
     } else {
         for (int i = 0; i < lineCount; ++i) {
+            int oldLvl = GetFoldLevel(i);
             int lvl = targetLevels[static_cast<size_t>(i)];
-            if (GetFoldLevel(i) != lvl) {
+            if ((oldLvl & wxSTC_FOLDLEVELHEADERFLAG) && !(lvl & wxSTC_FOLDLEVELHEADERFLAG) && !GetFoldExpanded(i)) {
+                ToggleFold(i);
+            }
+            if (oldLvl != lvl) {
                 SetFoldLevel(i, lvl);
             }
         }
@@ -573,8 +579,9 @@ void MySTC::UpdateMatchesIndicator() {
     int length = GetTextLength();
     if (length == 0)return;
     int totalLines = GetLineCount();
-    int startLine = DocLineFromVisible(GetFirstVisibleLine());
-    int endLine = std::min(startLine + LinesOnScreen(), totalLines - 1);
+    int firstVis = GetFirstVisibleLine();
+    int startLine = DocLineFromVisible(firstVis);
+    int endLine = std::min(DocLineFromVisible(firstVis + LinesOnScreen()), totalLines - 1);
     // 获取可见区域的范围
     int startPos = PositionFromLine(startLine);
     int endPos = GetLineEndPosition(endLine);
@@ -590,12 +597,14 @@ void MySTC::UpdateMatchesIndicator() {
     SetIndicatorCurrent(INDIC_MATCHES_HIGHLIGHT);
     IndicatorClearRange(startPos, endPos - startPos);
 
+    int selStart = GetSelectionStart();
+    int selEnd = GetSelectionEnd();
+    if (selStart == selEnd || selEnd - selStart > 256 || LineFromPosition(selStart) != LineFromPosition(selEnd)) {
+        return;
+    }
     auto selectedText = GetSelectedText();
 
-    if (selectedText.IsEmpty() || selectedText.Find('\n') != wxNOT_FOUND || selectedText.Find(' ') != wxNOT_FOUND)return;
-    Freeze();
-
-    SetEvtHandlerEnabled(false);
+    if (selectedText.IsEmpty() || selectedText.Find('\n') != wxNOT_FOUND || selectedText.Find('\r') != wxNOT_FOUND || selectedText.Find(' ') != wxNOT_FOUND)return;
     wxScopedCharBuffer utf8Buffer = selectedText.ToUTF8();
     const char* searchBytes = utf8Buffer.data();
     int searchLen = utf8Buffer.length(); // 以字节计的长度
@@ -635,9 +644,6 @@ void MySTC::UpdateMatchesIndicator() {
             break;
         }
     }
-    //SendMsg(SCI_SETMODEVENTMASK, SC_MODEVENTMASKALL);
-    Thaw();
-    SetEvtHandlerEnabled(true);
 
     // HWND hwndSTC = (HWND)GetHandle();
     // // 使用 Win32 API 强制同步重绘
@@ -958,6 +964,7 @@ void MySTC::OnKeyDown2(wxKeyEvent& event) {
             m_lastHoverPos = startPos;
             ShowImagePreview(clientPt.x, clientPt.y, url);
         }
+        event.Skip();
         return;
     }
     // 如果按下 Ctrl 但不在 URL 上，或者不是图片 URL，则不做任何事
@@ -967,10 +974,14 @@ void MySTC::OnKeyDown2(wxKeyEvent& event) {
 void MySTC::OnKeyUp(wxKeyEvent& event) {
     //ctrl键抬起强制隐藏预览窗口
     if (event.GetKeyCode() == WXK_CONTROL) {
-        if (m_imagePreview && m_imagePreview->IsShown()) {
-            m_imagePreview->Hide();
+        if (m_imagePreview) {
+            m_imagePreview->ClearTarget();
+            if (m_imagePreview->IsShown()) {
+                m_imagePreview->Hide();
+            }
         }
         m_lastHoverPos = -1;
+        event.Skip();
         return;
     }
     event.Skip();
@@ -1007,8 +1018,15 @@ void MySTC::RemoveEmptyLines() {
         }
 
         if (isEmpty) {
-            GotoLine(line);
-            LineDelete();
+            if (line == GetLineCount() - 1 && line > 0) {
+                int prevEnd = GetLineEndPosition(line - 1);
+                SetTargetStart(prevEnd);
+                SetTargetEnd(endPos);
+                ReplaceTarget(wxString());
+            } else {
+                GotoLine(line);
+                LineDelete();
+            }
         }
     }
     EndUndoAction();
@@ -1145,52 +1163,37 @@ void MySTC::SwitchLine(bool up) {
     if ((up && currentLineNum == 0) || (!up && currentLineNum == totalLines - 1)) {
         return;
     }
-    BeginUndoAction();
-    // 1. 记录光标位置
+    int firstLine = up ? targetLineNum : currentLineNum;
+    int secondLine = firstLine + 1;
+
+    int firstStart = PositionFromLine(firstLine);
+    int firstContentEnd = GetLineEndPosition(firstLine);
+    int secondStart = PositionFromLine(secondLine);
+    int secondContentEnd = GetLineEndPosition(secondLine);
+
+    wxString firstText = GetTextRange(firstStart, firstContentEnd);
+    wxString sep = GetTextRange(firstContentEnd, secondStart);
+    wxString secondText = GetTextRange(secondStart, secondContentEnd);
+
+    // 1. 记录光标在当前行内的字节偏移
     int cursorOffset = GetCurrentPos() - PositionFromLine(currentLineNum);
-    int newCursorPos;
-
-    // 2. 处理末行换行符问题
-    bool isLastLineSwap = currentLineNum == totalLines - 1 || targetLineNum == totalLines - 1;
-    if (isLastLineSwap) {
-        InsertText(GetTextLength(), wxT("\n"));
-        totalLines++;
+    int curContentLen = GetLineEndPosition(currentLineNum) - PositionFromLine(currentLineNum);
+    if (cursorOffset > curContentLen) {
+        cursorOffset = curContentLen;
     }
 
-    // 3. 获取行文本和范围
-    int currentLineStartPos = PositionFromLine(currentLineNum);
-    int currentLineEndPos = PositionFromLine(currentLineNum + 1);
-    wxString currentLineText = GetTextRange(currentLineStartPos, currentLineEndPos);
-
-    int targetLineStartPos = PositionFromLine(targetLineNum);
-    int targetLineEndPos = PositionFromLine(targetLineNum + 1);
-    wxString targetLineText = GetTextRange(targetLineStartPos, targetLineEndPos);
-
-    // 4. 确定一次性替换的完整范围
-    int startPos = up ? targetLineStartPos : currentLineStartPos;
-    int endPos = up ? currentLineEndPos : targetLineEndPos;
-
-    // 5. 构建新的文本内容（已交换顺序）
-    wxString combinedText = up ? currentLineText + targetLineText : targetLineText + currentLineText;
-
-    // 6. 替换文本
-    SetTargetStart(startPos);
-    SetTargetEnd(endPos);
-    ReplaceTarget(combinedText);
-
-    // 7. 删除之前添加的临时换行符（纳入同一 Undo 事务，单步 Ctrl+Z 即可完整撤销）
-    if (isLastLineSwap && GetTextLength() > 0) {
-        SetTargetStart(GetTextLength() - 1);
-        SetTargetEnd(GetTextLength());
-        ReplaceTarget(wxString());
-    }
-
+    // 2. 一次性交换两行正文并保留原始行分隔符（单步 Undo，不破坏 CRLF/LF）
+    BeginUndoAction();
+    SetTargetStart(firstStart);
+    SetTargetEnd(secondContentEnd);
+    ReplaceTarget(secondText + sep + firstText);
     EndUndoAction();
 
-    // 8. 恢复光标位置
-    newCursorPos = PositionFromLine(targetLineNum) + cursorOffset;
-    if (newCursorPos > GetTextLength()) {
-        newCursorPos = GetTextLength();
+    // 3. 恢复光标位置
+    int newCursorPos = PositionFromLine(targetLineNum) + cursorOffset;
+    int newLineEnd = GetLineEndPosition(targetLineNum);
+    if (newCursorPos > newLineEnd) {
+        newCursorPos = newLineEnd;
     }
     GotoPos(newCursorPos);
 }
@@ -1215,16 +1218,23 @@ void MySTC::InsertSerials(wxArrayString& serials) {
     if (GetReadOnly() || serials.empty()) return;
     int selCount = GetSelections();
     if (selCount <= 0) return;
-    std::vector<int> originalCarets;
-    originalCarets.reserve(selCount);
+    struct CaretEntry {
+        int pos;
+        size_t serialIdx;
+    };
+    std::vector<CaretEntry> entries;
+    entries.reserve(selCount);
     for (int i = 0; i < selCount; ++i) {
-        originalCarets.push_back(GetSelectionNCaret(i));
+        entries.push_back({ GetSelectionNCaret(i), static_cast<size_t>(i) % serials.GetCount() });
     }
+    std::stable_sort(entries.begin(), entries.end(), [](const CaretEntry& a, const CaretEntry& b) {
+        return a.pos < b.pos;
+    });
     BeginUndoAction();
 
     for (int i = selCount - 1; i >= 0; --i) {
-        int pos = originalCarets[i];
-        wxString textToInsert = serials.Item(static_cast<size_t>(i) % serials.GetCount());
+        int pos = entries[i].pos;
+        const wxString& textToInsert = serials.Item(entries[i].serialIdx);
 
         SetTargetStart(pos);
         SetTargetEnd(pos);
@@ -1235,9 +1245,9 @@ void MySTC::InsertSerials(wxArrayString& serials) {
 
     // 计算新位置
     for (int i = 0; i < selCount; ++i) {
-        wxString textToInsert = serials.Item(static_cast<size_t>(i) % serials.GetCount());
-        int insertedByteLen = textToInsert.ToUTF8().length();
-        int newPos = originalCarets[i] + currentTotalOffset + insertedByteLen;
+        const wxString& textToInsert = serials.Item(entries[i].serialIdx);
+        int insertedByteLen = static_cast<int>(textToInsert.ToUTF8().length());
+        int newPos = entries[i].pos + currentTotalOffset + insertedByteLen;
         if (i == 0) {
             SetSelection(newPos, newPos);
         } else {
@@ -1510,7 +1520,7 @@ void MySTC::OnStcUpdateUI(wxStyledTextEvent& event) {
     int length;
     wxString statustext2 = wxString::Format(L"当前行：%d，列：%d", GetCurrentLine() + 1, GetColumn(GetCurrentPos()));
     if (selectionStart != selectionEnd) {
-        length = GetSelectedText().length();
+        length = CountCharacters(selectionStart, selectionEnd);
         statustext2 += wxString::Format(L"，选中：%d字符", length);
     }
     m_mainFrame->SetStatusText(statustext2, 2);
@@ -1621,10 +1631,11 @@ void MySTC::OnStcCharAdded(wxStyledTextEvent& event) {
     {
         int prevLine = GetCurrentLine() - 1;
         if (prevLine < 0) return;
+        int prevLineStartPos = PositionFromLine(prevLine);
         int prevLineEndPos = GetLineEndPosition(prevLine);
         int posBefore = prevLineEndPos;
         char chBefore = GetCharAt(posBefore);
-        for (; IsBlankChar(chBefore) && (posBefore > 0);) {
+        for (; IsBlankChar(chBefore) && (posBefore > prevLineStartPos);) {
             posBefore = PositionBefore(posBefore);
             chBefore = GetCharAt(posBefore);
         }
@@ -1634,6 +1645,9 @@ void MySTC::OnStcCharAdded(wxStyledTextEvent& event) {
             char* end = p + strlen(p);
             for (; p < end && (*(end - 1) == '=' || IsBlankChar(*(end - 1))); --end) {}
             *end = '\0';
+            auto isAsciiAlpha = [](char c) {
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+            };
             double dExprEval = 0.0;
             int exprErr = 1;
             while (p < end && exprErr) {
@@ -1646,9 +1660,15 @@ void MySTC::OnStcCharAdded(wxStyledTextEvent& event) {
                 }
                 dExprEval = te_interp(p, &exprErr);
                 if (exprErr) {
-                    // 求值失败时推进至下一个数字或运算符起点（跳过非 ASCII 后不再多吃一个数字）
-                    ++p;
-                    while (p < end && !(te_is_num(p) || te_is_op(p))) {
+                    // 求值失败时推进至下一个数字、运算符或函数名(ASCII 字母)起点
+                    if (isAsciiAlpha(*p)) {
+                        while (p < end && isAsciiAlpha(*p)) {
+                            ++p;
+                        }
+                    } else {
+                        ++p;
+                    }
+                    while (p < end && !(te_is_num(p) || te_is_op(p) || isAsciiAlpha(*p))) {
                         if ((*p & 0x80) != 0) {
                             while (p < end && (*p & 0x80) != 0) {
                                 ++p;
@@ -1683,34 +1703,27 @@ void MySTC::OnStcCharAdded(wxStyledTextEvent& event) {
         return;
     }
     case '=':
-    {
-        int endPos = GetCurrentPos();
-        if (endPos >= 4 && GetCharAt(endPos - 2) == '=' && GetCharAt(endPos - 3) == '=' && GetCharAt(endPos - 4) == '=' && endPos - 4 == PositionFromLine(GetCurrentLine())) {
-            CallAfter([this, endPos] {BeginUndoAction(); InsertText(endPos, "====================================\r\n"); GotoPos(PositionFromLine(GetCurrentLine() + 1)); EndUndoAction(); });
-        }
-        return;
-    }
     case '*':
-    {
-        int endPos = GetCurrentPos();
-        if (endPos >= 4 && GetCharAt(endPos - 2) == '*' && GetCharAt(endPos - 3) == '*' && GetCharAt(endPos - 4) == '*' && endPos - 4 == PositionFromLine(GetCurrentLine())) {
-            CallAfter([this, endPos] {BeginUndoAction(); InsertText(endPos, "************************************\r\n"); GotoPos(PositionFromLine(GetCurrentLine() + 1)); EndUndoAction(); });
-        }
-        return;
-    }
     case '#':
-    {
-        int endPos = GetCurrentPos();
-        if (endPos >= 4 && GetCharAt(endPos - 2) == '#' && GetCharAt(endPos - 3) == '#' && GetCharAt(endPos - 4) == '#' && endPos - 4 == PositionFromLine(GetCurrentLine())) {
-            CallAfter([this, endPos] {BeginUndoAction(); InsertText(endPos, "####################################\r\n"); GotoPos(PositionFromLine(GetCurrentLine() + 1)); EndUndoAction(); });
-        }
-        return;
-    }
     case '-':
     {
+        char sepChar = static_cast<char>(key);
         int endPos = GetCurrentPos();
-        if (endPos >= 4 && GetCharAt(endPos - 2) == '-' && GetCharAt(endPos - 3) == '-' && GetCharAt(endPos - 4) == '-' && endPos - 4 == PositionFromLine(GetCurrentLine())) {
-            CallAfter([this, endPos] {BeginUndoAction(); InsertText(endPos, "------------------------------------\r\n"); GotoPos(PositionFromLine(GetCurrentLine() + 1)); EndUndoAction(); });
+        if (endPos >= 4 && GetCharAt(endPos - 2) == sepChar && GetCharAt(endPos - 3) == sepChar && GetCharAt(endPos - 4) == sepChar && endPos - 4 == PositionFromLine(GetCurrentLine())) {
+            CallAfter([this, endPos, sepChar] {
+                if (GetReadOnly() || endPos > GetTextLength() || endPos < 4) return;
+                if (GetCharAt(endPos - 1) != sepChar || GetCharAt(endPos - 2) != sepChar ||
+                    GetCharAt(endPos - 3) != sepChar || GetCharAt(endPos - 4) != sepChar ||
+                    endPos - 4 != PositionFromLine(LineFromPosition(endPos))) {
+                    return;
+                }
+                const char* eol = (GetEOLMode() == wxSTC_EOL_CRLF) ? "\r\n" : ((GetEOLMode() == wxSTC_EOL_CR) ? "\r" : "\n");
+                wxString fill = wxString(static_cast<size_t>(36), static_cast<wxUniChar>(sepChar)) + eol;
+                BeginUndoAction();
+                InsertText(endPos, fill);
+                GotoPos(PositionFromLine(LineFromPosition(endPos) + 1));
+                EndUndoAction();
+            });
         }
         return;
     }
@@ -1916,8 +1929,9 @@ ImagePreviewPopup::ImagePreviewPopup(wxWindow* parent) : wxPopupWindow(parent, w
 ImagePreviewPopup::~ImagePreviewPopup() {
     m_expiryTimer.Stop();
     if (m_aliveGuard) {
-        std::lock_guard<std::mutex> lock(m_aliveGuard->mtx);
+        std::unique_lock<std::mutex> lock(m_aliveGuard->mtx);
         m_aliveGuard->alive = false;
+        m_aliveGuard->cv.wait(lock, [&]() { return m_aliveGuard->inFlight == 0; });
     }
 }
 
@@ -1948,34 +1962,51 @@ void ImagePreviewPopup::RequestImage(const wxString& filePath) {
     m_loadingPaths.insert(filePath);
 
     auto guard = m_aliveGuard;
-    int maxSize = m_maxsize;
-    std::thread([this, guard, maxSize, filePath]() {
-        wxImage image;
-        _wxLogMessage(L"后台载入图片中: %s", filePath);
-        wxThreadEvent* evt = nullptr;
-        if (image.LoadFile(filePath)) {
-            _wxLogMessage(L"载入完成: %s", filePath);
-            int w = image.GetWidth();
-            int h = image.GetHeight();
-            if (w > maxSize || h > maxSize) {
-                double scale = std::min((double)maxSize / w, (double)maxSize / h);
-                image.Rescale(wxMax(1, static_cast<int>(w * scale)), wxMax(1, static_cast<int>(h * scale)));
-            }
-
-            evt = new wxThreadEvent(wxEVT_THREAD, wxID_ANY);
-            evt->SetPayload(image);
-            evt->SetString(filePath);
-        } else {
-            evt = new wxThreadEvent(wxEVT_THREAD, wxID_ANY);
-            evt->SetString(L"LOAD_FAILED:" + filePath);
-        }
+    {
         std::lock_guard<std::mutex> lock(guard->mtx);
-        if (guard->alive) {
-            wxQueueEvent(this, evt);
-        } else {
-            delete evt;
+        if (!guard->alive) {
+            m_loadingPaths.erase(filePath);
+            return;
         }
+        ++guard->inFlight;
+    }
+    int maxSize = m_maxsize;
+    try {
+        std::thread([this, guard, maxSize, filePath]() {
+            wxImage image;
+            wxThreadEvent* evt = nullptr;
+            if (image.LoadFile(filePath)) {
+                int w = image.GetWidth();
+                int h = image.GetHeight();
+                if (w > maxSize || h > maxSize) {
+                    double scale = std::min((double)maxSize / w, (double)maxSize / h);
+                    image.Rescale(wxMax(1, static_cast<int>(w * scale)), wxMax(1, static_cast<int>(h * scale)));
+                }
+
+                evt = new wxThreadEvent(wxEVT_THREAD, wxID_ANY);
+                evt->SetPayload(image);
+                evt->SetString(filePath);
+            } else {
+                evt = new wxThreadEvent(wxEVT_THREAD, wxID_ANY);
+                evt->SetString(L"LOAD_FAILED:" + filePath);
+            }
+            std::lock_guard<std::mutex> lock(guard->mtx);
+            if (guard->alive) {
+                wxQueueEvent(this, evt);
+            } else {
+                delete evt;
+            }
+            if (--guard->inFlight == 0) {
+                guard->cv.notify_all();
+            }
         }).detach();
+    } catch (...) {
+        m_loadingPaths.erase(filePath);
+        std::lock_guard<std::mutex> lock(guard->mtx);
+        if (--guard->inFlight == 0) {
+            guard->cv.notify_all();
+        }
+    }
 }
 
 void ImagePreviewPopup::OnImageLoaded(wxThreadEvent& event) {

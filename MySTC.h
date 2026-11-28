@@ -1,5 +1,6 @@
 #pragma once
 #include "pch.h"
+#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -26,7 +27,9 @@ public:
 private:
     struct AliveGuard {
         std::mutex mtx;
+        std::condition_variable cv;
         bool alive = true;
+        int inFlight = 0;
     };
     std::shared_ptr<AliveGuard> m_aliveGuard = std::make_shared<AliveGuard>();
     void OnTimer(wxTimerEvent& event) { CleanCache(); };

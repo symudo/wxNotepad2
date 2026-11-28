@@ -257,7 +257,7 @@ private:
             long startPos = m_stc->GetSelectionEnd();
             foundPos = m_stc->FindText(startPos, docLen, findText, flags);
             if (foundPos == -1) {
-                foundPos = m_stc->FindText(0, startPos, findText, flags);
+                foundPos = m_stc->FindText(0, docLen, findText, flags);
             }
         } else {
             long startPos = m_stc->GetSelectionStart();
@@ -265,7 +265,7 @@ private:
                 foundPos = m_stc->FindText(startPos, 0, findText, flags);
             }
             if (foundPos == -1) {
-                foundPos = m_stc->FindText(docLen, startPos, findText, flags);
+                foundPos = m_stc->FindText(docLen, 0, findText, flags);
             }
         }
 
@@ -692,15 +692,22 @@ bool MainFrame::MSWHandleMessage(WXLRESULT* result, WXUINT message, WXWPARAM wPa
     if (message == WM_HOTKEY) {
         int hotkeyId = (int)wParam;
         if (hotkeyId == HOTKEY_ID_GLOBAL_FUNC) {
-            // 全局快捷键消息
-            if (IsIconized() || !IsShown()) {
+            // 全局快捷键消息：隐藏、最小化或被其他窗口遮挡时优先唤出置前；已在前台可见时保存后隐藏/最小化
+            if (IsIconized() || !IsShown() || ::GetForegroundWindow() != m_hMainFrame) {
                 if (!IsShown()) Show(true);
                 if (IsIconized()) Iconize(false);
                 Raise();
+                if (m_hMainFrame) {
+                    ::SetForegroundWindow(m_hMainFrame);
+                }
                 if (m_scintilla && m_simplebook && m_simplebook->GetSelection() == ID_ScintillaPage) {
                     m_scintilla->SetFocus();
                 }
             } else {
+                if (m_tree) {
+                    m_tree->CommitPendingLabelEdit();
+                }
+                FlushAutoSave();
                 if (m_minimizeToTray) {
                     Hide();
                 } else {
@@ -798,12 +805,20 @@ MainFrame::MainFrame(const wxString& title) : wxFrame(NULL, wxID_ANY, title) {
     if (!appIcons.IsEmpty()) {
         SetIcons(appIcons);
     }
-    // 设置窗口大小和位置
+    // 设置窗口大小和位置（校验目标矩形是否落在任一当前显示器可见区域内，避免拔掉副屏后窗口落到屏外）
     int x = config->ReadLong("MainWindow/X", 100);
     int y = config->ReadLong("MainWindow/Y", 100);
     int width = config->ReadLong("MainWindow/Width", 800);
     int height = config->ReadLong("MainWindow/Height", 600);
-    SetSize(x, y, width, height);
+    if (width < 200) width = 800;
+    if (height < 150) height = 600;
+    RECT savedRect{ x, y, x + width, y + height };
+    if (::MonitorFromRect(&savedRect, MONITOR_DEFAULTTONULL) != nullptr) {
+        SetSize(x, y, width, height);
+    } else {
+        SetSize(width, height);
+        Centre();
+    }
 
     InitUI();
     InitBind();
@@ -832,7 +847,12 @@ MainFrame::MainFrame(const wxString& title) : wxFrame(NULL, wxID_ANY, title) {
 }
 
 MainFrame::~MainFrame() {
+    m_exiting = true;
     m_autoSaveTimer.Stop();
+    if (m_updateRequest.IsOk()) {
+        m_updateRequest.Cancel();
+        m_updateRequest = wxWebRequest();
+    }
     UnregisterGlobalHotKey();
     // 析构期直接移除 Win32 剪贴板监听，避免访问正在销毁的状态栏/工具栏
     if (m_EnableClipboardToSTC && m_hMainFrame) {
@@ -904,7 +924,6 @@ void MainFrame::InitBind() {
     Bind(EVT_SHOW_NODE_CONTENT, &MainFrame::OnShowNoteContent, this);
     Bind(EVT_CARD_LEFT_DCLICK, &MyTreeCtrl::OnMyCardViewPanelDClick, m_tree);
     m_tree->InitBind();
-    Bind(EVT_UPDATE_NOTE_TAGS, &MyTreeCtrl::OnChangeNoteTags, m_tree);
     Bind(wxEVT_SYS_COLOUR_CHANGED, &MainFrame::OnSysColorChange2, this);
     //工具栏控件事件
     if (m_Choice) {
@@ -917,7 +936,11 @@ void MainFrame::InitBind() {
     Bind(wxEVT_ICONIZE, [this](wxIconizeEvent&) {if (IsIconized() && m_minimizeToTray) { if (m_tree) { m_tree->CommitPendingLabelEdit(); } FlushAutoSave(); Hide(); }; });
     Bind(wxEVT_ACTIVATE, &MainFrame::OnActivate, this);
     Bind(wxEVT_TIMER, &MainFrame::OnAutoSaveTimer, this, ID_TIMER_AUTOSAVE);
-    Bind(wxEVT_QUERY_END_SESSION, [this](wxCloseEvent&) {OnExit(); });
+    Bind(wxEVT_QUERY_END_SESSION, [this](wxCloseEvent& event) {
+        PersistStateBeforeExit(false);
+        event.Skip();
+    });
+    Bind(wxEVT_END_SESSION, [this](wxCloseEvent&) { OnExit(); });
     // 检查更新回调（只绑定一次，避免重复弹窗）
     Bind(wxEVT_WEBREQUEST_STATE, &MainFrame::OnCheckUpdateResponse, this);
 
@@ -994,18 +1017,24 @@ void MainFrame::InitBind() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->SetViewWhiteSpace(m_scintilla->GetViewWhiteSpace() ^ 1); }, MENU_SHOW_WHITESPACE);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->SetViewEOL(!m_scintilla->GetViewEOL()); }, MENU_SHOW_EOL);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
-        m_enableNetServer = !m_enableNetServer;
-        if (m_enableNetServer) {
-            StartServer();
+        if (!m_enableNetServer) {
+            m_enableNetServer = StartServer();
         } else {
-            m_server->Stop();
+            m_enableNetServer = false;
+            if (m_server) {
+                m_server->Stop();
+            }
         }
         }, MENU_NET_SERVER);
     Bind(wxEVT_MENU, &MainFrame::OnGlobalSettings, this, MENU_GLOBAL_SETTINGS);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {auto app = GetMyAppInstance(); wxLaunchDefaultApplication(app->GetConfigFilePath()); }, MENU_EDIT_CONFIGFILE);
     //帮助菜单
     Bind(wxEVT_MENU, &MainFrame::OnAbout, this, ID_About);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {wxLaunchDefaultApplication(L"wxNotepad2帮助.md"); }, MENU_HELP_TOPICS);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) {
+        wxFileName exePath(wxStandardPaths::Get().GetExecutablePath());
+        wxString helpPath = exePath.GetPath() + wxFileName::GetPathSeparator() + L"wxNotepad2帮助.md";
+        wxLaunchDefaultApplication(helpPath);
+    }, MENU_HELP_TOPICS);
     Bind(wxEVT_MENU, &MainFrame::OnCheckUpdate, this, MENU_CHECK_UPDATE);
     //UpdateUI事件
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateQuickSwitchMenu, this, MENU_QUICK_SWITCH_BASE, MENU_ASSIGN_HOTKEY_BASE + 50);
@@ -1046,21 +1075,30 @@ void MainFrame::switchToScintillaCtrl() {
     if (m_Choice)m_Choice->Enable();
 }
 
-void MainFrame::PersistStateBeforeExit() {
+bool MainFrame::PersistStateBeforeExit(bool closeDialogs) {
     if (m_tree) {
         m_tree->CommitPendingLabelEdit();
     }
     FlushAutoSave();
     ResetAutoSaveSession();
-    //关闭所有对话框
-    wxWindowList::iterator iter;
-    for (iter = wxTopLevelWindows.begin(); iter != wxTopLevelWindows.end(); ++iter) {
-        wxWindow* win = *iter;
-        wxDialog* dlg = wxDynamicCast(win, wxDialog);
-        if (dlg && dlg != (wxWindow*)this) {
-            if (dlg->IsShown()) {
-                _wxLogMessage(L"主窗口关闭时强制关闭对话框: %s", dlg->GetTitle());
+    // 快照遍历并按模态/非模态区分关闭所有对话框，避免活链表迭代器失效与非模态 EndModal 断言
+    bool hadModalDialog = false;
+    if (closeDialogs) {
+        std::vector<wxDialog*> dialogsToClose;
+        for (wxWindow* win : wxTopLevelWindows) {
+            wxDialog* dlg = wxDynamicCast(win, wxDialog);
+            if (dlg && dlg != static_cast<wxWindow*>(this) && dlg->IsShown()) {
+                dialogsToClose.push_back(dlg);
+            }
+        }
+        for (wxDialog* dlg : dialogsToClose) {
+            if (!dlg->IsShown()) continue;
+            _wxLogMessage(L"主窗口关闭时强制关闭对话框: %s", dlg->GetTitle());
+            if (dlg->IsModal()) {
+                hadModalDialog = true;
                 dlg->EndModal(wxID_CANCEL);
+            } else {
+                dlg->Close(true);
             }
         }
     }
@@ -1090,16 +1128,30 @@ void MainFrame::PersistStateBeforeExit() {
         config.Write("Shortcuts/Shortcut" + std::to_string(i + 1), m_quickSwitchMenuIds[i]);
     }
     config.Flush(); // 确保数据写入文件
+    return hadModalDialog;
 }
 
 void MainFrame::OnExit() {
-    PersistStateBeforeExit();
-    Destroy();
+    if (m_exiting) return;
+    m_exiting = true;
+    bool hadModalDialog = PersistStateBeforeExit(true);
+    if (hadModalDialog) {
+        // 等待嵌套的 ShowModal 调用栈安全返回后再销毁主窗口，避免返回后访问已析构 this
+        CallAfter([this]() {
+            if (!IsBeingDeleted()) {
+                Destroy();
+            }
+        });
+    } else {
+        Destroy();
+    }
 }
 
 void MainFrame::OnRestart() {
+    if (m_exiting) return;
+    m_exiting = true;
     // 先落盘未保存笔记与配置、停止服务并释放热键，避免新旧进程资源冲突
-    PersistStateBeforeExit();
+    PersistStateBeforeExit(true);
     if (m_server) {
         m_server->Stop();
     }
@@ -1125,6 +1177,7 @@ void MainFrame::OnRestart() {
         ::CloseHandle(pi.hThread);
         Destroy();
     } else {
+        m_exiting = false;
         GetMyAppInstance()->EnsureSingleInstanceChecker();
         RegisterGlobalHotkey();
         _wxLogError(L"重启失败");
@@ -1292,10 +1345,12 @@ void MainFrame::OnActivate(wxActivateEvent& event) {
     event.Skip();
 }
 
-void MainFrame::RestartServer() {
-    if (m_enableNetServer)m_server->Stop();
-    m_enableNetServer = true;
-    StartServer();
+bool MainFrame::RestartServer() {
+    if (m_enableNetServer && m_server) {
+        m_server->Stop();
+    }
+    m_enableNetServer = StartServer();
+    return m_enableNetServer;
 }
 
 void MainFrame::OnUpdateEditorMenu(wxUpdateUIEvent& event) {
@@ -1309,6 +1364,17 @@ void MainFrame::OnUpdateEditorMenu(wxUpdateUIEvent& event) {
         return;
     }
     int id = event.GetId();
+    if (m_scintilla->GetReadOnly()) {
+        bool allowedInReadOnly = (id == MENU_SELECTALL || id == MENU_COPY || id == MENU_COPY_ALL ||
+                                  id == MENU_COPY_AS_TXT || id == MENU_COPY_AS_MD || id == MENU_SEARCH_REPLACE ||
+                                  id == MENU_AUTO_LINEBREAK || id == MENU_SHOW_MATCHES_INDICATOR ||
+                                  id == MENU_SHOW_SYMBOL || id == MENU_SHOW_WHITESPACE || id == MENU_SHOW_EOL);
+        if (id == MENU_APPEND_CLIPBOARD) {
+            event.Check(m_EnableClipboardToSTC);
+        }
+        event.Enable(allowedInReadOnly);
+        return;
+    }
     if (id == MENU_UNDO) {
         event.Enable(m_scintilla->CanUndo());
     } else if (id == MENU_REDO) {
@@ -1432,7 +1498,7 @@ void MainFrame::OnFindSql(wxCommandEvent& event) {
         }
     }
     GlobalSearchDialog dlg(this, initialText);
-    if (dlg.ShowModal() == wxID_OK) {
+    if (dlg.ShowModal() == wxID_OK && !m_exiting && !IsBeingDeleted()) {
         wxString findText = dlg.GetSearchText();
         if (!findText.IsEmpty()) {
             m_lastGlobalSearchText = findText;
@@ -1446,11 +1512,6 @@ void MainFrame::OnCharHook(wxKeyEvent& event) {
     if (key == WXK_ESCAPE && m_findBar && m_findBar->IsShown()) {
         m_findBar->CloseBar();
         return;
-    }
-    if (key == WXK_CONTROL) {
-        if (m_scintilla->IsMouseInWindow()) {
-            m_scintilla->SetFocus();
-        }
     }
     event.Skip();
 }
@@ -1667,47 +1728,57 @@ static inline picojson::value GetNoteResponseByUrl(sqlite3* db, const wxString& 
     return picojson::value(res_obj);
 }
 void MainFrame::OnHttpRequest(wxThreadEvent& event) {
-    NoteTask* task = event.GetPayload<NoteTask*>();
-    if (!task) return;
+    if (m_exiting || IsBeingDeleted()) return;
+    NoteTask task = event.GetPayload<NoteTask>();
 
     sqlite3* db = GetMyAppInstance()->db;
     // 根据 action 分类处理业务逻辑
-    if (task->action == L"get_by_url") {
+    if (task.action == L"get_by_url") {
         // 从数据库读取逻辑,跳过treectrl的操作直接读取数据库
-        auto resultValue = GetNoteResponseByUrl(db, task->url);
+        auto resultValue = GetNoteResponseByUrl(db, task.url);
         std::string responseJson = resultValue.serialize();
-        m_server->SendResponse(task->requestId, responseJson);
-        delete task;
-    } else if (task->action == L"save_by_url") {
+        if (m_server) {
+            m_server->SendResponse(task.requestId, responseJson);
+        }
+    } else if (task.action == L"save_by_url") {
         // 写入到treectrl，调用treectrl的方法
-        m_tree->AddWebCollection(task->url, task->title, task->content);
+        if (m_tree) {
+            m_tree->AddWebCollection(task.url, task.title, task.content);
+        }
         std::string responseJson = "{\"status\":\"success\"}";
-        m_server->SendResponse(task->requestId, responseJson);
-        delete task;
-    } else if (task->action == L"append_to_note") {
-        m_tree->SwitchToWebCollectionNote();
-        //用CallAfter异步执行，并校验窗口与编辑页有效状态
+        if (m_server) {
+            m_server->SendResponse(task.requestId, responseJson);
+        }
+    } else if (task.action == L"append_to_note") {
+        if (m_tree) {
+            m_tree->SwitchToWebCollectionNote();
+        }
+        //用CallAfter异步执行，按值捕获 task 并校验窗口与编辑页有效状态
         CallAfter([this, task]() {
-            if (!IsBeingDeleted() && m_scintilla && m_simplebook &&
+            if (!m_exiting && !IsBeingDeleted() && m_scintilla && m_simplebook &&
                 m_simplebook->GetSelection() == ID_ScintillaPage && !m_scintilla->GetReadOnly()) {
                 m_scintilla->AppendText("\n----------------------------------------\n"
-                    + task->title + "\n" + task->content
+                    + task.title + "\n" + task.content
                 );
                 if (m_server) {
-                    m_server->SendResponse(task->requestId, "{\"status\":\"success\"}");
+                    m_server->SendResponse(task.requestId, "{\"status\":\"success\"}");
                 }
             } else if (m_server) {
-                m_server->SendResponse(task->requestId, "{\"status\":\"error\",\"message\":\"editor unavailable\"}");
+                m_server->SendResponse(task.requestId, "{\"status\":\"error\",\"message\":\"editor unavailable\"}");
             }
-            delete task;
             });
     } else {
-        m_server->SendResponse(task->requestId, "{\"status\":\"error\",\"message\":\"unknown action\"}");
-        delete task;
+        if (m_server) {
+            m_server->SendResponse(task.requestId, "{\"status\":\"error\",\"message\":\"unknown action\"}");
+        }
     }
 }
 
-void MainFrame::StartServer() {
+bool MainFrame::StartServer() {
+    if (!m_server) {
+        m_enableNetServer = false;
+        return false;
+    }
     wxString htmlContent;
 
     HINSTANCE hInst = wxGetInstance();
@@ -1726,16 +1797,27 @@ void MainFrame::StartServer() {
         _wxLogMessage(L"未找到外部 index.html，使用内置默认页面");
     }
 
-    //替换
-    wxString portStr = wxString::Format("%d", GetMyAppInstance()->GetPort());
+    // 替换端口与安全校验后的 Token（仅允许 [A-Za-z0-9_-]，额外兜底转义防止注入）
+    int port = GetMyAppInstance()->GetPort();
+    wxString portStr = wxString::Format("%d", port);
     htmlContent.Replace("{{APP_PORT}}", portStr);
     wxString tokenStr = GetMyAppInstance()->GetToken();
+    if (!IsValidNetToken(tokenStr)) {
+        tokenStr = GenerateRandomToken();
+        GetMyAppInstance()->SetToken(tokenStr);
+    }
     htmlContent.Replace("{{APP_TOKEN}}", tokenStr);
 
-    if (m_server->Start(GetMyAppInstance()->GetPort(), htmlContent)) {
+    if (m_server->Start(port, htmlContent)) {
         _wxLogMessage(L"服务器已启动");
+        SetStatusText(wxString::Format(L"网络服务已启动 (127.0.0.1:%d)", port), 0);
+        return true;
     }
-
+    m_enableNetServer = false;
+    SetStatusText(wxString::Format(L"网络服务启动失败：端口 %d 可能已被占用", port), 0);
+    wxMessageBox(wxString::Format(L"网络服务启动失败，端口 %d 可能已被其他程序占用。", port),
+                 L"网络服务错误", wxOK | wxICON_ERROR, this);
+    return false;
 }
 
 void MainFrame::OnRepairEncoding(wxCommandEvent& event) {
@@ -1747,8 +1829,12 @@ void MainFrame::OnRepairEncoding(wxCommandEvent& event) {
     if (!rawLen)return;
     int id = event.GetId();
     wxCSConv targetConv((wxFontEncoding)(id - MENU_ENCODING_BASE));
-    m_scintilla->Freeze();
     wxString fixedContent(rawBytes, targetConv, rawLen);
+    if (fixedContent.IsEmpty()) {
+        SetStatusText(L"所选编码无法解码当前内容，未修改笔记", 0);
+        return;
+    }
+    m_scintilla->Freeze();
     m_scintilla->SetText(fixedContent);
     m_scintilla->Thaw();
 }
@@ -2020,13 +2106,21 @@ void MainFrame::OnEditTags(wxCommandEvent& event) {
     sqlite3* db = GetMyAppInstance()->db;
     auto currentTaglist = m_tree->GetNoteTagList(db, data->GetID());
     TagDialog tagDialog(this, currentTaglist, m_tree->m_TagsList);
-    tagDialog.ShowModal();
+    if (tagDialog.ShowModal() == wxID_OK && !m_exiting && !IsBeingDeleted()) {
+        const auto* deletedIds = tagDialog.GetDeletedTagIds();
+        m_tree->ApplyNoteTagChanges(tagDialog.GetNewTagsString(),
+            deletedIds ? *deletedIds : std::vector<int>{});
+    }
 }
 
 void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
     SettingDialog settingsDialog(this);
     UnregisterGlobalHotKey();
-    if (settingsDialog.ShowModal() == wxID_OK) {
+    int modalRes = settingsDialog.ShowModal();
+    if (m_exiting || IsBeingDeleted()) {
+        return;
+    }
+    if (modalRes == wxID_OK) {
         if (settingsDialog.originData == settingsDialog.changedData) {
             RegisterGlobalHotkey();
             return;
@@ -2064,6 +2158,12 @@ void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
 
         m_scintilla->SetPreviewPicLength(settingsDialog.changedData.dm_ImagePreviewMaxSize);
 
+        if (m_enableNetServer &&
+            (settingsDialog.originData.dm_port != settingsDialog.changedData.dm_port ||
+             settingsDialog.originData.dm_token != settingsDialog.changedData.dm_token)) {
+            RestartServer();
+        }
+
         bool needRestart = (settingsDialog.originData.dm_themeMode != settingsDialog.changedData.dm_themeMode ||
                             settingsDialog.originData.dm_darkmode != settingsDialog.changedData.dm_darkmode ||
                             settingsDialog.originData.dm_DarkModeThemeColor != settingsDialog.changedData.dm_DarkModeThemeColor ||
@@ -2085,29 +2185,34 @@ void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
 }
 
 void MainFrame::OnCheckUpdate(wxCommandEvent& event) {
+    if (m_updateRequest.IsOk() && m_updateRequest.GetState() == wxWebRequest::State_Active) {
+        return;
+    }
     auto menuBar = GetMenuBar();
     if (menuBar) {
         menuBar->Enable(MENU_CHECK_UPDATE, false);
     }
     SetStatusText(L"正在检查更新...");
     wxString url = "https://api.github.com/repos/symudo/wxNotepad2/releases/latest";
-    auto m_request = wxWebSession::GetDefault().CreateRequest(this, url);
-    if (!m_request.IsOk()) {
+    m_updateRequest = wxWebSession::GetDefault().CreateRequest(this, url);
+    if (!m_updateRequest.IsOk()) {
         wxMessageBox(L"无法初始化网络请求，请检查网络连接。", L"错误", wxOK | wxICON_ERROR, this);
         if (menuBar) menuBar->Enable(MENU_CHECK_UPDATE, true);
         SetStatusText(L"就绪");
         return;
     }
 
-    m_request.SetHeader("User-Agent", "wxNotepad2");
-    m_request.SetHeader("Accept", "application/vnd.github+json");
-    m_request.Start();
+    m_updateRequest.SetHeader("User-Agent", "wxNotepad2");
+    m_updateRequest.SetHeader("Accept", "application/vnd.github+json");
+    m_updateRequest.Start();
 }
 
 void MainFrame::OnCheckUpdateResponse(wxWebRequestEvent& evt) {
+    if (m_exiting || IsBeingDeleted()) return;
     auto menuBar = GetMenuBar();
     if (evt.GetState() == wxWebRequest::State_Completed) {
-        std::string json_str = evt.GetResponse().AsString().ToStdString();
+        wxScopedCharBuffer utf8 = evt.GetResponse().AsString().ToUTF8();
+        std::string json_str(utf8.data() ? utf8.data() : "", utf8.length());
         picojson::value v;
         std::string err = picojson::parse(v, json_str);
 
@@ -2130,11 +2235,15 @@ void MainFrame::OnCheckUpdateResponse(wxWebRequestEvent& evt) {
     } else if (evt.GetState() == wxWebRequest::State_Failed) {
         wxMessageBox(L"无法连接到 GitHub 服务器：\n" + evt.GetErrorDescription(),
             L"错误", wxOK | wxICON_ERROR, this);
+    } else if (evt.GetState() == wxWebRequest::State_Unauthorized) {
+        wxMessageBox(L"检查更新请求需要网络认证，无法完成检查。", L"错误", wxOK | wxICON_ERROR, this);
     }
 
     if (evt.GetState() == wxWebRequest::State_Completed ||
         evt.GetState() == wxWebRequest::State_Failed ||
-        evt.GetState() == wxWebRequest::State_Cancelled) {
+        evt.GetState() == wxWebRequest::State_Cancelled ||
+        evt.GetState() == wxWebRequest::State_Unauthorized) {
+        m_updateRequest = wxWebRequest();
         if (menuBar) menuBar->Enable(MENU_CHECK_UPDATE, true);
         SetStatusText(L"就绪");
     }

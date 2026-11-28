@@ -98,7 +98,6 @@ private:
     void SetControlState();
     void GetControlState();
     void OnOK(wxCommandEvent& event);
-    void OnTextCtrlKillFocus(wxFocusEvent& event);
     void OnHotkeyPressed(wxKeyEvent& event);
     void OnNetApply(wxCommandEvent& event);
     // Validator variables

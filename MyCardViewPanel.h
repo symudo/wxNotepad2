@@ -38,6 +38,7 @@ private:
     int Id = 0;
     int noteId = -1;
     wxTreeItemId m_treeItemId;
+    wxString m_rawContentPreview;
     wxStaticBitmap* m_iconBitmap = nullptr;
     wxStaticText* m_titleText = nullptr;
     wxStaticText* m_infoText = nullptr;
