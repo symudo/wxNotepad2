@@ -675,6 +675,9 @@ bool MainFrame::MSWHandleMessage(WXLRESULT* result, WXUINT message, WXWPARAM wPa
         if (!IsShown()) {
             Show(true);
         }
+        if (m_hMainFrame && !::IsWindowVisible(m_hMainFrame)) {
+            ::ShowWindow(m_hMainFrame, SW_SHOW);
+        }
         Raise();
         if (m_scintilla && m_simplebook && m_simplebook->GetSelection() == ID_ScintillaPage) {
             m_scintilla->SetFocus();
@@ -693,8 +696,12 @@ bool MainFrame::MSWHandleMessage(WXLRESULT* result, WXUINT message, WXWPARAM wPa
         int hotkeyId = (int)wParam;
         if (hotkeyId == HOTKEY_ID_GLOBAL_FUNC) {
             // 全局快捷键消息：隐藏、最小化或被其他窗口遮挡时优先唤出置前；已在前台可见时保存后隐藏/最小化
-            if (IsIconized() || !IsShown() || ::GetForegroundWindow() != m_hMainFrame) {
+            const bool winVisible = m_hMainFrame ? (::IsWindowVisible(m_hMainFrame) != FALSE) : IsShown();
+            if (IsIconized() || !IsShown() || !winVisible || ::GetForegroundWindow() != m_hMainFrame) {
                 if (!IsShown()) Show(true);
+                if (m_hMainFrame && !::IsWindowVisible(m_hMainFrame)) {
+                    ::ShowWindow(m_hMainFrame, SW_SHOW);
+                }
                 if (IsIconized()) Iconize(false);
                 Raise();
                 if (m_hMainFrame) {
