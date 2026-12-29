@@ -1,4 +1,4 @@
-﻿#include "pch.h"
+#include "pch.h"
 #include "MongooseServer.h"
 #include "events.h"
 #include "mainFrame.h"
@@ -134,21 +134,8 @@ void MongooseServer::EventHandler(struct mg_connection* c, int ev, void* ev_data
                 "");
             return;
         }
-        //验证 Token（拒绝空 Token）
-        struct mg_str* tokenHeader = mg_http_get_header(hm, "X-Notepad-Token");
-        bool isTokenValid = false;
-        if (tokenHeader != NULL && tokenHeader->len > 0) {
-            wxString expectedToken = GetMyAppInstance()->GetToken();
-            if (!expectedToken.IsEmpty()) {
-                wxString receivedToken = wxString::FromUTF8(tokenHeader->buf, tokenHeader->len);
-                if (receivedToken == expectedToken) {
-                    isTokenValid = true;
-                }
-            }
-        }
-
         if (mg_strcmp(hm->method, mg_str("GET")) == 0) {
-            // 仅允许访问主页
+            // 仅允许访问不含敏感 Token 的静态配置主页
             if (mg_strcmp(hm->uri, mg_str("/")) == 0) {
                 mg_http_reply(c, 200, "Content-Type: text/html; charset=utf-8\r\n",
                     "%s", self->m_htmlContent.ToUTF8().data());
@@ -161,6 +148,18 @@ void MongooseServer::EventHandler(struct mg_connection* c, int ev, void* ev_data
             if (!mg_match(hm->uri, mg_str("/api"), NULL)) {
                 mg_http_reply(c, 404, "Access-Control-Allow-Origin: *\r\n", "Not Found");
                 return;
+            }
+            // 验证 Token（拒绝空 Token）
+            struct mg_str* tokenHeader = mg_http_get_header(hm, "X-Notepad-Token");
+            bool isTokenValid = false;
+            if (tokenHeader != NULL && tokenHeader->len > 0) {
+                wxString expectedToken = GetMyAppInstance()->GetToken();
+                if (!expectedToken.IsEmpty()) {
+                    wxString receivedToken = wxString::FromUTF8(tokenHeader->buf, tokenHeader->len);
+                    if (receivedToken == expectedToken) {
+                        isTokenValid = true;
+                    }
+                }
             }
             if (!isTokenValid) {
                 mg_http_reply(c, 401,
