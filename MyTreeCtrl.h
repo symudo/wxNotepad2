@@ -8,6 +8,7 @@
 #include "wx/fdrepdlg.h"
 
 struct sqlite3;
+struct CardData;
 class MainFrame;
 
 struct PathRecord{
@@ -216,6 +217,7 @@ private:
     wxTreeItemId CopyItemRecursivelyAndMoveData(const wxTreeItemId& itemToCopy, const wxTreeItemId& targetParent, std::unordered_map<int, wxTreeItemId>& mapToUpdate);
     //需要更新来源与目标处的order
     bool UpdateNodeOrderForParent(sqlite3* db, wxTreeItemId parentItem);
+    bool LoadFolderCardList(sqlite3* db, const wxTreeItemId& folderItem, std::vector<CardData>& cardList);
     void PostEventToCardViewPanel(const wxTreeItemId& currentItem);
     int GetIconIndex(int stateicon);
     wxTreeItemId TreeSwapSiblings(wxTreeItemId& currentItem, int direction);
