@@ -879,11 +879,72 @@ void MySTC::CustomLink(wxCommandEvent& event) {
     auto selected = GetSelectedText();
     int id = event.GetId() - MainFrame::MENU_CUSTOM_LINK_BASE;
     if (id < 0 || id >= 5 || m_customLinks[id].id == 0) return;
-    wxString command = ReplaceFirstOccurrence(m_customLinks[id].command, "%s", selected);
+
+    auto showCustomLinkError = [this](CustomLinkError err) {
+        switch (err) {
+        case CustomLinkError::EmptyTemplate:
+            wxMessageBox(L"自定义链接模板不能为空。", L"安全提示", wxOK | wxICON_WARNING, this);
+            break;
+        case CustomLinkError::UnbalancedQuotes:
+            wxMessageBox(L"自定义命令模板存在未闭合的引号，无法执行。", L"安全提示", wxOK | wxICON_WARNING, this);
+            break;
+        case CustomLinkError::EmptySelection:
+            wxMessageBox(L"请先选中有效文本后再执行此自定义链接。", L"提示", wxOK | wxICON_INFORMATION, this);
+            break;
+        case CustomLinkError::ControlCharactersInSelection:
+            wxMessageBox(L"选中文本包含换行符或控制字符，已阻止执行。", L"安全提示", wxOK | wxICON_WARNING, this);
+            break;
+        case CustomLinkError::ControlCharactersInUrl:
+            wxMessageBox(L"生成的链接包含非法控制字符，已阻止打开。", L"安全提示", wxOK | wxICON_WARNING, this);
+            break;
+        case CustomLinkError::InvalidUrlScheme:
+            wxMessageBox(L"仅允许打开 http:// 或 https:// 协议的链接。", L"安全提示", wxOK | wxICON_WARNING, this);
+            break;
+        case CustomLinkError::None:
+        default:
+            break;
+        }
+    };
+
     if (m_customLinks[id].id == 1) {
-        wxLaunchDefaultBrowser(command);
+        wxString url;
+        CustomLinkError err = CustomLinkError::None;
+        if (!BuildCustomLinkUrlWx(m_customLinks[id].command, selected, url, err)) {
+            showCustomLinkError(err);
+            return;
+        }
+        wxLaunchDefaultBrowser(url);
     } else if (m_customLinks[id].id == 2) {
-        wxExecute(command);
+        std::vector<wxString> args;
+        bool requiresConfirmation = false;
+        CustomLinkError err = CustomLinkError::None;
+        if (!BuildCustomCommandArgvWx(m_customLinks[id].command, selected, args, requiresConfirmation, err)) {
+            showCustomLinkError(err);
+            return;
+        }
+        if (requiresConfirmation) {
+            int answer = wxMessageBox(
+                wxString::Format(L"自定义命令将调用命令解释器 \"%s\"。\n请确认选中内容可信后再继续执行，是否继续？", args[0]),
+                L"安全警告",
+                wxYES_NO | wxNO_DEFAULT | wxICON_WARNING,
+                this
+            );
+            if (answer != wxYES) {
+                return;
+            }
+        }
+        std::vector<std::wstring> wideArgs;
+        wideArgs.reserve(args.size());
+        for (const auto& arg : args) {
+            wideArgs.push_back(arg.ToStdWstring());
+        }
+        std::vector<const wchar_t*> argv;
+        argv.reserve(wideArgs.size() + 1);
+        for (const auto& arg : wideArgs) {
+            argv.push_back(arg.c_str());
+        }
+        argv.push_back(nullptr);
+        wxExecute(argv.data());
     }
 }
 
