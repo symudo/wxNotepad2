@@ -1,6 +1,7 @@
 #pragma once
 #include "pch.h"
 #include <condition_variable>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -61,6 +62,26 @@ public:
 
     MySTC(wxWindow* parent, MainFrame* mainFrame, wxWindowID id);
     ~MySTC();
+    class ScopedBatchEdit {
+    public:
+        explicit ScopedBatchEdit(MySTC* stc) : m_stc(stc) {
+            if (m_stc) {
+                m_stc->BeginBatchEdit();
+            }
+        }
+        ~ScopedBatchEdit() {
+            if (m_stc) {
+                m_stc->EndBatchEdit();
+            }
+        }
+        ScopedBatchEdit(const ScopedBatchEdit&) = delete;
+        ScopedBatchEdit& operator=(const ScopedBatchEdit&) = delete;
+        ScopedBatchEdit(ScopedBatchEdit&&) = delete;
+        ScopedBatchEdit& operator=(ScopedBatchEdit&&) = delete;
+    private:
+        MySTC* m_stc = nullptr;
+    };
+    uint64_t GetDocumentRevision() const { return m_docRevision; }
     void LoadContent(wxString& content, int state, std::vector<uint32_t>& styles);
     void GetStyleData(std::vector<uint32_t>& styles);
     void SetStyleData(std::vector<uint32_t>& styles);
@@ -128,6 +149,14 @@ private:
     bool m_hasCustomStyle = false;
     bool m_updateUiBound = false;
     int m_lastLineDigits = 0;
+    uint64_t m_docRevision = 0;
+    int m_batchEditDepth = 0;
+    bool m_batchTextModified = false;
+    bool m_batchUiUpdatePending = false;
+    bool m_suppressNextBatchUpdateUi = false;
+    uint64_t m_lastBatchUiRevision = 0;
+    int m_lastBatchUiSelStart = -1;
+    int m_lastBatchUiSelEnd = -1;
     wxTimer* m_updatingTimer;
     //int m_currentType = 0;
     MainFrame* m_mainFrame;
@@ -175,6 +204,9 @@ private:
     void ApplyStyle(int pos, int style, int length);
     void UpdateSubStylesFont(const wxFont& contentFont, const wxString& englishFaceName);
     void MarkCurrentNoteModified();
+    void BeginBatchEdit();
+    void EndBatchEdit();
+    void UpdateStatusBarInfo();
     void FindOutlineRanges(std::vector<OutlineRange>& ranges);
     void ExtractOutlineItems(const std::vector<OutlineRange>& ranges, std::vector<OutlineItem>& items);
 };
