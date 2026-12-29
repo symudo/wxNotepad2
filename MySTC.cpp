@@ -1,6 +1,7 @@
 #include "pch.h"
 
 #include "MySTC.h"
+#include "FileUrlValidator.h"
 #include "MainFrame.h"
 #include "App.h"
 #include "Helper.h"
@@ -655,39 +656,26 @@ void MySTC::UpdateMatchesIndicator() {
 }
 
 void MySTC::ShowImagePreview(int x, int y, wxString& url) {
-    if (!url.StartsWith(L"file://")) return;
-    if (url.Contains(L"file://./") && GetMyAppInstance()->GetPortableImageFold().IsEmpty()) return;
+    const std::wstring urlWide = url.ToStdWstring();
+    if (!FileUrlValidator::IsFileUrl(urlWide)) return;
 
-    wxString decodedUrl = url;
-    decodedUrl.Replace(L"%20", L" ", true);
-    wxString pathDecoded = decodedUrl.Mid(7);
-    wxString pathRaw = url.Mid(7);
+    const auto& portableImagesFold = GetMyAppInstance()->GetPortableImageFold();
+    const auto candidates = FileUrlValidator::ResolveLocalFileUrlCandidates(
+        urlWide,
+        portableImagesFold.ToStdWstring(),
+        FileUrlValidator::ExtensionPolicy::ImagePreview);
+    if (candidates.empty()) return;
 
-    auto GetValidPath = [](wxString p)->wxString {
-        auto& portableImagesFold = GetMyAppInstance()->GetPortableImageFold();
-        wxString targetPath = p;
-        if (targetPath.StartsWith(L"./")) {
-            if (portableImagesFold.IsEmpty())return wxEmptyString;
-            wxFileName fn(targetPath);
-            wxFileName finalFn(portableImagesFold, fn.GetFullName());
-            targetPath = finalFn.GetFullPath();
+    wxString finalPath;
+    for (const auto& candidate : candidates) {
+        wxString candidatePath(candidate);
+        if (wxFileName::FileExists(candidatePath)) {
+            finalPath = candidatePath;
+            break;
         }
-        if (wxFileName::FileExists(targetPath)) return targetPath;
-        return wxEmptyString;
-        };
-    wxString finalPath = GetValidPath(pathDecoded);
-    if (finalPath.IsEmpty()) {
-        finalPath = GetValidPath(pathRaw);
     }
     if (finalPath.IsEmpty()) return;
 
-    wxString lowerPath = pathDecoded.Lower();
-    bool isImage = lowerPath.EndsWith(L".png") ||
-        lowerPath.EndsWith(L".jpg") ||
-        lowerPath.EndsWith(L".jpeg") ||
-        lowerPath.EndsWith(L".bmp") ||
-        lowerPath.EndsWith(L".webp");
-    if (!isImage) return;
     if (!m_imagePreview) {
         m_imagePreview = new ImagePreviewPopup(this);
     }
@@ -1589,36 +1577,38 @@ void MySTC::OnStcIndicatorReleased(wxStyledTextEvent& event) {
         wxString url = GetTextRange(startPos, endPos);
         if (url.IsEmpty()) return;
 
-        if (url.StartsWith(L"file://")) {
-            auto& portableImagesFold = GetMyAppInstance()->GetPortableImageFold();
+        const std::wstring urlWide = url.ToStdWstring();
+        if (FileUrlValidator::IsFileUrl(urlWide)) {
+            const auto& portableImagesFold = GetMyAppInstance()->GetPortableImageFold();
+            const auto candidates = FileUrlValidator::ResolveLocalFileUrlCandidates(
+                urlWide,
+                portableImagesFold.ToStdWstring(),
+                FileUrlValidator::ExtensionPolicy::SafeOpen);
 
-            auto GetValidPath = [&](wxString p) -> wxString {
-                wxString path = p.Mid(7);
-                if (path.StartsWith(L"./")) {
-                    if (portableImagesFold.IsEmpty()) return wxEmptyString;
-                    wxFileName fn(path);
-                    wxFileName finalFn(portableImagesFold, fn.GetFullName());
-                    path = finalFn.GetFullPath();
+            wxString finalPath;
+            for (const auto& candidate : candidates) {
+                wxString candidatePath(candidate);
+                if (wxFileName::FileExists(candidatePath)) {
+                    finalPath = candidatePath;
+                    break;
                 }
-                if (wxFileName::FileExists(path)) return path;
-                return wxEmptyString;
-                };
+            }
 
-            wxString decodedUrl = url;
-            decodedUrl.Replace(L"%20", L" ", true);
-            wxString finalPath = GetValidPath(decodedUrl);
-
-            if (finalPath.IsEmpty())finalPath = GetValidPath(url);
             if (!finalPath.IsEmpty()) {
                 _wxLogMessage("打开本地文件: %s", finalPath);
                 wxLaunchDefaultApplication(finalPath);
-                return;
+            } else {
+                _wxLogMessage("已阻止或未找到本地文件链接: %s", url);
             }
+            return;
         }
 
-        url.Replace(L"%20", L" ", true);
-        _wxLogMessage("URL clicked: %s", url);
-        wxLaunchDefaultApplication(url);
+        if (FileUrlValidator::IsSafeWebUrl(urlWide)) {
+            _wxLogMessage("URL clicked: %s", url);
+            wxLaunchDefaultBrowser(url);
+        } else {
+            _wxLogMessage("已阻止不安全的链接协议: %s", url);
+        }
     }
 }
 
