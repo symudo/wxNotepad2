@@ -1301,7 +1301,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             wxTreeItemIdValue cookie;
 
             sqlite3_stmt* stmt = nullptr;
-            const char* sql = "SELECT CONTENT FROM NOTES WHERE ID = ?;";
+            const char* sql = "SELECT substr(CONTENT, 1, " MAX_PREVIEW_FETCH_LEN_STR ") FROM NOTES WHERE ID = ?;";
             if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
                 _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
                 delete cardList;
@@ -1401,7 +1401,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
         auto noteIDList = GetNotesWithTag(db, tagItemID);
 
         sqlite3_stmt* stmt = nullptr;
-        const char* sql = "SELECT CONTENT, MODIFY_TIME FROM NOTES WHERE ID = ?;";
+        const char* sql = "SELECT substr(CONTENT, 1, " MAX_PREVIEW_FETCH_LEN_STR "), MODIFY_TIME FROM NOTES WHERE ID = ?;";
         if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
             _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
             delete cardList;
@@ -1462,7 +1462,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
         auto recentNoteIDs = GetRecentNotes(db, type, m_mainFrame->m_recentMaxCount);
         cardList->reserve(m_mainFrame->m_recentMaxCount);
         sqlite3_stmt* stmt = nullptr;
-        const char* sql = "SELECT CONTENT, CREATE_TIME, MODIFY_TIME, ACCESS_TIME FROM NOTES WHERE ID = ?;";
+        const char* sql = "SELECT substr(CONTENT, 1, " MAX_PREVIEW_FETCH_LEN_STR "), CREATE_TIME, MODIFY_TIME, ACCESS_TIME FROM NOTES WHERE ID = ?;";
         if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
             _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
             delete cardList;
@@ -1567,7 +1567,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             wxString likePattern = "%" + escapedLike + "%";
 
             const char* sqlTitle =
-                "SELECT p.ID, n.CONTENT, n.MODIFY_TIME "
+                "SELECT p.ID, substr(n.CONTENT, 1, " MAX_PREVIEW_FETCH_LEN_STR "), n.MODIFY_TIME "
                 "FROM PATHS p "
                 "JOIN NOTES n ON n.PATH_ID = p.ID "
                 "WHERE p.NOTE_ID != -1 AND p.TRASHED = 0 AND p.NAME LIKE ? ESCAPE '\\' "
@@ -3170,7 +3170,7 @@ void MyTreeCtrl::PostEventToCardViewPanel(const wxTreeItemId& currentItem){
     wxTreeItemIdValue cookie;
 
     sqlite3_stmt* stmt = nullptr;
-    const char* sql = "SELECT CONTENT FROM NOTES WHERE ID = ?;";
+    const char* sql = "SELECT substr(CONTENT, 1, " MAX_PREVIEW_FETCH_LEN_STR ") FROM NOTES WHERE ID = ?;";
     if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
         _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
         delete cardList;
