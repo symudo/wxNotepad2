@@ -1,16 +1,13 @@
 #pragma once
 
+#include "CardViewLayout.h"
 
 #include <string>
 #include <vector>
+#include <wx/bmpbndl.h>
 #include <wx/event.h>
-#include <wx/menu.h>
-#include <wx/panel.h>
-#include <wx/scrolwin.h> 
-#include <wx/sizer.h>
-#include <wx/statbmp.h> 
-#include <wx/stattext.h>
 #include <wx/treebase.h>
+#include <wx/vlbox.h>
 
 // 定义卡片的数据结构
 struct CardData{
@@ -24,46 +21,37 @@ struct CardData{
     int noteId;      // 如果是笔记，关联的NoteID
 };
 
-class MyCard: public wxPanel{
-public:
-    MyCard(wxWindow* parent, const CardData& data, wxWindowID id);
-    wxTreeItemId GetTreeItemId() const{ return m_treeItemId; }
-    int GetCardId() const{ return Id; }
-    int GetCardNoteId() const{ return noteId; }
-    void UpdateContentWrap(int newParentWidth);
-private:
-    int Id = 0;
-    int noteId = -1;
-    wxTreeItemId m_treeItemId;
-    wxString m_rawContentPreview;
-    wxStaticBitmap* m_iconBitmap = nullptr;
-    wxStaticText* m_titleText = nullptr;
-    wxStaticText* m_infoText = nullptr;
-    wxStaticText* m_dateText = nullptr;
-    wxStaticText* m_contentPreviewText = nullptr;
-    void OnLeftDClick(wxMouseEvent& event);
-};
-
-class MyCardViewPanel: public wxScrolledWindow{
+class MyCardViewPanel: public wxVListBox{
 public:
     MyCardViewPanel(wxWindow* parent, wxWindowID id = wxID_ANY);
-    ~MyCardViewPanel();
+    ~MyCardViewPanel() override;
 
     void LoadCards(const std::vector<CardData>& cards);
     void ShowEmptyMessage();
     void ClearView();
     void ApplyTheme(bool isDark, bool reloadCards = true);
+
     wxBitmapBundle m_folderIcon;
     wxBitmapBundle m_noteIcon;
+
+protected:
+    void OnDrawItem(wxDC& dc, const wxRect& rect, size_t n) const override;
+    void OnDrawBackground(wxDC& dc, const wxRect& rect, size_t n) const override;
+    wxCoord OnMeasureItem(size_t n) const override;
+
 private:
-    
-    wxBoxSizer* m_mainSizer;
-    wxStaticText* m_emptyMessageText;
-    std::vector<MyCard*> m_cardList;
     std::vector<CardData> m_currentCards;
     std::string m_cachedIconColor;
-    void EnsureCardIcons();
-    void OnShowFolderContent(wxTreeEvent& event);
-    void OnSize2(wxSizeEvent& event);
-};
+    bool m_showEmptyMessage = false;
+    mutable CardViewLayout::CardLayoutCache m_layoutCache;
 
+    void EnsureCardIcons();
+    CardViewLayout::CardLayoutMetrics ComputeLayoutMetrics(wxDC& dc) const;
+    const CardViewLayout::CachedCardLayout& GetOrComputeCardLayout(size_t index, wxDC& dc) const;
+
+    void OnShowFolderContent(wxTreeEvent& event);
+    void OnSize(wxSizeEvent& event);
+    void OnDpiChanged(wxDPIChangedEvent& event);
+    void OnLeftDClick(wxMouseEvent& event);
+    void OnPaintEmpty(wxPaintEvent& event);
+};

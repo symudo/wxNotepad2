@@ -8,161 +8,28 @@
 #include "Helper.h"
 #include "SVG_ICON.h"
 
-MyCard::MyCard(wxWindow* parent, const CardData& data, wxWindowID id)
-    : wxPanel(parent, id, wxDefaultPosition, wxDefaultSize, wxBORDER_SIMPLE | wxFULL_REPAINT_ON_RESIZE),
-    Id(data.id), noteId(data.noteId), m_treeItemId(data.treeItemId), m_rawContentPreview(data.contentPreview){
-    SetDoubleBuffered(true);
-
-    wxColour bgColor;       // 主面板背景
-    wxColour titleBgColor;  // 标题栏背景 
-    wxColour primaryTextColor; // 标题、主要内容文字色
-    wxColour secondaryTextColor; // 日期、信息等次要文字色
-
-    if (GetMyAppInstance()->GetDarkMode()){
-        bgColor = DARK_BG_BASE;
-        titleBgColor = DARK_BG_ACCENT_GREEN;
-        primaryTextColor = DARK_TEXT_PRIMARY;
-        secondaryTextColor = DARK_TEXT_SECONDARY;
-    } else{
-        bgColor = *wxWHITE;
-        titleBgColor = LIGHT_BG_ACCENT_GREEN;
-        primaryTextColor = *wxBLACK;
-        secondaryTextColor = *wxBLACK;
-    }
-    const auto& icon_note = static_cast<MyCardViewPanel*>(parent)->m_noteIcon;
-    const auto& icon_folder = static_cast<MyCardViewPanel*>(parent)->m_folderIcon;
-    SetBackgroundColour(bgColor);
-
-    // 标题栏
-    wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
-    wxPanel* titleBar = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
-    titleBar->SetBackgroundColour(titleBgColor);
-
-    wxBoxSizer* titleSizer = new wxBoxSizer(wxHORIZONTAL);
-
-    m_iconBitmap = new wxStaticBitmap(titleBar, wxID_ANY, data.type == 0 ? icon_folder : icon_note);
-    titleSizer->Add(m_iconBitmap, 0, wxALIGN_CENTER_VERTICAL | wxALL, 2);
-
-    m_titleText = new wxStaticText(titleBar, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
-    m_titleText->SetLabelText(data.name);
-    m_titleText->SetForegroundColour(primaryTextColor);
-    wxFont titleFont = GetFont();
-    titleFont.SetPointSize(titleFont.GetPointSize() + 5);
-    titleFont.SetWeight(wxFONTWEIGHT_BOLD);
-    m_titleText->SetFont(titleFont);
-
-    // 确保 StaticText 继承 titleBar 的背景色（尤其在 Windows 上经常需要）
-    m_titleText->SetBackgroundColour(titleBgColor);
-
-    titleSizer->Add(m_titleText, 0, wxALIGN_CENTER_VERTICAL | wxALL, 0);
-    titleSizer->AddSpacer(FromDIP(40));
-    m_infoText = new wxStaticText(titleBar, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
-    m_infoText->SetLabelText(data.info);
-    m_infoText->SetForegroundColour(secondaryTextColor);
-    m_infoText->SetBackgroundColour(titleBgColor); // 继承背景色
-    titleSizer->Add(m_infoText, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxLEFT, // 垂直居中
-        5);
-
-    m_dateText = new wxStaticText(titleBar, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
-    m_dateText->SetLabelText(data.date);
-    m_dateText->SetForegroundColour(secondaryTextColor);
-    m_dateText->SetBackgroundColour(titleBgColor); // 继承背景色
-    titleSizer->Add(m_dateText, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxLEFT, 5);
-    if (data.type == 0){
-        m_dateText->Hide();
-    }
-
-    titleBar->SetSizerAndFit(titleSizer);
-    titleBar->Layout();
-    mainSizer->Add(titleBar, 0, wxEXPAND);
-
-    //内容预览文本
-    m_contentPreviewText = new wxStaticText(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END | wxALIGN_LEFT);
-    m_contentPreviewText->SetLabelText(m_rawContentPreview);
-    m_contentPreviewText->SetForegroundColour(primaryTextColor);
-    wxFont contentFont = GetFont();
-    m_contentPreviewText->SetFont(contentFont);
-    mainSizer->Add(m_contentPreviewText, 1, wxEXPAND | wxALL, 5);
-
-    // 确保内容预览文本继承 MyCard 的背景色
-    m_contentPreviewText->SetBackgroundColour(bgColor);
-
-    SetSizerAndFit(mainSizer);
-    Layout();
-
-    // 绑定事件
-    auto bindEvents = [this](wxWindow* window){ window->Bind(wxEVT_LEFT_DCLICK, &MyCard::OnLeftDClick, this); };
-    bindEvents(this);
-    bindEvents(titleBar);
-    bindEvents(m_iconBitmap);
-    bindEvents(m_titleText);
-    bindEvents(m_infoText);
-    bindEvents(m_dateText);
-    bindEvents(m_contentPreviewText);
-}
-
-void MyCard::UpdateContentWrap(int newParentWidth){
-    if (!m_contentPreviewText || !GetSizer()){
-        return;
-    }
-
-    // 2. 使用传入的父窗口宽度来计算换行宽度
-    // 假设 MyCard 自身占据 MyCardViewPanel 的完整宽度，但有两侧 FromDIP(5) 的边距
-    int cardWidth = newParentWidth - FromDIP(5) * 2;
-
-    // 减去 m_contentPreviewText 在 MyCard 内部的边距 (wxALL, 5 * 2)
-    int border = FromDIP(5);
-    int wrapWidth = cardWidth - (2 * border);
-
-    if (wrapWidth > 0){
-        m_contentPreviewText->SetLabelText(m_rawContentPreview);
-        m_contentPreviewText->Wrap(wrapWidth);
-
-        // 重新布局 MyCard 自身 Sizer 以适应新的换行高度
-        GetSizer()->Layout();
-    }
-}
-
-void MyCard::OnLeftDClick(wxMouseEvent& event){
-    event.StopPropagation();
-    wxCommandEvent customEvent(EVT_CARD_LEFT_DCLICK, GetId());
-    customEvent.SetInt(Id);
-    wxPostEvent(wxGetTopLevelParent(this), customEvent);
-    //event.Skip();
-}
+#include <algorithm>
+#include <wx/dcbuffer.h>
+#include <wx/dcclient.h>
 
 MyCardViewPanel::MyCardViewPanel(wxWindow* parent, wxWindowID id)
-    : wxScrolledWindow(parent, id, wxDefaultPosition, wxDefaultSize, wxVSCROLL | wxHSCROLL | wxFULL_REPAINT_ON_RESIZE),
-    m_emptyMessageText(nullptr), m_mainSizer(new wxBoxSizer(wxVERTICAL)){
-
+    : wxVListBox(parent, id, wxDefaultPosition, wxDefaultSize, wxVSCROLL | wxFULL_REPAINT_ON_RESIZE) {
     SetDoubleBuffered(true);
-    SetScrollRate(0, 20);
-    SetSizer(m_mainSizer);
-    bool isDark = GetMyAppInstance()->GetDarkMode();
+    SetMargins(0, 0);
+
+    const bool isDark = GetMyAppInstance()->GetDarkMode();
     SetBackgroundColour(isDark ? ThemeColours::DarkBgBase : ThemeColours::LightBgBase);
 
-    m_emptyMessageText = new wxStaticText(this, wxID_ANY, L"这里空空如也", wxDefaultPosition, wxDefaultSize, wxALIGN_CENTER_HORIZONTAL);
-    wxFont font = m_emptyMessageText->GetFont();
-    font.SetStyle(wxFONTSTYLE_ITALIC);
-    m_emptyMessageText->SetFont(font);
-    m_emptyMessageText->SetForegroundColour(isDark ? ThemeColours::DarkTextSecondary : wxColour(128, 128, 128));
-
-    m_mainSizer->Add(m_emptyMessageText, 0, wxALIGN_CENTER_HORIZONTAL | wxALL, 10);
-    m_mainSizer->Hide(m_emptyMessageText);
-
     Bind(EVT_SHOW_NODE_CONTENT, &MyCardViewPanel::OnShowFolderContent, this);
-    Bind(wxEVT_SIZE, &MyCardViewPanel::OnSize2, this);
-    // SetFocus();
+    Bind(wxEVT_SIZE, &MyCardViewPanel::OnSize, this);
+    Bind(wxEVT_DPI_CHANGED, &MyCardViewPanel::OnDpiChanged, this);
+    Bind(wxEVT_LEFT_DCLICK, &MyCardViewPanel::OnLeftDClick, this);
+    Bind(wxEVT_PAINT, &MyCardViewPanel::OnPaintEmpty, this);
 }
 
-MyCardViewPanel::~MyCardViewPanel(){
-    for (MyCard* card : m_cardList){
-        if (card) card->Destroy();
-    }
-    m_cardList.clear();
-}
+MyCardViewPanel::~MyCardViewPanel() = default;
 
-void MyCardViewPanel::EnsureCardIcons(){
+void MyCardViewPanel::EnsureCardIcons() {
     const char* color = GetMyAppInstance()->GetThemeColor();
     std::string colorStr = color ? color : "";
     if (!m_folderIcon.IsOk() || !m_noteIcon.IsOk() || m_cachedIconColor != colorStr) {
@@ -173,61 +40,272 @@ void MyCardViewPanel::EnsureCardIcons(){
     }
 }
 
-void MyCardViewPanel::LoadCards(const std::vector<CardData>& cards){
-    m_currentCards = cards;
-    Freeze();
+CardViewLayout::CardLayoutMetrics MyCardViewPanel::ComputeLayoutMetrics(wxDC& dc) const {
+    CardViewLayout::CardLayoutMetrics metrics;
+    metrics.outerMargin = FromDIP(5);
+    metrics.borderWidth = 1;
+    metrics.contentPadding = FromDIP(5);
 
-    if (!cards.empty()) {
-        EnsureCardIcons();
+    const wxFont normalFont = GetFont();
+    dc.SetFont(normalFont);
+    int normalLineHeight = dc.GetCharHeight();
+    if (normalLineHeight <= 0) {
+        normalLineHeight = FromDIP(18);
     }
-    // 销毁旧卡片
-    for (MyCard* card : m_cardList){
-        card->Destroy();
+    metrics.lineHeight = normalLineHeight;
+
+    wxFont titleFont = normalFont;
+    titleFont.SetPointSize(titleFont.GetPointSize() + 5);
+    titleFont.SetWeight(wxFONTWEIGHT_BOLD);
+    dc.SetFont(titleFont);
+    int titleTextHeight = dc.GetCharHeight();
+    dc.SetFont(normalFont);
+
+    const int iconPad = FromDIP(2);
+    const int iconTotalHeight = FromDIP(24) + 2 * iconPad;
+    metrics.titleBarHeight = std::max({
+        iconTotalHeight,
+        titleTextHeight + 2 * iconPad,
+        normalLineHeight + 2 * iconPad
+    });
+
+    return metrics;
+}
+
+const CardViewLayout::CachedCardLayout& MyCardViewPanel::GetOrComputeCardLayout(size_t index, wxDC& dc) const {
+    const int currentWidth = GetClientSize().GetWidth();
+    if (currentWidth != m_layoutCache.GetPanelWidth()) {
+        m_layoutCache.OnPanelWidthChanged(currentWidth);
     }
-    m_cardList.clear();
-    if (m_emptyMessageText && m_mainSizer->IsShown(m_emptyMessageText)){
-        m_mainSizer->Hide(m_emptyMessageText);
+
+    const CardViewLayout::CardLayoutMetrics metrics = ComputeLayoutMetrics(dc);
+    dc.SetFont(GetFont());
+
+    auto measureWidth = [&dc](std::string_view sv) -> int {
+        if (sv.empty()) {
+            return 0;
+        }
+        return dc.GetTextExtent(wxString::FromUTF8(sv.data(), sv.size())).GetWidth();
+    };
+
+    const std::string previewUtf8 = WxStringToUtf8StdString(m_currentCards[index].contentPreview);
+    return m_layoutCache.GetOrCompute(index, previewUtf8, metrics, measureWidth);
+}
+
+wxCoord MyCardViewPanel::OnMeasureItem(size_t n) const {
+    if (n >= m_currentCards.size()) {
+        return 0;
     }
-    if (cards.empty()){
-        ShowEmptyMessage();
-    } else{
-        int panelWidth = GetClientSize().GetWidth();
-        int maxWidth = panelWidth - FromDIP(5) * 2;
-        for (const CardData& data : cards){
-            MyCard* card = new MyCard(this, data, wxID_ANY);
-            if (panelWidth > FromDIP(20)){
-                card->UpdateContentWrap(panelWidth);
-                if (maxWidth > 0){
-                    card->SetMaxSize(wxSize(maxWidth, wxDefaultCoord));
+
+    const int currentWidth = GetClientSize().GetWidth();
+    if (currentWidth != m_layoutCache.GetPanelWidth()) {
+        m_layoutCache.OnPanelWidthChanged(currentWidth);
+    }
+
+    if (const auto cachedHeight = m_layoutCache.GetCachedHeight(n)) {
+        return static_cast<wxCoord>(*cachedHeight);
+    }
+
+    wxClientDC dc(const_cast<MyCardViewPanel*>(this));
+    const CardViewLayout::CachedCardLayout& layout = GetOrComputeCardLayout(n, dc);
+    return static_cast<wxCoord>(layout.height);
+}
+
+void MyCardViewPanel::OnDrawBackground(wxDC& dc, const wxRect& rect, size_t WXUNUSED(n)) const {
+    const bool isDark = GetMyAppInstance()->GetDarkMode();
+    const wxColour panelBgColor = isDark ? ThemeColours::DarkBgBase : ThemeColours::LightBgBase;
+    dc.SetPen(*wxTRANSPARENT_PEN);
+    dc.SetBrush(wxBrush(panelBgColor));
+    dc.DrawRectangle(rect);
+}
+
+void MyCardViewPanel::OnDrawItem(wxDC& dc, const wxRect& rect, size_t n) const {
+    if (n >= m_currentCards.size()) {
+        return;
+    }
+
+    const CardData& card = m_currentCards[n];
+    const bool isDark = GetMyAppInstance()->GetDarkMode();
+
+    const wxColour cardBgColor = isDark ? wxColour(DARK_BG_BASE) : *wxWHITE;
+    const wxColour titleBgColor = isDark ? wxColour(DARK_BG_ACCENT_GREEN) : wxColour(LIGHT_BG_ACCENT_GREEN);
+    const wxColour primaryTextColor = isDark ? wxColour(DARK_TEXT_PRIMARY) : *wxBLACK;
+    const wxColour secondaryTextColor = isDark ? wxColour(DARK_TEXT_SECONDARY) : *wxBLACK;
+    const wxColour borderColor = isDark ? wxColour(0x3E, 0x3E, 0x42) : wxColour(0xC0, 0xC0, 0xC0);
+
+    const CardViewLayout::CardLayoutMetrics metrics = ComputeLayoutMetrics(dc);
+    const CardViewLayout::CachedCardLayout& layout = GetOrComputeCardLayout(n, dc);
+
+    wxRect cardRect = rect;
+    cardRect.Deflate(metrics.outerMargin, metrics.outerMargin);
+    if (cardRect.width <= 2 * metrics.borderWidth || cardRect.height <= 2 * metrics.borderWidth) {
+        return;
+    }
+
+    wxRect innerRect = cardRect;
+    innerRect.Deflate(metrics.borderWidth, metrics.borderWidth);
+
+    // 1. Card background fill
+    dc.SetPen(*wxTRANSPARENT_PEN);
+    dc.SetBrush(wxBrush(cardBgColor));
+    dc.DrawRectangle(innerRect);
+
+    // 2. Title bar accent fill
+    const int titleBarH = std::min(metrics.titleBarHeight, innerRect.height);
+    const wxRect titleBarRect(innerRect.x, innerRect.y, innerRect.width, titleBarH);
+    dc.SetBrush(wxBrush(titleBgColor));
+    dc.DrawRectangle(titleBarRect);
+
+    const wxFont normalFont = GetFont();
+    wxFont titleFont = normalFont;
+    titleFont.SetPointSize(titleFont.GetPointSize() + 5);
+    titleFont.SetWeight(wxFONTWEIGHT_BOLD);
+
+    auto measureWithCurrentFont = [&dc](std::string_view sv) -> int {
+        if (sv.empty()) {
+            return 0;
+        }
+        return dc.GetTextExtent(wxString::FromUTF8(sv.data(), sv.size())).GetWidth();
+    };
+
+    // 3. Title bar content (icon, bold title, info, date)
+    {
+        wxDCClipper titleClip(dc, titleBarRect);
+        const int iconPad = FromDIP(2);
+        const int sidePad = FromDIP(5);
+        const int titleSpacer = FromDIP(40);
+
+        int leftX = titleBarRect.x + iconPad;
+        int rightX = titleBarRect.x + titleBarRect.width;
+
+        // 3a. Folder or note icon
+        const wxBitmapBundle& iconBundle = (card.type == 0) ? m_folderIcon : m_noteIcon;
+        if (iconBundle.IsOk()) {
+            const wxBitmap bmp = iconBundle.GetBitmapFor(const_cast<MyCardViewPanel*>(this));
+            if (bmp.IsOk()) {
+                const wxSize bmpSize = bmp.GetLogicalSize();
+                const int iconY = titleBarRect.y + (titleBarRect.height - bmpSize.y) / 2;
+                dc.DrawBitmap(bmp, leftX, iconY, true);
+                leftX += bmpSize.x + iconPad;
+            } else {
+                leftX += FromDIP(24) + iconPad;
+            }
+        } else {
+            leftX += FromDIP(24) + iconPad;
+        }
+
+        // 3b. Date label on the right (notes only, hidden for folders)
+        if (card.type != 0 && !card.date.IsEmpty() && rightX > leftX + 2 * sidePad) {
+            dc.SetFont(normalFont);
+            dc.SetTextForeground(secondaryTextColor);
+            const std::string dateUtf8 = WxStringToUtf8StdString(card.date);
+            const int maxDateWidth = std::max(0, rightX - leftX - 2 * sidePad);
+            const std::string fittedDate = CardViewLayout::EllipsizeTextEnd(
+                dateUtf8, maxDateWidth, measureWithCurrentFont);
+            if (!fittedDate.empty()) {
+                const wxString dateWx = wxString::FromUTF8(fittedDate.data(), fittedDate.size());
+                const wxSize dateSize = dc.GetTextExtent(dateWx);
+                const int dateX = rightX - sidePad - dateSize.x;
+                const int dateY = titleBarRect.y + (titleBarRect.height - dateSize.y) / 2;
+                dc.DrawText(dateWx, dateX, dateY);
+                rightX = dateX - sidePad;
+            }
+        }
+
+        // 3c. Bold title on the left
+        if (!card.name.IsEmpty() && rightX > leftX) {
+            dc.SetFont(titleFont);
+            dc.SetTextForeground(primaryTextColor);
+            const std::string nameUtf8 = WxStringToUtf8StdString(card.name);
+            const int maxTitleWidth = std::max(0, rightX - leftX);
+            const std::string fittedTitle = CardViewLayout::EllipsizeTextEnd(
+                nameUtf8, maxTitleWidth, measureWithCurrentFont);
+            if (!fittedTitle.empty()) {
+                const wxString titleWx = wxString::FromUTF8(fittedTitle.data(), fittedTitle.size());
+                const wxSize titleSize = dc.GetTextExtent(titleWx);
+                const int titleY = titleBarRect.y + (titleBarRect.height - titleSize.y) / 2;
+                dc.DrawText(titleWx, leftX, titleY);
+                leftX += titleSize.x;
+            }
+        }
+
+        // 3d. Info label between title and date
+        if (!card.info.IsEmpty()) {
+            const int infoStartX = leftX + titleSpacer + sidePad;
+            const int maxInfoWidth = rightX - sidePad - infoStartX;
+            if (maxInfoWidth > 0) {
+                dc.SetFont(normalFont);
+                dc.SetTextForeground(secondaryTextColor);
+                const std::string infoUtf8 = WxStringToUtf8StdString(card.info);
+                const std::string fittedInfo = CardViewLayout::EllipsizeTextEnd(
+                    infoUtf8, maxInfoWidth, measureWithCurrentFont);
+                if (!fittedInfo.empty()) {
+                    const wxString infoWx = wxString::FromUTF8(fittedInfo.data(), fittedInfo.size());
+                    const wxSize infoSize = dc.GetTextExtent(infoWx);
+                    const int infoY = titleBarRect.y + (titleBarRect.height - infoSize.y) / 2;
+                    dc.DrawText(infoWx, infoStartX, infoY);
                 }
             }
-            m_cardList.push_back(card);
-            m_mainSizer->Add(card, 0, wxEXPAND | wxALL, FromDIP(5));
         }
     }
-    m_mainSizer->Layout();
-    FitInside();
-    Scroll(0, 0);
-    Thaw();
-    Refresh();
-}
 
-void MyCardViewPanel::ShowEmptyMessage(){
-    m_mainSizer->Show(m_emptyMessageText);
-    m_mainSizer->Layout();
-}
+    // 4. Wrapped content preview
+    const wxRect contentRect(
+        innerRect.x + metrics.contentPadding,
+        titleBarRect.y + titleBarRect.height + metrics.contentPadding,
+        std::max(0, innerRect.width - 2 * metrics.contentPadding),
+        std::max(0, innerRect.height - titleBarRect.height - 2 * metrics.contentPadding));
 
-void MyCardViewPanel::ClearView(){
-    Freeze();
-    // 销毁旧卡片
-    for (MyCard* card : m_cardList){
-        card->Destroy();
+    if (contentRect.width > 0 && contentRect.height > 0 && !layout.wrappedLines.empty()) {
+        wxDCClipper contentClip(dc, contentRect);
+        dc.SetFont(normalFont);
+        dc.SetTextForeground(primaryTextColor);
+        int curY = contentRect.y;
+        for (const std::string& line : layout.wrappedLines) {
+            if (!line.empty()) {
+                dc.DrawText(wxString::FromUTF8(line.data(), line.size()), contentRect.x, curY);
+            }
+            curY += metrics.lineHeight;
+        }
     }
-    m_cardList.clear();
-    m_currentCards.clear();
-    Layout();
-    Thaw();
+
+    // 5. Card border
+    dc.SetBrush(*wxTRANSPARENT_BRUSH);
+    dc.SetPen(wxPen(borderColor, metrics.borderWidth));
+    dc.DrawRectangle(cardRect);
+}
+
+void MyCardViewPanel::LoadCards(const std::vector<CardData>& cards) {
+    if (&cards != &m_currentCards) {
+        m_currentCards = cards;
+    }
+
+    m_showEmptyMessage = m_currentCards.empty();
+    if (!m_currentCards.empty()) {
+        EnsureCardIcons();
+    }
+
+    m_layoutCache.Reset(m_currentCards.size(), GetClientSize().GetWidth());
+    SetSelection(wxNOT_FOUND);
+    SetItemCount(m_currentCards.size());
+    if (!m_currentCards.empty()) {
+        ScrollToRow(0);
+    }
+    RefreshAll();
+}
+
+void MyCardViewPanel::ShowEmptyMessage() {
+    m_showEmptyMessage = true;
     Refresh();
+}
+
+void MyCardViewPanel::ClearView() {
+    m_currentCards.clear();
+    m_showEmptyMessage = false;
+    m_layoutCache.Reset(0, GetClientSize().GetWidth());
+    SetSelection(wxNOT_FOUND);
+    SetItemCount(0);
+    RefreshAll();
 }
 
 void MyCardViewPanel::ApplyTheme(bool isDark, bool reloadCards) {
@@ -238,19 +316,15 @@ void MyCardViewPanel::ApplyTheme(bool isDark, bool reloadCards) {
     }
     const wxColour bgColor = isDark ? ThemeColours::DarkBgBase : ThemeColours::LightBgBase;
     SetBackgroundColour(bgColor);
-    if (m_emptyMessageText) {
-        m_emptyMessageText->SetForegroundColour(isDark ? ThemeColours::DarkTextSecondary : wxColour(128, 128, 128));
-        m_emptyMessageText->SetBackgroundColour(bgColor);
-    }
+
     m_cachedIconColor.clear();
     if (reloadCards && !m_currentCards.empty()) {
-        LoadCards(m_currentCards);
-    } else {
-        Refresh();
+        EnsureCardIcons();
     }
+    Refresh();
 }
 
-void MyCardViewPanel::OnShowFolderContent(wxTreeEvent& event){
+void MyCardViewPanel::OnShowFolderContent(wxTreeEvent& event) {
     std::unique_ptr<std::vector<CardData>> cardList(static_cast<std::vector<CardData>*>(event.GetClientData()));
 
     if (!cardList) return;
@@ -259,31 +333,67 @@ void MyCardViewPanel::OnShowFolderContent(wxTreeEvent& event){
     if (!mf || !mf->m_tree) return;
     auto item1 = mf->m_tree->GetSelection();
     auto item2 = event.GetItem();
-    if (item1 == item2){
+    if (item1 == item2) {
         LoadCards(*cardList);
     }
 }
 
-void MyCardViewPanel::OnSize2(wxSizeEvent& event){
-    int panelWidth = GetClientSize().GetWidth();
-
-    // 2. 遍历所有卡片并更新换行
-    for (MyCard* card : m_cardList){
-        if (card){
-            // 调用 MyCard 的更新方法，传入当前面板宽度
-            card->UpdateContentWrap(panelWidth);
-            int maxWidth = panelWidth - FromDIP(5) * 2;
-            if (maxWidth > 0){
-                card->SetMaxSize(wxSize(maxWidth, wxDefaultCoord)); // 设置最大宽度
-            }
+void MyCardViewPanel::OnSize(wxSizeEvent& event) {
+    const int panelWidth = GetClientSize().GetWidth();
+    if (m_layoutCache.OnPanelWidthChanged(panelWidth)) {
+        if (!m_currentCards.empty()) {
+            RefreshAll();
         }
     }
-
-    // 3. 重新布局 MyCardViewPanel 的主 Sizer
-    m_mainSizer->Layout();
-
-    // 4. 强制重新计算滚动条范围
-    FitInside();
-
     event.Skip();
+}
+
+void MyCardViewPanel::OnDpiChanged(wxDPIChangedEvent& event) {
+    m_layoutCache.InvalidateAll();
+    if (!m_currentCards.empty()) {
+        RefreshAll();
+    } else {
+        Refresh();
+    }
+    event.Skip();
+}
+
+void MyCardViewPanel::OnLeftDClick(wxMouseEvent& event) {
+    const int hit = VirtualHitTest(event.GetPosition().y);
+    if (hit != wxNOT_FOUND && static_cast<size_t>(hit) < m_currentCards.size()) {
+        event.StopPropagation();
+        wxCommandEvent customEvent(EVT_CARD_LEFT_DCLICK, GetId());
+        customEvent.SetInt(m_currentCards[static_cast<size_t>(hit)].id);
+        wxPostEvent(wxGetTopLevelParent(this), customEvent);
+        return;
+    }
+    event.Skip();
+}
+
+void MyCardViewPanel::OnPaintEmpty(wxPaintEvent& event) {
+    if (!m_showEmptyMessage || !m_currentCards.empty()) {
+        event.Skip();
+        return;
+    }
+
+    wxAutoBufferedPaintDC dc(this);
+    const bool isDark = GetMyAppInstance()->GetDarkMode();
+    const wxColour bgColor = isDark ? ThemeColours::DarkBgBase : ThemeColours::LightBgBase;
+    const wxColour textColor = isDark ? ThemeColours::DarkTextSecondary : wxColour(128, 128, 128);
+
+    const wxSize clientSize = GetClientSize();
+    dc.SetPen(*wxTRANSPARENT_PEN);
+    dc.SetBrush(wxBrush(bgColor));
+    dc.DrawRectangle(0, 0, clientSize.x, clientSize.y);
+
+    wxFont font = GetFont();
+    font.SetStyle(wxFONTSTYLE_ITALIC);
+    dc.SetFont(font);
+    dc.SetTextForeground(textColor);
+
+    const wxString emptyText(L"这里空空如也");
+    const wxSize textSize = dc.GetTextExtent(emptyText);
+    const int x = std::max(0, (clientSize.x - textSize.x) / 2);
+    const int y = FromDIP(10);
+    dc.DrawText(emptyText, x, y);
 }

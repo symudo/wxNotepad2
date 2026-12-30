@@ -3288,22 +3288,21 @@ bool MyTreeCtrl::LoadFolderCardList(sqlite3* db, const wxTreeItemId& folderItem,
         cardData.name = childData->GetName();
 
         if (childData->IsFolder()){
-            wxString preview;
+            CardViewLayout::SubfolderPreviewBuilder previewBuilder(MAX_PREVIEW_LINES, MAX_PREVIEW_LEN);
             wxTreeItemIdValue childCookie;
             for (auto&& child = GetFirstChild(it, childCookie); child.IsOk(); child = GetNextChild(it, childCookie)){
                 auto childChildData = static_cast<MyTreeItemData*>(GetItemData(child));
                 if (!childChildData) continue;
-                if (childChildData->IsFolder()){
-                    preview += L"[" + childChildData->GetName() + L"]\n";
-                } else{
-                    preview += L"· " + childChildData->GetName() + L"\n";
+                if (!previewBuilder.AddChild(childChildData->IsFolder(), WxStringToUtf8StdString(childChildData->GetName()))){
+                    break;
                 }
             }
+            const std::string& previewUtf8 = previewBuilder.GetResult();
             cardData.type = 0;
             cardData.noteId = -1;
             cardData.info = wxEmptyString;
             cardData.date = wxEmptyString;
-            cardData.contentPreview = preview;
+            cardData.contentPreview = wxString::FromUTF8(previewUtf8.data(), previewUtf8.size());
         } else{
             int noteID = childData->GetNoteID();
             cardData.type = 1;
