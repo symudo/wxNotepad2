@@ -11,6 +11,7 @@
 
 struct sqlite3;
 class MainFrame;
+class wxMenu;
 
 struct PathRecord{
     int ID;
@@ -217,6 +218,7 @@ private:
     //需要更新来源与目标处的order
     bool UpdateNodeOrderForParent(sqlite3* db, wxTreeItemId parentItem);
     void PostEventToCardViewPanel(const wxTreeItemId& currentItem);
+    void AppendNoteTagAndCopyMenuItems(wxMenu& menu, const wxTreeItemId& clickedItem, int itemID);
     int GetIconIndex(int stateicon, bool refreshImages = true);
     wxTreeItemId TreeSwapSiblings(wxTreeItemId& currentItem, int direction);
 
