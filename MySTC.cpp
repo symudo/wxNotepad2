@@ -1549,6 +1549,7 @@ void MySTC::LoadContent(wxString& content, int state, std::vector<uint32_t>& sty
     m_updatingCustomFolding = true;
     UpdateLineNumberMarginWidth(true);
     UpdateRegionIndicators();
+    ++m_docRevision;
     SetInitializingState(false);
     initBind2();
 }
@@ -1559,38 +1560,126 @@ void MySTC::initBind2() {
     Bind(wxEVT_STC_UPDATEUI, &MySTC::OnStcUpdateUI, this);
 }
 
-void MySTC::OnStcUpdateUI(wxStyledTextEvent& event) {
-    int updatedFlags = event.GetUpdated();
-    if (updatedFlags & wxSTC_UPDATE_V_SCROLL) {
-        UpdateRegionIndicators();
-    } else {
-        if (m_mainFrame->m_showMatchesIndicator) UpdateMatchesIndicator();
+void MySTC::BeginBatchEdit() {
+    if (m_batchEditDepth == 0) {
+        m_batchTextModified = false;
+        m_batchUiUpdatePending = false;
+        Freeze();
+        BeginUndoAction();
     }
+    ++m_batchEditDepth;
+}
+
+void MySTC::EndBatchEdit() {
+    if (m_batchEditDepth <= 0) return;
+    --m_batchEditDepth;
+    if (m_batchEditDepth > 0) return;
+
+    const bool hadTextModification = m_batchTextModified;
+    const bool hadUiUpdate = m_batchUiUpdatePending;
+    m_batchTextModified = false;
+    m_batchUiUpdatePending = false;
+
+    EndUndoAction();
+    Thaw();
+
+    if (hadTextModification) {
+        if (m_mainFrame) {
+            m_mainFrame->m_outlineNeedUpdate = true;
+        }
+        UpdateLineNumberMarginWidth(false);
+        if (!m_isInitializing) {
+            if (m_updatingTimer) {
+                m_updatingTimer->Start(300, wxTIMER_ONE_SHOT);
+            }
+            if (!GetReadOnly() && GetModify()) {
+                MarkCurrentNoteModified();
+            }
+        }
+        UpdateStatusBarInfo();
+        if (m_mainFrame && m_mainFrame->m_showMatchesIndicator) {
+            UpdateMatchesIndicator();
+        }
+        m_suppressNextBatchUpdateUi = true;
+        m_lastBatchUiRevision = m_docRevision;
+        m_lastBatchUiSelStart = GetSelectionStart();
+        m_lastBatchUiSelEnd = GetSelectionEnd();
+    } else if (hadUiUpdate) {
+        UpdateStatusBarInfo();
+        if (m_mainFrame && m_mainFrame->m_showMatchesIndicator) {
+            UpdateMatchesIndicator();
+        }
+        m_suppressNextBatchUpdateUi = true;
+        m_lastBatchUiRevision = m_docRevision;
+        m_lastBatchUiSelStart = GetSelectionStart();
+        m_lastBatchUiSelEnd = GetSelectionEnd();
+    }
+}
+
+void MySTC::UpdateStatusBarInfo() {
+    if (!m_mainFrame) return;
     wxString statusText = wxString::Format(L"%d字节，%d行", GetTextLength(), GetLineCount());
     m_mainFrame->SetStatusText(statusText, 1);
     int selectionStart = GetSelectionStart();
     int selectionEnd = GetSelectionEnd();
-    int length;
     wxString statustext2 = wxString::Format(L"当前行：%d，列：%d", GetCurrentLine() + 1, GetColumn(GetCurrentPos()));
     if (selectionStart != selectionEnd) {
-        length = CountCharacters(selectionStart, selectionEnd);
+        int length = CountCharacters(selectionStart, selectionEnd);
         statustext2 += wxString::Format(L"，选中：%d字符", length);
     }
     m_mainFrame->SetStatusText(statustext2, 2);
+}
+
+void MySTC::OnStcUpdateUI(wxStyledTextEvent& event) {
+    if (m_batchEditDepth > 0) {
+        m_batchUiUpdatePending = true;
+        return;
+    }
+    int updatedFlags = event.GetUpdated();
+    if (m_suppressNextBatchUpdateUi) {
+        m_suppressNextBatchUpdateUi = false;
+        if (!(updatedFlags & wxSTC_UPDATE_V_SCROLL)
+            && m_docRevision == m_lastBatchUiRevision
+            && GetSelectionStart() == m_lastBatchUiSelStart
+            && GetSelectionEnd() == m_lastBatchUiSelEnd) {
+            return;
+        }
+    }
+    if (updatedFlags & wxSTC_UPDATE_V_SCROLL) {
+        UpdateRegionIndicators();
+    } else {
+        if (m_mainFrame && m_mainFrame->m_showMatchesIndicator) UpdateMatchesIndicator();
+    }
+    UpdateStatusBarInfo();
     //UpdateMatchesIndicator();
     //event.Skip();
 }
 
 void MySTC::OnStcModified(wxStyledTextEvent& event) {
     int modType = event.GetModificationType();
-    m_mainFrame->m_outlineNeedUpdate = true;
+    const bool isTextChange = (modType & (wxSTC_MOD_INSERTTEXT | wxSTC_MOD_DELETETEXT)) != 0;
+    if (isTextChange) {
+        ++m_docRevision;
+    }
+    if (m_batchEditDepth > 0) {
+        if (isTextChange) {
+            m_batchTextModified = true;
+        }
+        event.Skip();
+        return;
+    }
+    if (m_mainFrame) {
+        m_mainFrame->m_outlineNeedUpdate = true;
+    }
     // 1. 只有文本内容发生变化时，才设置 m_updatingIndicators = true;
     //    SC_MOD_INSERTTEXT 和 SC_MOD_DELETETEXT 代表用户对文本的编辑。
     //    SC_MOD_CHANGESTYLE 和 SC_MOD_CHANGEINDICATOR 应该被忽略，因为它们是内部操作。
-    if (modType & (wxSTC_MOD_INSERTTEXT | wxSTC_MOD_DELETETEXT)) {
+    if (isTextChange) {
         UpdateLineNumberMarginWidth(false);
         if (!m_isInitializing) {
-            m_updatingTimer->Start(300, wxTIMER_ONE_SHOT);
+            if (m_updatingTimer) {
+                m_updatingTimer->Start(300, wxTIMER_ONE_SHOT);
+            }
             // 只有在文本发生变化时才修改 TreeCtrl 节点名称并调度实时保存
             if (!GetReadOnly() && GetModify()) {
                 MarkCurrentNoteModified();

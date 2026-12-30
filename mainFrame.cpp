@@ -12,6 +12,7 @@
 #include "SVG_ICON.h"
 #include <picojson/picojson.h>
 #include "MongooseServer.h"
+#include "FindMatchCache.h"
 #include "resource.h"
 
 class FindReplaceBar : public wxPanel {
@@ -64,11 +65,18 @@ public:
         SetSizer(rootSizer);
 
         // 事件绑定
-        m_findCtrl->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { OnFindTextChanged(); });
+        m_findDebounceTimer.Bind(wxEVT_TIMER, [this](wxTimerEvent&) { OnFindTextChanged(); });
+        m_findCtrl->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { ScheduleFind(); });
         m_prevBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { FindNext(false); });
         m_nextBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { FindNext(true); });
-        m_caseCheck->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { UpdateMatchCount(); });
-        m_wholeCheck->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { UpdateMatchCount(); });
+        m_caseCheck->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
+            m_findDebounceTimer.Stop();
+            UpdateMatchCount();
+        });
+        m_wholeCheck->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
+            m_findDebounceTimer.Stop();
+            UpdateMatchCount();
+        });
         m_replaceBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { ReplaceCurrent(); });
         m_replaceAllBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { ReplaceAll(); });
         m_closeBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { CloseBar(); });
@@ -76,7 +84,17 @@ public:
         Bind(wxEVT_CHAR_HOOK, &FindReplaceBar::OnCharHook, this);
     }
 
+    ~FindReplaceBar() override {
+        m_findDebounceTimer.Stop();
+    }
+
+    void InvalidateCache() {
+        m_findDebounceTimer.Stop();
+        m_matchCache.Invalidate();
+    }
+
     void Open(const wxString& initialText) {
+        m_findDebounceTimer.Stop();
         if (!IsShown()) {
             Show();
             if (GetParent()) {
@@ -92,6 +110,7 @@ public:
     }
 
     void CloseBar() {
+        m_findDebounceTimer.Stop();
         if (IsShown()) {
             Hide();
             if (GetParent()) {
@@ -175,23 +194,55 @@ private:
         event.Skip();
     }
 
-    void OnFindTextChanged() {
+    void ScheduleFind() {
         if (!m_stc) return;
         wxString findText = m_findCtrl->GetValue();
         if (findText.IsEmpty()) {
+            m_findDebounceTimer.Stop();
+            m_matchCache.Invalidate();
             m_statusLabel->SetLabel(wxEmptyString);
             return;
         }
-        const long findByteLen = static_cast<long>(findText.ToUTF8().length());
-        const int flags = GetSearchFlags();
-        const long docLen = m_stc->GetLength();
-        long startPos = m_stc->GetSelectionStart();
-        long foundPos = m_stc->FindText(startPos, docLen, findText, flags);
-        if (foundPos == -1 && startPos > 0) {
-            foundPos = m_stc->FindText(0, docLen, findText, flags);
+        m_findDebounceTimer.Start(kFindDebounceMs, wxTIMER_ONE_SHOT);
+    }
+
+    bool EnsureMatchCache(const wxString& findText, int flags) {
+        if (!m_stc) return false;
+        return m_matchCache.EnsureValid(
+            findText,
+            flags,
+            m_stc->GetDocumentRevision(),
+            m_stc->GetLength(),
+            [this](long minPos, long maxPos, const wxString& text, int searchFlags) {
+                return m_stc->FindText(minPos, maxPos, text, searchFlags);
+            });
+    }
+
+    void OnFindTextChanged() {
+        m_findDebounceTimer.Stop();
+        if (!m_stc) return;
+        wxString findText = m_findCtrl->GetValue();
+        if (findText.IsEmpty()) {
+            m_matchCache.Invalidate();
+            m_statusLabel->SetLabel(wxEmptyString);
+            return;
         }
+        const int flags = GetSearchFlags();
+        if (!EnsureMatchCache(findText, flags)) {
+            m_statusLabel->SetLabel(wxEmptyString);
+            return;
+        }
+        const long docLen = m_stc->GetLength();
+        const long startPos = m_stc->GetSelectionStart();
+        const long foundPos = m_matchCache.FindNextOffset(
+            startPos,
+            true,
+            docLen,
+            [this](long minPos, long maxPos, const wxString& text, int searchFlags) {
+                return m_stc->FindText(minPos, maxPos, text, searchFlags);
+            });
         if (foundPos != -1) {
-            m_stc->SetSelection(foundPos, foundPos + findByteLen);
+            m_stc->SetSelection(foundPos, foundPos + m_matchCache.queryByteLen);
             m_stc->EnsureCaretVisible();
         }
         UpdateMatchCount();
@@ -201,82 +252,53 @@ private:
         if (!m_stc) return;
         wxString findText = m_findCtrl->GetValue();
         if (findText.IsEmpty()) {
-            m_statusLabel->SetLabel(wxEmptyString);
-            return;
-        }
-        const long findByteLen = static_cast<long>(findText.ToUTF8().length());
-        if (findByteLen <= 0) {
+            m_matchCache.Invalidate();
             m_statusLabel->SetLabel(wxEmptyString);
             return;
         }
         const int flags = GetSearchFlags();
-        const long docLen = m_stc->GetLength();
+        if (!EnsureMatchCache(findText, flags)) {
+            m_statusLabel->SetLabel(wxEmptyString);
+            return;
+        }
         const long selStart = m_stc->GetSelectionStart();
         const long selEnd = m_stc->GetSelectionEnd();
-
-        int total = 0;
-        int currentIdx = 0;
-        long pos = 0;
-        constexpr int kMaxCount = 5000;
-        while (pos < docLen) {
-            long found = m_stc->FindText(pos, docLen, findText, flags);
-            if (found == -1) break;
-            ++total;
-            if (found == selStart && (found + findByteLen) == selEnd) {
-                currentIdx = total;
-            }
-            pos = found + findByteLen;
-            if (total >= kMaxCount) break;
-        }
-
-        if (total == 0) {
-            m_statusLabel->SetLabel(L"无匹配");
-        } else if (total >= kMaxCount) {
-            m_statusLabel->SetLabel(currentIdx > 0 ? wxString::Format(L"%d/%d+", currentIdx, kMaxCount) : wxString::Format(L"%d+ 处", kMaxCount));
-        } else if (currentIdx > 0) {
-            m_statusLabel->SetLabel(wxString::Format(L"%d/%d", currentIdx, total));
-        } else {
-            m_statusLabel->SetLabel(wxString::Format(L"共 %d 处", total));
-        }
+        m_statusLabel->SetLabel(m_matchCache.FormatStatusLabel(selStart, selEnd));
     }
 
     void FindNext(bool forward) {
+        const bool hadPendingDebounce = m_findDebounceTimer.IsRunning();
+        m_findDebounceTimer.Stop();
         if (!m_stc) return;
         wxString findText = m_findCtrl->GetValue();
         if (findText.IsEmpty()) {
+            m_matchCache.Invalidate();
             m_statusLabel->SetLabel(wxEmptyString);
             return;
         }
-        const long findByteLen = static_cast<long>(findText.ToUTF8().length());
-        if (findByteLen <= 0) return;
         const int flags = GetSearchFlags();
+        if (!EnsureMatchCache(findText, flags)) return;
         const long docLen = m_stc->GetLength();
-        long foundPos = -1;
-
-        if (forward) {
-            long startPos = m_stc->GetSelectionEnd();
-            foundPos = m_stc->FindText(startPos, docLen, findText, flags);
-            if (foundPos == -1) {
-                foundPos = m_stc->FindText(0, docLen, findText, flags);
-            }
-        } else {
-            long startPos = m_stc->GetSelectionStart();
-            if (startPos > 0) {
-                foundPos = m_stc->FindText(startPos, 0, findText, flags);
-            }
-            if (foundPos == -1) {
-                foundPos = m_stc->FindText(docLen, 0, findText, flags);
-            }
-        }
+        const long startPos = forward
+            ? (hadPendingDebounce ? m_stc->GetSelectionStart() : m_stc->GetSelectionEnd())
+            : m_stc->GetSelectionStart();
+        const long foundPos = m_matchCache.FindNextOffset(
+            startPos,
+            forward,
+            docLen,
+            [this](long minPos, long maxPos, const wxString& text, int searchFlags) {
+                return m_stc->FindText(minPos, maxPos, text, searchFlags);
+            });
 
         if (foundPos != -1) {
-            m_stc->SetSelection(foundPos, foundPos + findByteLen);
+            m_stc->SetSelection(foundPos, foundPos + m_matchCache.queryByteLen);
             m_stc->EnsureCaretVisible();
         }
         UpdateMatchCount();
     }
 
     void ReplaceCurrent() {
+        m_findDebounceTimer.Stop();
         if (!m_stc) return;
         if (m_stc->GetReadOnly()) {
             m_statusLabel->SetLabel(L"只读模式");
@@ -291,11 +313,13 @@ private:
         wxString selected = m_stc->GetSelectedText();
         if (selected.IsSameAs(findText, caseSensitive)) {
             m_stc->ReplaceSelection(replaceText);
+            InvalidateCache();
         }
         FindNext(true);
     }
 
     void ReplaceAll() {
+        m_findDebounceTimer.Stop();
         if (!m_stc) return;
         if (m_stc->GetReadOnly()) {
             m_statusLabel->SetLabel(L"只读模式");
@@ -312,28 +336,34 @@ private:
         const int flags = GetSearchFlags();
         int replaceCount = 0;
 
-        m_stc->BeginUndoAction();
-        long currentPos = 0;
-        long endPos = m_stc->GetLength();
+        {
+            MySTC::ScopedBatchEdit batchGuard(m_stc);
+            long currentPos = 0;
+            long endPos = m_stc->GetLength();
 
-        while (currentPos < endPos) {
-            long foundPos = m_stc->FindText(currentPos, endPos, findText, flags);
-            if (foundPos == -1) break;
+            while (currentPos < endPos) {
+                long foundPos = m_stc->FindText(currentPos, endPos, findText, flags);
+                if (foundPos == -1) break;
 
-            m_stc->SetSelection(foundPos, foundPos + findByteLen);
-            m_stc->ReplaceSelection(replaceText);
+                m_stc->SetTargetStart(foundPos);
+                m_stc->SetTargetEnd(foundPos + findByteLen);
+                m_stc->ReplaceTarget(replaceText);
 
-            // 严格使用 UTF-8 字节长度推进游标，彻底杜绝中文替换死循环
-            currentPos = foundPos + replaceByteLen;
-            endPos = m_stc->GetLength();
-            ++replaceCount;
+                // 严格使用 UTF-8 字节长度推进游标，彻底杜绝中文替换死循环
+                currentPos = foundPos + replaceByteLen;
+                endPos = m_stc->GetLength();
+                ++replaceCount;
+            }
         }
-        m_stc->EndUndoAction();
 
+        InvalidateCache();
         m_statusLabel->SetLabel(wxString::Format(L"已替换 %d 处", replaceCount));
     }
 
+    static constexpr int kFindDebounceMs = 180;
     MySTC* m_stc = nullptr;
+    wxTimer m_findDebounceTimer;
+    FindMatchCache m_matchCache;
     wxStaticText* m_findLabel = nullptr;
     wxStaticText* m_replaceLabel = nullptr;
     wxStaticText* m_statusLabel = nullptr;
@@ -1067,9 +1097,12 @@ void MainFrame::InitBind() {
 
 void MainFrame::switchToCardViewPanel() {
     ResetAutoSaveSession();
-    if (m_findBar && m_findBar->IsShown()) {
-        m_findBar->Hide();
-        if (m_editorPage) m_editorPage->Layout();
+    if (m_findBar) {
+        m_findBar->InvalidateCache();
+        if (m_findBar->IsShown()) {
+            m_findBar->Hide();
+            if (m_editorPage) m_editorPage->Layout();
+        }
     }
     m_cardViewPanel->ClearView();
     m_simplebook->SetSelection(ID_CardViewPage);
