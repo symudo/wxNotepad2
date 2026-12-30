@@ -27,14 +27,9 @@ struct CardData{
 class MyCard: public wxPanel{
 public:
     MyCard(wxWindow* parent, const CardData& data, wxWindowID id);
-    wxTreeItemId GetTreeItemId() const{ return m_treeItemId; }
-    int GetCardId() const{ return Id; }
-    int GetCardNoteId() const{ return noteId; }
     void UpdateContentWrap(int newParentWidth);
 private:
     int Id = 0;
-    int noteId = -1;
-    wxTreeItemId m_treeItemId;
     wxString m_rawContentPreview;
     wxStaticBitmap* m_iconBitmap = nullptr;
     wxStaticText* m_titleText = nullptr;

@@ -577,8 +577,8 @@ typedef struct {
 #define SCI_INDICATORFILLRANGE 2504
 #define SCI_POSITIONAFTER 2418
 void MySTC::UpdateMatchesIndicator() {
-    _wxLogDebug(wxT("%s [开始] 待测函数运行。"), GetCurrentTimestampWithMs());
-    _wxLogDebug(wxT("%s [开始] 待测函数运行。渲染技术%d"), GetCurrentTimestampWithMs(), GetTechnology());
+    _wxLogDebug(L"%s [开始] 待测函数运行。", GetCurrentTimestampWithMs());
+    _wxLogDebug(L"%s [开始] 待测函数运行。渲染技术%d", GetCurrentTimestampWithMs(), GetTechnology());
     //SendMsg(SCI_SETMODEVENTMASK, SC_MOD_NONE);
     int length = GetTextLength();
     if (length == 0)return;
@@ -655,7 +655,7 @@ void MySTC::UpdateMatchesIndicator() {
     //     ::InvalidateRect(hwndSTC, NULL, TRUE);
     //     ::UpdateWindow(hwndSTC);
     // }
-    _wxLogDebug(wxT("%s [结束] 待测函数运行。"), GetCurrentTimestampWithMs());
+    _wxLogDebug(L"%s [结束] 待测函数运行。", GetCurrentTimestampWithMs());
 }
 
 void MySTC::ShowImagePreview(int x, int y, wxString& url) {
@@ -815,7 +815,7 @@ void MySTC::ExtractOutlineItems(const std::vector<OutlineRange>& ranges, std::ve
         if (startPos >= endPos)continue;
 
         wxString rawText = GetTextRange(startPos, endPos);
-        wxArrayString lines = wxStringTokenize(rawText, wxT('\n'), wxTOKEN_RET_EMPTY_ALL);
+        wxArrayString lines = wxStringTokenize(rawText, '\n', wxTOKEN_RET_EMPTY_ALL);
         // 跟踪当前行在原始大纲块中的字节偏移量，用于重新计算文档位置
         int currentByteOffset = 0;
 
@@ -832,15 +832,15 @@ void MySTC::ExtractOutlineItems(const std::vector<OutlineRange>& ranges, std::ve
                 wxString outputText = trimmedLine;
                 if (outputText.length() > MAX_OUTLINE_LENGTH) {
                     // wxString::Left 截断是安全的（按字符）
-                    outputText = outputText.Left(MAX_OUTLINE_LENGTH) + wxT("...");
+                    outputText = outputText.Left(MAX_OUTLINE_LENGTH) + "...";
                 }
 
                 // 6. 应用前缀
-                wxString prefix = wxT("");
+                wxString prefix = "";
                 if (currentStyle == STYLE_LEVEL1) {
-                    prefix = wxT("* ");
+                    prefix = "* ";
                 } else if (currentStyle == STYLE_LEVEL2) {
-                    prefix = wxT("** ");
+                    prefix = "** ";
                 }
 
                 items.emplace_back(prefix + outputText, startPos + currentByteOffset);
@@ -1364,7 +1364,7 @@ void MySTC::UpdateLineNumberMarginWidth(bool force) {
         return;
     }
     m_lastLineDigits = displayDigits;
-    wxString sample = wxT("_") + wxString(displayDigits, wxT('9'));
+    wxString sample = "_" + wxString(displayDigits, '9');
     SetMarginWidth(0, TextWidth(wxSTC_STYLE_LINENUMBER, sample));
 }
 
@@ -2008,7 +2008,7 @@ wxDragResult CompositeDropTarget::OnData(wxCoord x, wxCoord y, wxDragResult defR
                 currentDirFn.AssignDir(fn.GetPath(wxPATH_GET_VOLUME));
                 bool alreadyInTarget = (targetDirFn == currentDirFn);
                 if (alreadyInTarget) {
-                    finalPath = wxT("./wxNotePadFiles/") + fn.GetFullName();
+                    finalPath = "./wxNotePadFiles/" + fn.GetFullName();
                 } else if (isCtrlDown) {
                     if (!wxDirExists(portableImagesFold)) wxMkdir(portableImagesFold);
                     wxString nameOnly = fn.GetName();
@@ -2016,7 +2016,7 @@ wxDragResult CompositeDropTarget::OnData(wxCoord x, wxCoord y, wxDragResult defR
                     int counter = 1;
                     //文件名冲突处理
                     while (targetFn.FileExists()) {
-                        targetFn.SetName(wxString::Format(wxT("%s_%d"), nameOnly, counter));
+                        targetFn.SetName(wxString::Format("%s_%d", nameOnly, counter));
                         counter++;
                     }
                     if (wxCopyFile(filePath, targetFn.GetFullPath())) {
@@ -2025,17 +2025,17 @@ wxDragResult CompositeDropTarget::OnData(wxCoord x, wxCoord y, wxDragResult defR
                 }
             }
             wxString convertedPath = finalPath;
-            convertedPath.Replace(wxT("\\"), wxT("/"), true);
-            convertedPath.Prepend(wxT("file://"));
-            convertedPath.Replace(wxT(" "), wxT("%20"), true);
+            convertedPath.Replace("\\", "/", true);
+            convertedPath.Prepend("file://");
+            convertedPath.Replace(" ", "%20", true);
 
             textToInsert += convertedPath;
-            textToInsert += wxT("\n");
+            textToInsert += "\n";
         }
         break;
     }
     default:
-        _wxLogMessage(wxT("拖放了不支持的格式 (%s)。"), format.GetId());
+        _wxLogMessage(L"拖放了不支持的格式 (%s)。", format.GetId());
         return wxDragNone;
     }
 

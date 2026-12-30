@@ -58,7 +58,6 @@ public:
         m_isTrashed = isTrashed;
     }
     int GetID() const{ return m_ID; }
-    void SetID(int ID){ m_ID = ID; }
     int GetParentID() const{ return m_parentID; }
     void SetParentID(int parentID){ m_parentID = parentID; }
     wxString GetName() const{ return m_name; }
@@ -136,8 +135,7 @@ public:
     wxTreeItemId m_prev{ 0 };
     //特殊节点ID，从-1开始的负数（0留空，避免与数据库ID冲突）
     enum SpecialTreeIDs{
-        SearchItemID = -20,
-        TagItemID,
+        TagItemID = -19,
         TrashItemID,
         FolderItemID,
         ErrorTypeID,
@@ -200,10 +198,6 @@ private:
     int AddNewTag(sqlite3* db, wxString& name);
     //获取笔记的标签
     wxString GetNoteTags(sqlite3* db, int pathID);
-    //获取标签的笔记构造的字符串
-    wxString GetTagNotes(sqlite3* db, int tagID);
-    //获取包含标签的笔记项
-    std::vector<int> GetNotesWithTag(sqlite3* db, int tagID);
     int CheckTagExits(wxString& name);
 
     //获取最近笔记的路径ID,type=0为创建时间，1为修改时间,2为访问时间
@@ -236,6 +230,12 @@ private:
     wxTreeItemId TreeSwapSiblings(wxTreeItemId& currentItem, int direction);
 
     wxTreeItemId FindOrCreateWebCollectionNote(const wxTreeItemId& parentItem, wxString& targetText);
+    wxTreeItemId InsertTreeNodeWithSiblingOrder(
+        const wxTreeItemId& clickedItem,
+        const wxString& name,
+        int icon,
+        bool isFolder,
+        const wxString& initialContent = wxEmptyString);
     void ScheduleEditLabel(const wxTreeItemId& item);
     void ScheduleSetItemText(const wxTreeItemId& item, const wxString& text);
 

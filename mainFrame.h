@@ -158,10 +158,8 @@ public:
         //控件
         ID_Notebook,
         ID_Scintilla,
-        ID_TextCtrl,
         ID_TreeCtrl,
         ID_CardViewPanel,
-        ID_Searchbox,
         ID_Choice,
         //Tree菜单项
         MENU_NEW_TAG,
@@ -177,7 +175,6 @@ public:
         MENU_ICON_CHANGE_STYLE_TOP = MENU_ICON_CHANGE_STYLE_BASE + 20,
         MENU_ICON_CHANGE_COLOR_BASE,
         MENU_ICON_CHANGE_COLOR_TOP = MENU_ICON_CHANGE_COLOR_BASE + 10,
-        MENU_ADD_TAG,
         MENU_REMOVE_TAG,
         MENU_CUSTOM_LINK_BASE,
         MENU_CUSTOM_LINK_TOP = MENU_CUSTOM_LINK_BASE + 10,
@@ -283,7 +280,6 @@ private:
     void OnFocusChoice(wxMouseEvent& event);
     void OnChoiceSetFocus(wxFocusEvent& event);
     void OnOutlineSelect(wxCommandEvent& event);
-    void OnSysColorChange2(wxSysColourChangedEvent& event);//解决黑暗模式时主题切换时toolbar恢复白色背景的bug
     void OnHttpRequest(wxThreadEvent& event);
     void OnRepairEncoding(wxCommandEvent& event);
 };

@@ -23,11 +23,11 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     SetWindowDarkMode((HWND)GetHWND(), GetMyAppInstance()->GetDarkMode());
     //page 1
     auto page1 = new wxPanel(GetBookCtrl(), wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
-    GetBookCtrl()->AddPage(page1, wxT("全局"));
+    GetBookCtrl()->AddPage(page1, L"全局");
 
     auto page_sizer_1 = new wxBoxSizer(wxVERTICAL);
 
-    auto staticText2 = new wxStaticText(page1, wxID_ANY, wxT("全局热键"));
+    auto staticText2 = new wxStaticText(page1, wxID_ANY, L"全局热键");
     page_sizer_1->Add(staticText2, wxSizerFlags().Border(wxALL));
 
     m_hotkey = new wxTextCtrl(page1, wxID_ANY, L"无", wxDefaultPosition, wxDefaultSize, wxTE_READONLY | wxBORDER_SIMPLE);
@@ -35,16 +35,16 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
 
     page_sizer_1->AddSpacer(20);
 
-    m_MinimizeToTray = new wxCheckBox(page1, wxID_ANY, wxT("最小化时隐藏到通知区域"));
+    m_MinimizeToTray = new wxCheckBox(page1, wxID_ANY, L"最小化时隐藏到通知区域");
     page_sizer_1->Add(m_MinimizeToTray, wxSizerFlags().Border(wxALL));
 
-    m_CloseToTray = new wxCheckBox(page1, wxID_ANY, wxT("关闭时隐藏到通知区域"));
+    m_CloseToTray = new wxCheckBox(page1, wxID_ANY, L"关闭时隐藏到通知区域");
     page_sizer_1->Add(m_CloseToTray, wxSizerFlags().Border(wxALL));
 
     page_sizer_1->AddSpacer(12);
 
     auto autoSaveSizer = new wxBoxSizer(wxHORIZONTAL);
-    auto autoSaveLabel = new wxStaticText(page1, wxID_ANY, wxT("实时保存延迟 (毫秒，0=仅切换/退出保存)："));
+    auto autoSaveLabel = new wxStaticText(page1, wxID_ANY, L"实时保存延迟 (毫秒，0=仅切换/退出保存)：");
     autoSaveSizer->Add(autoSaveLabel, wxSizerFlags().CenterVertical().Border(wxRIGHT, 6));
     m_AutoSaveDelaySpin = new wxSpinCtrl(page1, wxID_ANY, wxEmptyString, wxDefaultPosition,
         ConvertDialogToPixels(wxSize(60, -1)), wxSP_ARROW_KEYS, 0, 60000, 1000);
@@ -54,34 +54,34 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     page1->SetSizerAndFit(page_sizer_1);
     //page 2
     auto page2 = new wxPanel(GetBookCtrl(), wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
-    GetBookCtrl()->AddPage(page2, wxT("外观"));
+    GetBookCtrl()->AddPage(page2, L"外观");
 
     auto flex_grid_sizer2 = new wxFlexGridSizer(2, 0, 10);
 
-    auto staticTextTheme = new wxStaticText(page2, wxID_ANY, wxT("外观主题模式"));
+    auto staticTextTheme = new wxStaticText(page2, wxID_ANY, L"外观主题模式");
     flex_grid_sizer2->Add(staticTextTheme, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_themeModeChoice = new wxChoice(page2, wxID_ANY);
-    m_themeModeChoice->Append(wxT("跟随系统"));
-    m_themeModeChoice->Append(wxT("浅色模式"));
-    m_themeModeChoice->Append(wxT("深色模式"));
+    m_themeModeChoice->Append(L"跟随系统");
+    m_themeModeChoice->Append(L"浅色模式");
+    m_themeModeChoice->Append(L"深色模式");
     flex_grid_sizer2->Add(m_themeModeChoice, wxSizerFlags().Border(wxALL));
 
-    auto staticText3 = new wxStaticText(page2, wxID_ANY, wxT("正常模式主题色"));
+    auto staticText3 = new wxStaticText(page2, wxID_ANY, L"正常模式主题色");
     flex_grid_sizer2->Add(staticText3, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_DefaultThemeColor = new wxColourPickerCtrl(page2, wxID_ANY, *wxBLACK, wxDefaultPosition,
         ConvertDialogToPixels(wxSize(50, 10)));
     flex_grid_sizer2->Add(m_DefaultThemeColor, wxSizerFlags().Border(wxALL));
 
-    auto staticText4 = new wxStaticText(page2, wxID_ANY, wxT("黑暗模式主题色"));
+    auto staticText4 = new wxStaticText(page2, wxID_ANY, L"黑暗模式主题色");
     flex_grid_sizer2->Add(staticText4, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_DarkModeThemeColor = new wxColourPickerCtrl(page2, wxID_ANY, *wxBLACK, wxDefaultPosition,
         ConvertDialogToPixels(wxSize(50, 10)));
     flex_grid_sizer2->Add(m_DarkModeThemeColor, wxSizerFlags().Border(wxALL));
 
-    auto staticText5 = new wxStaticText(page2, wxID_ANY, wxT("工具栏图标大小"));
+    auto staticText5 = new wxStaticText(page2, wxID_ANY, L"工具栏图标大小");
     flex_grid_sizer2->Add(staticText5, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_toolbarIconSize = new wxSlider(page2, wxID_ANY, 32, 16, 256, wxDefaultPosition,
@@ -91,7 +91,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     m_toolbarIconSize->SetMinSize(ConvertDialogToPixels(wxSize(200, -1)));
     flex_grid_sizer2->Add(m_toolbarIconSize, wxSizerFlags().Border(wxALL, 0));
 
-    auto staticText6 = new wxStaticText(page2, wxID_ANY, wxT("树节点图标大小"));
+    auto staticText6 = new wxStaticText(page2, wxID_ANY, L"树节点图标大小");
     flex_grid_sizer2->Add(staticText6, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_treeIconSize = new wxSlider(page2, wxID_ANY, 32, 16, 256, wxDefaultPosition,
@@ -101,48 +101,48 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     m_treeIconSize->SetMinSize(ConvertDialogToPixels(wxSize(200, -1)));
     flex_grid_sizer2->Add(m_treeIconSize, wxSizerFlags().Border(wxALL, 0));
 
-    auto staticText7 = new wxStaticText(page2, wxID_ANY, wxT("笔记字体样式"));
+    auto staticText7 = new wxStaticText(page2, wxID_ANY, L"笔记字体样式");
     flex_grid_sizer2->Add(staticText7, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_stcFont = new wxFontPickerCtrl(page2, wxID_ANY, wxNullFont, wxDefaultPosition, wxDefaultSize,
         wxFNTP_FONTDESC_AS_LABEL | wxFNTP_USEFONT_FOR_LABEL);
     flex_grid_sizer2->Add(m_stcFont, wxSizerFlags().Border(wxALL));
 
-    auto staticTextCustomColor = new wxStaticText(page2, wxID_ANY, wxT("自定义笔记颜色"));
+    auto staticTextCustomColor = new wxStaticText(page2, wxID_ANY, L"自定义笔记颜色");
     flex_grid_sizer2->Add(staticTextCustomColor, wxSizerFlags().CenterVertical().Border(wxALL));
 
-    m_useCustomEditorColors = new wxCheckBox(page2, wxID_ANY, wxT("启用自定义字体和背景颜色"));
+    m_useCustomEditorColors = new wxCheckBox(page2, wxID_ANY, L"启用自定义字体和背景颜色");
     flex_grid_sizer2->Add(m_useCustomEditorColors, wxSizerFlags().CenterVertical().Border(wxALL));
 
-    auto staticText8 = new wxStaticText(page2, wxID_ANY, wxT("笔记字体颜色"));
+    auto staticText8 = new wxStaticText(page2, wxID_ANY, L"笔记字体颜色");
     flex_grid_sizer2->Add(staticText8, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_stcFGcolor = new wxColourPickerCtrl(page2, wxID_ANY, *wxBLACK);
     m_stcFGcolor->SetMinSize(ConvertDialogToPixels(wxSize(50, 10)));
     flex_grid_sizer2->Add(m_stcFGcolor, wxSizerFlags().Border(wxALL));
 
-    auto staticText9 = new wxStaticText(page2, wxID_ANY, wxT("笔记背景颜色"));
+    auto staticText9 = new wxStaticText(page2, wxID_ANY, L"笔记背景颜色");
     flex_grid_sizer2->Add(staticText9, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_stcBGcolor = new wxColourPickerCtrl(page2, wxID_ANY, *wxBLACK);
     m_stcBGcolor->SetMinSize(ConvertDialogToPixels(wxSize(50, 10)));
     flex_grid_sizer2->Add(m_stcBGcolor, wxSizerFlags().Border(wxALL));
 
-    m_hideNavbar = new wxCheckBox(page2, wxID_ANY, wxT("隐藏工具栏大纲跳转栏"));
+    m_hideNavbar = new wxCheckBox(page2, wxID_ANY, L"隐藏工具栏大纲跳转栏");
     flex_grid_sizer2->Add(m_hideNavbar, wxSizerFlags().Border(wxALL));
     page2->SetSizerAndFit(flex_grid_sizer2);
     //page 3
     auto page3 = new wxPanel(GetBookCtrl(), wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
-    GetBookCtrl()->AddPage(page3, wxT("功能"));
+    GetBookCtrl()->AddPage(page3, L"功能");
 
     auto box_sizer = new wxBoxSizer(wxVERTICAL);
 
-    auto static_box = new wxStaticBoxSizer(wxVERTICAL, page3, wxT("自定义链接或命令"));
+    auto static_box = new wxStaticBoxSizer(wxVERTICAL, page3, L"自定义链接或命令");
 
     auto box_sizer2 = new wxBoxSizer(wxVERTICAL);
 
     auto staticText10 = new wxStaticText(static_box->GetStaticBox(), wxID_ANY,
-        wxT("参数中出现的第一个\'%s\'将被替换为选中的字符串；\n如果不存在\'%s\'或未选中文字，将不会执行替换;\n尽量使用正斜杠\'/\'，对于反斜杠需要转义\'\\\\\'。"));
+        L"参数中出现的第一个\'%s\'将被替换为选中的字符串；\n如果不存在\'%s\'或未选中文字，将不会执行替换;\n尽量使用正斜杠\'/\'，对于反斜杠需要转义\'\\\\\'。");
     staticText10->Wrap(1);
     box_sizer2->Add(staticText10, wxSizerFlags().Border(wxALL));
 
@@ -150,13 +150,13 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
 
     flex_grid_sizer->AddSpacer(0);
 
-    auto staticText17 = new wxStaticText(static_box->GetStaticBox(), wxID_ANY, wxT("名称"));
+    auto staticText17 = new wxStaticText(static_box->GetStaticBox(), wxID_ANY, L"名称");
     flex_grid_sizer->Add(staticText17, wxSizerFlags().Border(wxALL));
 
-    auto staticText18 = new wxStaticText(static_box->GetStaticBox(), wxID_ANY, wxT("类型"));
+    auto staticText18 = new wxStaticText(static_box->GetStaticBox(), wxID_ANY, L"类型");
     flex_grid_sizer->Add(staticText18, wxSizerFlags().Border(wxALL));
 
-    auto staticText19 = new wxStaticText(static_box->GetStaticBox(), wxID_ANY, wxT("参数"));
+    auto staticText19 = new wxStaticText(static_box->GetStaticBox(), wxID_ANY, L"参数");
     flex_grid_sizer->Add(staticText19, wxSizerFlags().Border(wxALL));
 
     for (size_t i = 0; i < kCustomLinkCount; ++i) {
@@ -174,9 +174,9 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
         flex_grid_sizer->Add(row.name, wxSizerFlags().CenterVertical().Border(wxALL));
 
         row.type = new wxChoice(static_box->GetStaticBox(), wxID_ANY);
-        row.type->Append(wxT("不使用"));
-        row.type->Append(wxT("超链接"));
-        row.type->Append(wxT("命令"));
+        row.type->Append(L"不使用");
+        row.type->Append(L"超链接");
+        row.type->Append(L"命令");
         flex_grid_sizer->Add(row.type, wxSizerFlags().CenterVertical().Border(wxALL));
 
         row.content = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString);
@@ -193,11 +193,11 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     box_sizer->AddSpacer(30);
 
     m_ClipboardGetMoreInfo = new wxCheckBox(page3, wxID_ANY,
-        wxT("监听剪贴板时收集来源窗口名称和时间信息"));
+        L"监听剪贴板时收集来源窗口名称和时间信息");
     box_sizer->Add(m_ClipboardGetMoreInfo, wxSizerFlags().Border(wxALL));
 
     auto staticText15 = new wxStaticText(page3, wxID_ANY,
-        wxT("监听剪贴板时排除的关键词(\';\'隔开) "));
+        L"监听剪贴板时排除的关键词(\';\'隔开) ");
     box_sizer->Add(staticText15, wxSizerFlags().Border(wxALL));
 
     m_ClipboardBlackList = new wxTextCtrl(page3, wxID_ANY, wxEmptyString, wxDefaultPosition,
@@ -206,7 +206,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
 
     auto box_sizer9 = new wxBoxSizer(wxHORIZONTAL);
 
-    auto staticText16 = new wxStaticText(page3, wxID_ANY, wxT("预览图片尺寸限制 "));
+    auto staticText16 = new wxStaticText(page3, wxID_ANY, L"预览图片尺寸限制 ");
     box_sizer9->Add(staticText16, wxSizerFlags().Center().Border(wxALL));
 
     m_ImagePreviewMaxSize = new wxTextCtrl(page3, wxID_ANY, wxEmptyString);
@@ -220,7 +220,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     auto box_sizer3 = new wxBoxSizer(wxHORIZONTAL);
 
     auto staticText21 = new wxStaticText(page3, wxID_ANY,
-        wxT("最近笔记最大条目限制"));
+        L"最近笔记最大条目限制");
     box_sizer3->Add(staticText21, wxSizerFlags().Center().Border(wxALL));
 
     m_RecentItemMaxValue = new wxTextCtrl(page3, wxID_ANY, wxEmptyString);
@@ -233,7 +233,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     page3->SetSizerAndFit(box_sizer);
     //page 4
     auto page4 = new wxPanel(GetBookCtrl(), wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
-    GetBookCtrl()->AddPage(page4, wxT("网络"));
+    GetBookCtrl()->AddPage(page4, L"网络");
     auto box_sizer4 = new wxBoxSizer(wxVERTICAL);
     auto box_sizer5 = new wxBoxSizer(wxHORIZONTAL);
     auto m_staticText = new wxStaticText(page4, wxID_ANY, L"自定义端口号");
@@ -242,7 +242,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     box_sizer5->Add(m_portSpin, wxSizerFlags().Center().Border(wxALL, 0));
     box_sizer4->Add(box_sizer5, wxSizerFlags().Border(wxALL));
     auto box_sizer6 = new wxBoxSizer(wxHORIZONTAL);
-    auto  m_staticText2 = new wxStaticText(page4, wxID_ANY, wxT("自定义Token"));
+    auto  m_staticText2 = new wxStaticText(page4, wxID_ANY, L"自定义Token");
     box_sizer6->Add(m_staticText2, wxSizerFlags().Border(wxALL));
     m_token = new wxTextCtrl(page4, wxID_ANY, wxEmptyString, wxDefaultPosition,
         ConvertDialogToPixels(wxSize(200, -1)));
@@ -250,10 +250,10 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     box_sizer6->Add(m_token, wxSizerFlags().Border(wxALL));
     box_sizer4->Add(box_sizer6, wxSizerFlags().Expand().Border(wxALL));
     auto box_sizer7 = new wxBoxSizer(wxHORIZONTAL);
-    m_netApply = new wxButton(page4, wxID_ANY, wxT("应用设置"));
+    m_netApply = new wxButton(page4, wxID_ANY, L"应用设置");
     box_sizer7->Add(m_netApply, wxSizerFlags().Center().Border(wxALL));
     auto m_staticText3 = new wxStaticText(page4, wxID_ANY,
-        wxT("修改后请点击应用设置，并在弹出的页面中重新安装油猴脚本"));
+        L"修改后请点击应用设置，并在弹出的页面中重新安装油猴脚本");
     box_sizer7->Add(m_staticText3, wxSizerFlags().Border(wxALL));
 
     box_sizer4->Add(box_sizer7, wxSizerFlags().Border(wxALL));

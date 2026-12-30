@@ -10,7 +10,7 @@
 
 MyCard::MyCard(wxWindow* parent, const CardData& data, wxWindowID id)
     : wxPanel(parent, id, wxDefaultPosition, wxDefaultSize, wxBORDER_SIMPLE | wxFULL_REPAINT_ON_RESIZE),
-    Id(data.id), noteId(data.noteId), m_treeItemId(data.treeItemId), m_rawContentPreview(data.contentPreview){
+    Id(data.id), m_rawContentPreview(data.contentPreview){
     SetDoubleBuffered(true);
 
     wxColour bgColor;       // 主面板背景

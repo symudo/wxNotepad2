@@ -143,7 +143,6 @@ namespace ThemeColours {
     inline const wxColour DarkTextPrimary(0xD4, 0xD4, 0xD4);     // #D4D4D4 主要文字
     inline const wxColour DarkTextSecondary(0x85, 0x85, 0x85);   // #858585 次要文字/行号文字
     inline const wxColour DarkSelection(0x26, 0x4F, 0x78);       // #264F78 编辑器选中底色
-    inline const wxColour DarkCaret(0xFF, 0xFF, 0xFF);           // 白色光标
 
     inline const wxColour LightBgBase(0xFF, 0xFF, 0xFF);         // #FFFFFF 主背景
     inline const wxColour LightBgSecondary(0xF0, 0xF0, 0xF0);    // #F0F0F0 工具栏/状态栏/行号背景
@@ -151,7 +150,6 @@ namespace ThemeColours {
     inline const wxColour LightTextSecondary(0x66, 0x66, 0x66);  // #666666 次要文字
     inline const wxColour LightLineNumberFg(0x00, 0x80, 0x80);   // #008080 经典青绿行号文字
     inline const wxColour LightSelection(0xAD, 0xD6, 0xFF);      // 浅蓝选中底色
-    inline const wxColour LightCaret(0x00, 0x00, 0x00);          // 黑色光标
 }
 
 #define MAX_PREVIEW_LEN 250 //预览最大长度;
@@ -624,27 +622,12 @@ inline int ConvertWxKeyToWinVK(int wxKey) {
     return 0; // 无法识别的键码返回 0
 }
 
-//字符串replace
-inline wxString ReplaceFirstOccurrence(const wxString& input, const wxString& searchStr, const wxString& replaceStr) {
-    wxString result = input;
-    if (searchStr.IsEmpty() || replaceStr.IsEmpty())return result;
-    size_t pos = result.find(searchStr);
-    if (pos == wxString::npos)return result;
-    result.Replace(searchStr, replaceStr, false);
-    return result;
-}
-
 inline std::string WxStringToUtf8StdString(const wxString& input) {
     wxScopedCharBuffer utf8 = input.ToUTF8();
     if (!utf8.data() || utf8.length() == 0) {
         return {};
     }
     return std::string(utf8.data(), utf8.length());
-}
-
-inline wxString PercentEncodeUrlComponent(const wxString& input) {
-    std::string encoded = PercentEncodeUtf8(WxStringToUtf8StdString(input));
-    return wxString::FromUTF8(encoded.data(), encoded.size());
 }
 
 inline bool BuildCustomLinkUrlWx(
@@ -695,27 +678,28 @@ inline bool BuildCustomCommandArgvWx(
 #include <sstream>
 
 // 辅助函数：获取当前时间并格式化为 "HH:MM:SS.mmm" 字符串
-//使用：_wxLogDebug(wxT("%s [开始] 待测函数运行。"), GetCurrentTimestampWithMs());
+//使用：_wxLogDebug(L"%s [开始] 待测函数运行。", GetCurrentTimestampWithMs());
 inline wxString GetCurrentTimestampWithMs() {
-    // 1. 获取当前时间点
-    auto now = std::chrono::high_resolution_clock::now();
-
-    // 2. 将其转换为 std::time_t 以便格式化日期和秒
-    // 注意：high_resolution_clock 不一定能直接转 time_t，这里我们通过 system_clock 来桥接，
-    // 但精确的毫秒或微秒部分我们直接计算。
     auto time_point = std::chrono::system_clock::now();
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(time_point.time_since_epoch()) % 1000;
 
     auto timer = std::chrono::system_clock::to_time_t(time_point);
-    std::tm bt = *std::localtime(&timer);
+    std::tm bt{};
+#if defined(_WIN32)
+    if (localtime_s(&bt, &timer) != 0) {
+        return wxEmptyString;
+    }
+#else
+    if (localtime_r(&timer, &bt) == nullptr) {
+        return wxEmptyString;
+    }
+#endif
 
-    // 3. 格式化并拼接
     std::ostringstream oss;
     oss << std::put_time(&bt, "%H:%M:%S") // 标准时分秒
         << '.'
         << std::setfill('0') << std::setw(3) << ms.count(); // 毫秒部分
 
-    // 4. 返回 wxString
     return wxString::FromUTF8(oss.str().c_str());
 }
 

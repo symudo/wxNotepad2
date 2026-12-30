@@ -2,6 +2,7 @@
 #include "App.h"
 #include "MainFrame.h" 
 #include "SQLdefs.h"
+#include "SqliteGuard.h"
 #include "wx/cmdline.h"
 #include "Helper.h"
 #include "SVG_ICON.h"
@@ -149,7 +150,6 @@ bool MyApp::OnInit() {
         "BEGIN TRANSACTION;"
         SQLITE_CREATE_TABLE_PATHS
         SQLITE_CREATE_TABLE_NOTES
-        //SQLITE_NOTES_ADD_URL
         SQLITE_CREATE_TABLE_TAGS
         SQLITE_CREATE_TABLE_PATHS_TAGS
         SQLITE_CREATE_VIRTUAL_TABLE_NOTES_FTS
@@ -179,23 +179,24 @@ bool MyApp::OnInit() {
 
     // 平滑迁移旧版全列 TRIGGER_NOTES_AU 与错误删除触发器 TRIGGER_NOTES_AD
     {
-        sqlite3_stmt* trgStmt = nullptr;
         bool needUpgradeAu = false;
         bool needUpgradeAd = false;
-        if (sqlite3_prepare_v2(db, "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN ('TRIGGER_NOTES_AU', 'TRIGGER_NOTES_AD');", -1, &trgStmt, nullptr) == SQLITE_OK) {
-            while (sqlite3_step(trgStmt) == SQLITE_ROW) {
-                const unsigned char* nameTxt = sqlite3_column_text(trgStmt, 0);
-                const unsigned char* sqlTxt = sqlite3_column_text(trgStmt, 1);
-                if (!nameTxt || !sqlTxt) continue;
-                std::string name(reinterpret_cast<const char*>(nameTxt));
-                std::string sql(reinterpret_cast<const char*>(sqlTxt));
-                if (name == "TRIGGER_NOTES_AU" && sql.find("OF CONTENT") == std::string::npos) {
-                    needUpgradeAu = true;
-                } else if (name == "TRIGGER_NOTES_AD" && sql.find("DELETE FROM NOTES_FTS") != std::string::npos) {
-                    needUpgradeAd = true;
+        {
+            SqliteStmt trgStmt(db, "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN ('TRIGGER_NOTES_AU', 'TRIGGER_NOTES_AD');");
+            if (trgStmt.ok()) {
+                while (trgStmt.step() == SQLITE_ROW) {
+                    const unsigned char* nameTxt = sqlite3_column_text(trgStmt.get(), 0);
+                    const unsigned char* sqlTxt = sqlite3_column_text(trgStmt.get(), 1);
+                    if (!nameTxt || !sqlTxt) continue;
+                    std::string name(reinterpret_cast<const char*>(nameTxt));
+                    std::string sql(reinterpret_cast<const char*>(sqlTxt));
+                    if (name == "TRIGGER_NOTES_AU" && sql.find("OF CONTENT") == std::string::npos) {
+                        needUpgradeAu = true;
+                    } else if (name == "TRIGGER_NOTES_AD" && sql.find("DELETE FROM NOTES_FTS") != std::string::npos) {
+                        needUpgradeAd = true;
+                    }
                 }
             }
-            sqlite3_finalize(trgStmt);
         }
         if (needUpgradeAu) {
             sqlite3_exec(db, "BEGIN TRANSACTION; DROP TRIGGER IF EXISTS TRIGGER_NOTES_AU; " SQLITE_CREATE_TRIGGER_NOTES_AU " COMMIT;", nullptr, nullptr, nullptr);
@@ -346,7 +347,7 @@ static fts5_api* fts5_api_from_db(sqlite3* db) {
     fts5_api* pRet = 0;
     sqlite3_stmt* pStmt = 0;
 
-    if (SQLITE_OK == sqlite3_prepare(db, "SELECT fts5(?1)", -1, &pStmt, 0)) {
+    if (SQLITE_OK == sqlite3_prepare_v2(db, "SELECT fts5(?1)", -1, &pStmt, 0)) {
         sqlite3_bind_pointer(pStmt, 1, (void*)&pRet, "fts5_api_ptr", NULL);
         sqlite3_step(pStmt);
         sqlite3_finalize(pStmt);
