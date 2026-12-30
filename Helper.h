@@ -431,7 +431,11 @@ inline wxString SanitizeName(wxString str) {
     return result;
 }
 
-inline wxString SanitizeAndGetUniqueName(const wxString& basePath, const wxString& originalName, bool isFolder) {
+inline wxString SanitizeAndGetUniqueName(
+    const wxString& basePath,
+    const wxString& originalName,
+    bool isFolder,
+    const wxString& extension = _T("txt")) {
     // 1. 清理文件名中的控制字符与 Windows 非法字符：\ / : * ? " < > |
     wxString cleanedName;
     cleanedName.reserve(originalName.length());
@@ -479,15 +483,19 @@ inline wxString SanitizeAndGetUniqueName(const wxString& basePath, const wxStrin
     }
 
     // 2. 文件名去重
+    wxString normalizedExt = extension;
+    if (normalizedExt.StartsWith(L".")) {
+        normalizedExt = normalizedExt.Mid(1);
+    }
+
     wxString finalName = cleanedName;
     int counter = 1;
     bool exists = true;
 
-    // 假设导出文件后缀名为 ".txt"
     while (exists) {
         // 构建完整的待检查路径
         // 注意：wxFileName 构造函数可以处理目录和文件名
-        wxFileName checkFile(basePath, finalName, isFolder ? "" : "txt");
+        wxFileName checkFile(basePath, finalName, isFolder ? wxString() : normalizedExt);
         if (isFolder) {
             exists = wxFileName::DirExists(checkFile.GetFullPath()) || wxFileName::FileExists(checkFile.GetFullPath());
         } else {

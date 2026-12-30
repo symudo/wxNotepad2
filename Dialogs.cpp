@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <wx/control.h>
 #include <wx/dc.h>
+#include <wx/msgdlg.h>
 #include <wx/vlbox.h>
 #include "Dialogs.h"
 #include "mainFrame.h"
@@ -585,5 +586,126 @@ void QuickSwitchDialog::OnCharHook(wxKeyEvent& event) {
         }
     }
     event.Skip();
+}
+
+// ============================================================================
+// ExportDialog: 导出格式与目标目录选择对话框
+// ============================================================================
+
+ExportDialog::ExportDialog(
+    wxWindow* parent,
+    const wxString& itemName,
+    const wxString& initialDir,
+    ExportFormat initialFormat,
+    bool initialIncludeMetadata
+)
+    : wxDialog(parent, wxID_ANY, L"导出选项", wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE) {
+    wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
+
+    // 导出对象提示
+    wxString targetLabelText = itemName.IsEmpty()
+        ? wxString(L"选择导出格式和目标文件夹：")
+        : wxString::Format(L"导出对象：%s", itemName);
+    mainSizer->Add(new wxStaticText(this, wxID_ANY, targetLabelText), 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+
+    // 格式选择分组
+    wxStaticBoxSizer* formatBox = new wxStaticBoxSizer(wxVERTICAL, this, L"导出格式");
+    m_htmlRadio = new wxRadioButton(this, wxID_ANY, L"HTML 网页 (*.html) — 保留标题、粗斜体、颜色与高亮样式",
+                                    wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
+    m_markdownRadio = new wxRadioButton(this, wxID_ANY, L"Markdown 文档 (*.md) — 标题、强调与高亮标记");
+    m_plainTextRadio = new wxRadioButton(this, wxID_ANY, L"纯文本 (*.txt) — 无格式 UTF-8 文本");
+
+    switch (initialFormat) {
+    case ExportFormat::Markdown:
+        m_markdownRadio->SetValue(true);
+        break;
+    case ExportFormat::PlainText:
+        m_plainTextRadio->SetValue(true);
+        break;
+    case ExportFormat::Html:
+    default:
+        m_htmlRadio->SetValue(true);
+        break;
+    }
+
+    formatBox->Add(m_htmlRadio, 0, wxALL, FromDIP(5));
+    formatBox->Add(m_markdownRadio, 0, wxALL, FromDIP(5));
+    formatBox->Add(m_plainTextRadio, 0, wxALL, FromDIP(5));
+    mainSizer->Add(formatBox, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+
+    // 元数据选项
+    m_includeMetadataCheck = new wxCheckBox(this, wxID_ANY, L"包含笔记元数据（标题、时间、来源链接与标签）");
+    m_includeMetadataCheck->SetValue(initialIncludeMetadata);
+    mainSizer->Add(m_includeMetadataCheck, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+
+    // 目标文件夹选择
+    mainSizer->Add(new wxStaticText(this, wxID_ANY, L"目标文件夹："), 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+    wxBoxSizer* dirSizer = new wxBoxSizer(wxHORIZONTAL);
+    m_dirTextCtrl = new wxTextCtrl(this, wxID_ANY, initialDir, wxDefaultPosition, wxSize(FromDIP(340), -1));
+    wxButton* browseBtn = new wxButton(this, wxID_ANY, L"浏览...");
+    dirSizer->Add(m_dirTextCtrl, 1, wxEXPAND | wxRIGHT, FromDIP(8));
+    dirSizer->Add(browseBtn, 0);
+    mainSizer->Add(dirSizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(6));
+
+    // 确定 / 取消按钮
+    wxBoxSizer* btnSizer = new wxBoxSizer(wxHORIZONTAL);
+    btnSizer->AddStretchSpacer();
+    wxButton* okBtn = new wxButton(this, wxID_OK, L"导出");
+    okBtn->SetDefault();
+    wxButton* cancelBtn = new wxButton(this, wxID_CANCEL, L"取消");
+    btnSizer->Add(okBtn, 0, wxRIGHT, FromDIP(8));
+    btnSizer->Add(cancelBtn, 0);
+    mainSizer->Add(btnSizer, 0, wxEXPAND | wxALL, FromDIP(12));
+
+    SetSizerAndFit(mainSizer);
+    ApplyDialogTheme(this, GetMyAppInstance()->GetDarkMode());
+    CenterOnParent();
+
+    browseBtn->Bind(wxEVT_BUTTON, &ExportDialog::OnBrowseDirectory, this);
+    Bind(wxEVT_BUTTON, &ExportDialog::OnOK, this, wxID_OK);
+}
+
+ExportOptions ExportDialog::GetExportOptions() const {
+    ExportOptions options;
+    if (m_markdownRadio && m_markdownRadio->GetValue()) {
+        options.format = ExportFormat::Markdown;
+    } else if (m_plainTextRadio && m_plainTextRadio->GetValue()) {
+        options.format = ExportFormat::PlainText;
+    } else {
+        options.format = ExportFormat::Html;
+    }
+    options.includeMetadata = m_includeMetadataCheck ? m_includeMetadataCheck->GetValue() : false;
+    return options;
+}
+
+wxString ExportDialog::GetTargetDirectory() const {
+    return m_dirTextCtrl ? m_dirTextCtrl->GetValue().Trim(true).Trim(false) : wxString();
+}
+
+void ExportDialog::OnBrowseDirectory(wxCommandEvent&) {
+    wxString currentDir = GetTargetDirectory();
+    wxDirDialog dirDialog(this, L"选择导出目标文件夹", currentDir);
+    if (dirDialog.ShowModal() == wxID_OK && m_dirTextCtrl) {
+        m_dirTextCtrl->SetValue(dirDialog.GetPath());
+    }
+}
+
+void ExportDialog::OnOK(wxCommandEvent&) {
+    wxString targetDir = GetTargetDirectory();
+    if (targetDir.IsEmpty()) {
+        wxDirDialog dirDialog(this, L"选择导出目标文件夹");
+        if (dirDialog.ShowModal() != wxID_OK) {
+            return;
+        }
+        targetDir = dirDialog.GetPath();
+        if (m_dirTextCtrl) {
+            m_dirTextCtrl->SetValue(targetDir);
+        }
+    }
+    if (!wxFileName::DirExists(targetDir)) {
+        wxMessageBox(L"所选目标文件夹不存在，请重新选择。", L"导出", wxOK | wxICON_WARNING, this);
+        return;
+    }
+    EndModal(wxID_OK);
 }
 

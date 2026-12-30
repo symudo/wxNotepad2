@@ -8,6 +8,7 @@
 #include <unordered_set>
 #include <vector>
 #include "wx/fdrepdlg.h"
+#include "ExportSerializer.h"
 
 struct sqlite3;
 struct CardData;
@@ -200,6 +201,7 @@ private:
     int AddNewTag(sqlite3* db, wxString& name);
     //获取笔记的标签
     wxString GetNoteTags(sqlite3* db, int pathID);
+    std::vector<std::string> GetNoteTagNames(sqlite3* db, int pathID);
     //获取标签的笔记构造的字符串
     wxString GetTagNotes(sqlite3* db, int tagID);
     //获取包含标签的笔记项
@@ -221,8 +223,8 @@ private:
     wxString GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<uint32_t>& styleData);
     wxString GetWebNoteUrl(sqlite3* db, wxTreeItemId& item);
 
-    void ExportNode(const wxString& path, const wxTreeItemId& item);
-    void RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item);
+    void ExportNode(const wxString& path, const wxTreeItemId& item, const ExportOptions& options);
+    void RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, const ExportOptions& options);
     bool ImportSingleNote(const wxTreeItemId& root, const wxString& filepath, std::vector<int>* createdIds = nullptr);
     void RecursiveImportFolder(const wxTreeItemId& parentTreeItem, const wxString& currentFolderPath);
     //递归复制节点，并处理data，不涉及数据库

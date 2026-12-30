@@ -9,9 +9,12 @@
 #include <unordered_set>
 #include <wx/hyperlink.h>
 #include <wx/statline.h>
+#include <wx/radiobut.h>
+#include <wx/checkbox.h>
 #include "Helper.h"
 #include "SVG_ICON.h"
 #include "QuickSwitchMatcher.h"
+#include "ExportSerializer.h"
 
 class MainFrame;
 class QuickSwitchListBox;
@@ -151,4 +154,28 @@ public:
         ApplyDialogTheme(this, GetMyAppInstance()->GetDarkMode());
         CenterOnParent();
     }
+};
+
+class ExportDialog : public wxDialog {
+public:
+    ExportDialog(
+        wxWindow* parent,
+        const wxString& itemName,
+        const wxString& initialDir = wxEmptyString,
+        ExportFormat initialFormat = ExportFormat::Html,
+        bool initialIncludeMetadata = false
+    );
+
+    ExportOptions GetExportOptions() const;
+    wxString GetTargetDirectory() const;
+
+private:
+    wxRadioButton* m_htmlRadio = nullptr;
+    wxRadioButton* m_markdownRadio = nullptr;
+    wxRadioButton* m_plainTextRadio = nullptr;
+    wxCheckBox* m_includeMetadataCheck = nullptr;
+    wxTextCtrl* m_dirTextCtrl = nullptr;
+
+    void OnBrowseDirectory(wxCommandEvent& event);
+    void OnOK(wxCommandEvent& event);
 };

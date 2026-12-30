@@ -5,6 +5,7 @@
 #include "mainFrame.h"
 #include "MyCardViewPanel.h"
 #include "MyTreeCtrl.h"
+#include "Dialogs.h"
 #include "Helper.h"
 #include "SVG_ICON.h"
 #include <commctrl.h>
@@ -931,6 +932,34 @@ wxString MyTreeCtrl::GetNoteTags(sqlite3* db, int pathID){
         }
     }
     return result;
+}
+
+std::vector<std::string> MyTreeCtrl::GetNoteTagNames(sqlite3* db, int pathID){
+    std::vector<std::string> tags;
+    if (!db || pathID < 1){
+        return tags;
+    }
+    const char* sql =
+        "SELECT T.TAG_NAME "
+        "FROM PATHS_TAGS PT "
+        "JOIN TAGS T ON PT.TAG_ID = T.ID "
+        "WHERE PT.PATH_ID = ? "
+        "ORDER BY T.ID;";
+
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
+        _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
+        return tags;
+    }
+    sqlite3_bind_int(stmt, 1, pathID);
+    while (sqlite3_step(stmt) == SQLITE_ROW){
+        const char* tagName = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        if (tagName && *tagName != '\0'){
+            tags.emplace_back(tagName);
+        }
+    }
+    sqlite3_finalize(stmt);
+    return tags;
 }
 
 wxString MyTreeCtrl::GetTagNotes(sqlite3* db, int tagID){
@@ -2206,33 +2235,52 @@ wxString MyTreeCtrl::GetWebNoteUrl(sqlite3* db, wxTreeItemId& item){
     return url;
 }
 
-void MyTreeCtrl::ExportNode(const wxString& currentBaseDir, const wxTreeItemId& item){
+void MyTreeCtrl::ExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, const ExportOptions& options){
     sqlite3* db = GetMyAppInstance()->db;
     std::vector<uint32_t> styleData;
     wxString content = GetNoteContent(db, item, styleData);
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
     if (!itemData) return;
-    wxString safeName = SanitizeAndGetUniqueName(currentBaseDir, itemData->GetName(), false);
+
+    auto toUtf8String = [](const wxString& str) -> std::string {
+        if (str.IsEmpty()) return {};
+        wxCharBuffer buf = str.ToUTF8();
+        const char* data = buf.data();
+        if (!data) return {};
+        return std::string(data, buf.length());
+    };
+
+    ExportNoteMetadata metadata;
+    metadata.title = toUtf8String(itemData->GetName());
+    if (options.includeMetadata){
+        const int noteID = itemData->GetNoteID();
+        if (noteID > 0){
+            metadata.createTime = toUtf8String(GetNoteTimestamp(db, noteID, 0));
+            metadata.modifyTime = toUtf8String(GetNoteTimestamp(db, noteID, 1));
+            wxTreeItemId itemCopy = item;
+            metadata.url = toUtf8String(GetWebNoteUrl(db, itemCopy));
+        }
+        metadata.tags = GetNoteTagNames(db, itemData->GetID());
+    }
+
+    const std::string utf8Content = toUtf8String(content);
+    const std::string serialized = SerializeNote(utf8Content, styleData, options, metadata);
+
+    const wxString ext = wxString::FromASCII(ExportFormatExtension(options.format));
+    wxString safeName = SanitizeAndGetUniqueName(currentBaseDir, itemData->GetName(), false, ext);
     // 构建完整的文件路径
-    wxFileName fileName(currentBaseDir, safeName, _T("txt"));
+    wxFileName fileName(currentBaseDir, safeName, ext);
     wxString fullFilePath = fileName.GetFullPath();
 
-    //写入文件
+    //写入文件（UTF-8 无 BOM）
     wxFile outFile;
     if (!outFile.Open(fullFilePath, wxFile::write)){
         _wxLogError("无法打开文件进行写入：%s", fullFilePath);
         return;
     }
-    if (!content.IsEmpty()){
-        // 转换为 UTF-8 字节序列
-        wxCharBuffer utf8_buffer = content.ToUTF8();
-        const char* data = utf8_buffer.data();
-        size_t len = (data != nullptr) ? strlen(data) : 0;
-
-        if (len > 0){
-            if (outFile.Write(data, len) != len){
-                _wxLogError("文件内容写入失败：%s", fullFilePath);
-            }
+    if (!serialized.empty()){
+        if (outFile.Write(serialized.data(), serialized.size()) != serialized.size()){
+            _wxLogError("文件内容写入失败：%s", fullFilePath);
         }
     }
     outFile.Close();
@@ -2683,13 +2731,46 @@ void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
 
 void MyTreeCtrl::OnExportItem(wxCommandEvent& event){
     auto item = GetSelection();
+    if (!item.IsOk()) return;
     auto type = GetTreeItemType(item);
     if (type != FolderItemID && type != FolderRootID && type != WebCollectionItemID && type != WebCollectionRootID)return;
-    wxDirDialog dirDialog(this, L"导出");
-    if (dirDialog.ShowModal() != wxID_OK) return;
 
-    wxString base_dir = dirDialog.GetPath();
-    RecursiveExportNode(base_dir, item);
+    if (m_mainFrame){
+        m_mainFrame->SaveCurrentNoteIfModified();
+    }
+
+    wxString itemName = GetItemText(item);
+    wxString lastDir;
+    ExportFormat lastFormat = ExportFormat::Html;
+    bool lastIncludeMetadata = false;
+
+    if (wxConfigBase* config = wxConfigBase::Get()){
+        lastDir = config->Read("Export/LastDir", wxEmptyString);
+        long savedFormat = config->ReadLong("Export/Format", static_cast<long>(ExportFormat::Html));
+        if (savedFormat == static_cast<long>(ExportFormat::PlainText)){
+            lastFormat = ExportFormat::PlainText;
+        } else if (savedFormat == static_cast<long>(ExportFormat::Markdown)){
+            lastFormat = ExportFormat::Markdown;
+        } else{
+            lastFormat = ExportFormat::Html;
+        }
+        lastIncludeMetadata = config->ReadBool("Export/IncludeMetadata", false);
+    }
+
+    ExportDialog exportDialog(this, itemName, lastDir, lastFormat, lastIncludeMetadata);
+    if (exportDialog.ShowModal() != wxID_OK) return;
+
+    const ExportOptions options = exportDialog.GetExportOptions();
+    const wxString base_dir = exportDialog.GetTargetDirectory();
+
+    if (wxConfigBase* config = wxConfigBase::Get()){
+        config->Write("Export/LastDir", base_dir);
+        config->Write("Export/Format", static_cast<long>(options.format));
+        config->Write("Export/IncludeMetadata", options.includeMetadata);
+        config->Flush();
+    }
+
+    RecursiveExportNode(base_dir, item, options);
 }
 
 void MyTreeCtrl::OnImportFolder(wxCommandEvent& event){
@@ -2797,7 +2878,7 @@ void MyTreeCtrl::OnChangeIconColor(wxCommandEvent& event){
     SetItemImage(item, GetIconIndex(itemData->GetStateIcon()));
     UpdateStateIcon(db, item);
 }
-void MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item){
+void MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, const ExportOptions& options){
     if (!item.IsOk()) return;
 
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
@@ -2829,14 +2910,14 @@ void MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTre
             wxTreeItemId child = GetFirstChild(item, cookie);
             while (child.IsOk()){
                 // 递归调用，将当前创建的唯一路径作为子节点的 BaseDir
-                RecursiveExportNode(current_full_path, child);
+                RecursiveExportNode(current_full_path, child, options);
                 child = GetNextChild(item, cookie);
             }
         }
     }
-    // B. 笔记处理（将路径拼接交给 ExportNodeContent）
+    // B. 笔记处理（将路径拼接交给 ExportNode）
     else{
-        ExportNode(currentBaseDir, item);
+        ExportNode(currentBaseDir, item, options);
     }
 }
 
