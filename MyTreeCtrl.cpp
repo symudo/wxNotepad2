@@ -1295,63 +1295,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
         info = MakePath(currentItem) + GetItemText(currentItem);
         if (itemData->IsFolder()){
             m_mainFrame->SetStatusText(info, 0);
-
-            m_mainFrame->switchToCardViewPanel();
-            auto cardList = new std::vector<CardData>();
-            wxTreeItemIdValue cookie;
-
-            sqlite3_stmt* stmt = nullptr;
-            const char* sql = "SELECT CONTENT FROM NOTES WHERE ID = ?;";
-            if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
-                _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
-                delete cardList;
-                return;
-            }
-
-            for (auto&& it = GetFirstChild(currentItem, cookie); it.IsOk(); it = GetNextChild(currentItem, cookie)){
-                auto childData = static_cast<MyTreeItemData*>(GetItemData(it));
-                CardData cardData;
-                cardData.id = childData->GetID();
-                cardData.treeItemId = it;
-                cardData.name = childData->GetName();
-
-                if (childData->IsFolder()){
-                    wxString preview;
-                    wxTreeItemIdValue childCookie;
-                    for (auto&& child = GetFirstChild(it, childCookie); child.IsOk(); child = GetNextChild(it, childCookie)){
-                        auto childChildData = static_cast<MyTreeItemData*>(GetItemData(child));
-                        if (childChildData->IsFolder()){
-                            preview += L"[" + childChildData->GetName() + L"]\n";
-                        } else{
-                            preview += L"· " + childChildData->GetName() + L"\n";
-                        }
-                    }
-                    cardData.type = 0;
-                    cardData.info = wxEmptyString;
-                    cardData.date = wxEmptyString;
-                    cardData.contentPreview = preview;
-                } else{
-                    int noteID = childData->GetNoteID();
-                    cardData.type = 1;
-                    cardData.noteId = noteID;
-
-                    sqlite3_bind_int(stmt, 1, noteID);
-                    if (sqlite3_step(stmt) == SQLITE_ROW){
-                        const unsigned char* cCol = sqlite3_column_text(stmt, 0);
-                        cardData.contentPreview = CutStringForPreview(cCol ? wxString::FromUTF8(reinterpret_cast<const char*>(cCol)) : wxString());
-                    }
-                    sqlite3_reset(stmt);
-
-                    wxString noteTags = GetNoteTags(db, childData->GetID());
-                    wxString noteTimestamp = GetNoteTimestamp(db, noteID, 1);
-                    cardData.info = L"标签：" + noteTags;
-                    cardData.date = L"修改时间：" + noteTimestamp;
-                }
-                cardList->push_back(std::move(cardData));
-            }
-            sqlite3_finalize(stmt);
-            evt.SetClientData(cardList);
-            wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
+            PostEventToCardViewPanel(currentItem);
         } else{
             if (itemType == WebCollectionItemID){
                 //为网摘节点生成网址的statustext
@@ -1854,40 +1798,7 @@ void MyTreeCtrl::OnItemMenu(wxTreeEvent& event){
         if (!itemData->IsFolder()){
             iconStyleMenu->Insert(1, MainFrame::MENU_ICON_CHANGE_STYLE_BASE, L"着色笔记");
             iconStyleMenu->Append(MainFrame::MENU_ICON_CHANGE_STYLE_BASE + 11, L"锁定");
-            auto addTagMenu = new wxMenu();
-            auto removeTagMenu = new wxMenu();
-
-            menu.AppendSubMenu(addTagMenu, L"添加标签");
-            menu.AppendSubMenu(removeTagMenu, L"移除标签");
-
-            int itemID = itemData->GetID();
-            sqlite3* db = GetMyAppInstance()->db;
-            std::unordered_set<int> currentTagIDs = GetNoteTagList(db, itemID);
-
-            for (const auto& [tagID, tagName] : m_TagsList){
-                if (currentTagIDs.count(tagID)){
-                    wxMenuItem* menuItem = removeTagMenu->Append(wxID_ANY, tagName);
-                    menu.Bind(wxEVT_MENU, [this, clickedItem, tagID](wxCommandEvent&){
-                        this->RemoveTagForNote(clickedItem, tagID);
-                        }, menuItem->GetId());
-                } else{
-                    wxMenuItem* menuItem = addTagMenu->Append(wxID_ANY, tagName);
-                    menu.Bind(wxEVT_MENU, [this, clickedItem, tagID](wxCommandEvent&){
-                        this->AddTagForNote(clickedItem, tagID);
-                        }, menuItem->GetId());
-                }
-            }
-
-            // 检查子菜单是否为空，并设置可用状态
-            bool hasAddTags = !addTagMenu->GetMenuItems().empty();
-            bool hasRemoveTags = !removeTagMenu->GetMenuItems().empty();
-
-            menu.GetMenuItems()[menu.GetMenuItemCount() - 2]->Enable(hasAddTags);
-            menu.GetMenuItems()[menu.GetMenuItemCount() - 1]->Enable(hasRemoveTags);
-
-            menu.AppendSeparator();
-            menu.Append(MainFrame::MENU_COPY_AS_TXT, L"复制为 TXT 文件");
-            menu.Append(MainFrame::MENU_COPY_AS_MD, L"复制为 MD 文件");
+            AppendNoteTagAndCopyMenuItems(menu, clickedItem, itemData->GetID());
         } else{
             iconStyleMenu->Insert(1, MainFrame::MENU_ICON_CHANGE_STYLE_BASE + 1, L"着色文件夹");
             iconStyleMenu->Insert(2, MainFrame::MENU_ICON_CHANGE_STYLE_BASE + 2, L"√文件夹");
@@ -1943,40 +1854,7 @@ void MyTreeCtrl::OnItemMenu(wxTreeEvent& event){
         auto itemData = static_cast<MyTreeItemData*>(GetItemData(clickedItem));
         if (!itemData) break;
         if (!itemData->IsFolder()){
-            auto addTagMenu = new wxMenu();
-            auto removeTagMenu = new wxMenu();
-
-            menu.AppendSubMenu(addTagMenu, L"添加标签");
-            menu.AppendSubMenu(removeTagMenu, L"移除标签");
-
-            int itemID = itemData->GetID();
-            sqlite3* db = GetMyAppInstance()->db;
-            std::unordered_set<int> currentTagIDs = GetNoteTagList(db, itemID);
-
-            for (const auto& [tagID, tagName] : m_TagsList){
-                if (currentTagIDs.count(tagID)){
-                    wxMenuItem* menuItem = removeTagMenu->Append(wxID_ANY, tagName);
-                    menu.Bind(wxEVT_MENU, [this, clickedItem, tagID](wxCommandEvent&){
-                        this->RemoveTagForNote(clickedItem, tagID);
-                        }, menuItem->GetId());
-                } else{
-                    wxMenuItem* menuItem = addTagMenu->Append(wxID_ANY, tagName);
-                    menu.Bind(wxEVT_MENU, [this, clickedItem, tagID](wxCommandEvent&){
-                        this->AddTagForNote(clickedItem, tagID);
-                        }, menuItem->GetId());
-                }
-            }
-
-            // 检查子菜单是否为空，并设置可用状态
-            bool hasAddTags = !addTagMenu->GetMenuItems().empty();
-            bool hasRemoveTags = !removeTagMenu->GetMenuItems().empty();
-
-            menu.GetMenuItems()[menu.GetMenuItemCount() - 2]->Enable(hasAddTags);
-            menu.GetMenuItems()[menu.GetMenuItemCount() - 1]->Enable(hasRemoveTags);
-
-            menu.AppendSeparator();
-            menu.Append(MainFrame::MENU_COPY_AS_TXT, L"复制为 TXT 文件");
-            menu.Append(MainFrame::MENU_COPY_AS_MD, L"复制为 MD 文件");
+            AppendNoteTagAndCopyMenuItems(menu, clickedItem, itemData->GetID());
         }
         menu.Append(MainFrame::MENU_EXPORT_ITEM, L"导出...");
         break;
@@ -1985,6 +1863,42 @@ void MyTreeCtrl::OnItemMenu(wxTreeEvent& event){
     if (menu.GetMenuItemCount() > 0){
         PopupMenu(&menu, event.GetPoint()); // 弹出菜单
     }
+}
+
+void MyTreeCtrl::AppendNoteTagAndCopyMenuItems(wxMenu& menu, const wxTreeItemId& clickedItem, int itemID){
+    auto addTagMenu = new wxMenu();
+    auto removeTagMenu = new wxMenu();
+
+    menu.AppendSubMenu(addTagMenu, L"添加标签");
+    menu.AppendSubMenu(removeTagMenu, L"移除标签");
+
+    sqlite3* db = GetMyAppInstance()->db;
+    std::unordered_set<int> currentTagIDs = GetNoteTagList(db, itemID);
+
+    for (const auto& [tagID, tagName] : m_TagsList){
+        if (currentTagIDs.count(tagID)){
+            wxMenuItem* menuItem = removeTagMenu->Append(wxID_ANY, tagName);
+            menu.Bind(wxEVT_MENU, [this, clickedItem, tagID](wxCommandEvent&){
+                this->RemoveTagForNote(clickedItem, tagID);
+                }, menuItem->GetId());
+        } else{
+            wxMenuItem* menuItem = addTagMenu->Append(wxID_ANY, tagName);
+            menu.Bind(wxEVT_MENU, [this, clickedItem, tagID](wxCommandEvent&){
+                this->AddTagForNote(clickedItem, tagID);
+                }, menuItem->GetId());
+        }
+    }
+
+    // 检查子菜单是否为空，并设置可用状态
+    bool hasAddTags = !addTagMenu->GetMenuItems().empty();
+    bool hasRemoveTags = !removeTagMenu->GetMenuItems().empty();
+
+    menu.GetMenuItems()[menu.GetMenuItemCount() - 2]->Enable(hasAddTags);
+    menu.GetMenuItems()[menu.GetMenuItemCount() - 1]->Enable(hasRemoveTags);
+
+    menu.AppendSeparator();
+    menu.Append(MainFrame::MENU_COPY_AS_TXT, L"复制为 TXT 文件");
+    menu.Append(MainFrame::MENU_COPY_AS_MD, L"复制为 MD 文件");
 }
 
 void MyTreeCtrl::InitTreeCtrlIcons(){
