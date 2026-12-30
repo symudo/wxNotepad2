@@ -1,0 +1,78 @@
+# AGENTS.md
+
+Guidelines for developers and coding agents working on `wxNotepad2`.
+
+## Project Overview
+
+`wxNotepad2` is a lightweight Windows desktop tree-structured note-taking application written in C++23 using wxWidgets (Scintilla) and SQLite3 (FTS5), built as a single statically linked `wxNotepad2.exe` executable.
+
+## Local Build Parity (Windows)
+
+Before opening or updating a pull request, verify changes locally using the same Windows MSVC + CMake + Ninja + vcpkg static Release build that GitHub Actions runs in `.github/workflows/build.yml`.
+
+### Prerequisites
+
+- Windows (x64)
+- Visual Studio 2022 with **Desktop development with C++** (MSVC x64 toolset)
+- CMake 3.20+
+- Ninja (`ninja.exe`, available via Visual Studio 2022 or standalone)
+- vcpkg (`VCPKG_ROOT` or `VCPKG_INSTALLATION_ROOT` environment variable set, or installed at `C:\vcpkg`)
+
+### 1. Initialize the MSVC x64 Developer Environment
+
+Open an **x64 Native Tools Command Prompt for VS 2022** or initialize the environment in PowerShell (matching `ilammy/msvc-dev-cmd@v1` with `arch: x64`).
+
+### 2. Configure CMake (Static Release)
+
+Full CI parity command (from `.github/workflows/build.yml`):
+
+```powershell
+$vcpkgRoot = if ($env:VCPKG_INSTALLATION_ROOT) {
+  $env:VCPKG_INSTALLATION_ROOT
+} elseif ($env:VCPKG_ROOT) {
+  $env:VCPKG_ROOT
+} else {
+  "C:\vcpkg"
+}
+
+cmake -B build -S . -G Ninja `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_TOOLCHAIN_FILE="$vcpkgRoot/scripts/buildsystems/vcpkg.cmake" `
+  -DVCPKG_TARGET_TRIPLET=x64-windows-static `
+  -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+  -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=TRUE `
+  -DCMAKE_CXX_FLAGS_RELEASE="/Os /Ob2 /DNDEBUG" `
+  -DCMAKE_EXE_LINKER_FLAGS_RELEASE="/OPT:REF /OPT:ICF /DEBUG:NONE"
+```
+
+Standard local Release command (from `README.md`, without IPO/size-optimization flags for faster local iteration):
+
+```powershell
+cmake -B build -S . -G Ninja `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+  -DVCPKG_TARGET_TRIPLET=x64-windows-static `
+  -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+```
+
+### 3. Build
+
+```powershell
+cmake --build build --config Release --parallel
+```
+
+### 4. Verify Executable Output
+
+Confirm that the static Release executable was produced at `build\wxNotepad2.exe`:
+
+```powershell
+if (-not (Test-Path "build\wxNotepad2.exe")) {
+  throw "Build succeeded but build\wxNotepad2.exe was not found."
+}
+```
+
+## CI Workflow Notes
+
+- `.github/workflows/build.yml` (`Build Windows EXE`) runs automatically on `pull_request` events targeting `main` or `master`, `push` events on `main`, `master`, and `v*` tags, and manual `workflow_dispatch`.
+- Superseded runs on branches and pull requests are automatically cancelled via top-level `concurrency` control; `v*` tag releases are never cancelled.
+- The `Create GitHub Release on tag push` step is guarded by `if: startsWith(github.ref, 'refs/tags/v')` so it is skipped on pull requests and branch pushes.
