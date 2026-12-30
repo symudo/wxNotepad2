@@ -13,7 +13,9 @@
 #include <picojson/picojson.h>
 #include "MongooseServer.h"
 #include "FindMatchCache.h"
+#include "ThemeHelper.h"
 #include "resource.h"
+#include <cwchar>
 
 class FindReplaceBar : public wxPanel {
 public:
@@ -754,6 +756,13 @@ bool MainFrame::MSWHandleMessage(WXLRESULT* result, WXUINT message, WXWPARAM wPa
             }
             *result = 0;
             return true;
+        }
+    }
+
+    if (message == WM_SETTINGCHANGE && lParam != 0) {
+        const wchar_t* settingName = reinterpret_cast<const wchar_t*>(lParam);
+        if (wcscmp(settingName, L"ImmersiveColorSet") == 0) {
+            SyncSystemThemeIfNeeded();
         }
     }
 
@@ -1622,7 +1631,22 @@ void MainFrame::OnOutlineSelect(wxCommandEvent& event) {
     m_scintilla->SetFocus();
 }
 
+void MainFrame::SyncSystemThemeIfNeeded() {
+    if (m_exiting || IsBeingDeleted()) {
+        return;
+    }
+    auto* app = GetMyAppInstance();
+    if (!app) {
+        return;
+    }
+    const bool sysDark = IsWindowsSystemDarkMode();
+    if (ShouldSyncSystemTheme(app->GetThemeMode(), app->GetDarkMode(), sysDark)) {
+        ApplyTheme(sysDark, false);
+    }
+}
+
 void MainFrame::OnSysColorChange2(wxSysColourChangedEvent& event) {
+    SyncSystemThemeIfNeeded();
     event.Skip();
 }
 
@@ -2223,9 +2247,38 @@ void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
 
         m_scintilla->InitHotLinks();
 
-        if (settingsDialog.originData.dm_useCustomEditorColors != settingsDialog.changedData.dm_useCustomEditorColors ||
-            settingsDialog.originData.dm_stcBGcolor != settingsDialog.changedData.dm_stcBGcolor ||
-            settingsDialog.originData.dm_stcFGcolor != settingsDialog.changedData.dm_stcFGcolor) {
+        const ThemeSettingsSnapshot beforeTheme{
+            settingsDialog.originData.dm_themeMode,
+            settingsDialog.originData.dm_darkmode,
+            settingsDialog.originData.dm_DefaultThemeColor.GetAsString(wxC2S_HTML_SYNTAX).ToStdString(),
+            settingsDialog.originData.dm_DarkModeThemeColor.GetAsString(wxC2S_HTML_SYNTAX).ToStdString(),
+            settingsDialog.originData.dm_toolbarIconSize,
+            settingsDialog.originData.dm_treeIconSize,
+            settingsDialog.originData.dm_hideNavbar
+        };
+        const ThemeSettingsSnapshot afterTheme{
+            settingsDialog.changedData.dm_themeMode,
+            settingsDialog.changedData.dm_darkmode,
+            settingsDialog.changedData.dm_DefaultThemeColor.GetAsString(wxC2S_HTML_SYNTAX).ToStdString(),
+            settingsDialog.changedData.dm_DarkModeThemeColor.GetAsString(wxC2S_HTML_SYNTAX).ToStdString(),
+            settingsDialog.changedData.dm_toolbarIconSize,
+            settingsDialog.changedData.dm_treeIconSize,
+            settingsDialog.changedData.dm_hideNavbar
+        };
+        const ThemeSettingsDiff themeDiff = ClassifyThemeAndRestartChanges(beforeTheme, afterTheme);
+
+        if (themeDiff.liveThemeChanged) {
+            auto* app = GetMyAppInstance();
+            const ThemeMode newMode = NormalizeThemeMode(settingsDialog.changedData.dm_themeMode);
+            app->SetThemeMode(newMode);
+            const bool targetDark = ResolveEffectiveDarkMode(newMode, IsWindowsSystemDarkMode());
+            ApplyTheme(targetDark, false);
+        }
+
+        if (!themeDiff.liveThemeChanged &&
+            (settingsDialog.originData.dm_useCustomEditorColors != settingsDialog.changedData.dm_useCustomEditorColors ||
+             settingsDialog.originData.dm_stcBGcolor != settingsDialog.changedData.dm_stcBGcolor ||
+             settingsDialog.originData.dm_stcFGcolor != settingsDialog.changedData.dm_stcFGcolor)) {
             m_scintilla->ApplyTheme(GetMyAppInstance()->GetDarkMode());
         }
 
@@ -2241,17 +2294,8 @@ void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
             RestartServer();
         }
 
-        bool needRestart = (settingsDialog.originData.dm_themeMode != settingsDialog.changedData.dm_themeMode ||
-                            settingsDialog.originData.dm_darkmode != settingsDialog.changedData.dm_darkmode ||
-                            settingsDialog.originData.dm_DarkModeThemeColor != settingsDialog.changedData.dm_DarkModeThemeColor ||
-                            settingsDialog.originData.dm_DefaultThemeColor != settingsDialog.changedData.dm_DefaultThemeColor ||
-                            settingsDialog.originData.dm_toolbarIconSize != settingsDialog.changedData.dm_toolbarIconSize ||
-                            settingsDialog.originData.dm_treeIconSize != settingsDialog.changedData.dm_treeIconSize ||
-                            settingsDialog.originData.dm_hideNavbar != settingsDialog.changedData.dm_hideNavbar);
-        if (needRestart) {
-            auto app = GetMyAppInstance();
-            app->SetThemeMode(static_cast<ThemeMode>(settingsDialog.changedData.dm_themeMode));
-            if (wxMessageBox(L"部分设置（如外观模式、图标尺寸或工具栏大纲跳转栏）需要重启软件后生效。\n是否立即重启？",
+        if (themeDiff.needsRestart) {
+            if (wxMessageBox(L"部分设置（如图标尺寸或工具栏大纲跳转栏）需要重启软件后生效。\n是否立即重启？",
                              L"设置已更新", wxYES_NO | wxICON_QUESTION, this) == wxYES) {
                 OnRestart();
                 return;
