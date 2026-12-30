@@ -6,6 +6,7 @@
 #include "MyCardViewPanel.h"
 #include "MyTreeCtrl.h"
 #include "Helper.h"
+#include "TreeSaveGate.h"
 #include "SVG_ICON.h"
 #include <commctrl.h>
 #include <memory>
@@ -541,9 +542,15 @@ void MyTreeCtrl::OnBeginDrag(wxTreeEvent& event){
     wxTreeItemId itemId = event.GetItem();
     int itemType = GetTreeItemType(itemId);
     if (itemType == FolderItemID || itemType == TrashItemID || itemType == WebCollectionItemID){
+        if (itemId != GetSelection()) {
+            SelectItem(itemId);
+            if (GetSelection() != itemId) {
+                event.Veto();
+                return;
+            }
+        }
         m_draggedItem = itemId;
         event.Allow();
-        SelectItem(m_draggedItem);
         return;
     } else{
         event.Veto();
@@ -1291,17 +1298,9 @@ void MyTreeCtrl::OnTreeKeyDown(wxTreeEvent& event){
             case WebCollectionItemID:
             case FolderItemID:
             {
-                //保存当前节点
-                auto selectedData = static_cast<MyTreeItemData*>(GetItemData(selectedItem));
-                if (type == FolderItemID && selectedData->GetNoteID() != -1){
-                    //储存笔记内容
-                    m_mainFrame->SaveNoteContent(selectedData->GetNoteID());
-                    //修改显示名称
-                    auto name = GetItemText(selectedItem);
-                    if (name.EndsWith("*")){
-                        name.RemoveLast(1);
-                        SetItemText(selectedItem, name);
-                    }
+                //保存当前节点（涵盖文件夹与网摘笔记；保存失败时中止交换）
+                if (!SaveEditableNoteBeforeMutation(selectedItem, L"保存笔记失败，已取消移动")) {
+                    return;
                 }
                 //上下交换
                 m_mainFrame->FreezeSplitter();
@@ -1695,30 +1694,47 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
     event.Skip();
 }
 
+bool MyTreeCtrl::SaveEditableNoteBeforeMutation(const wxTreeItemId& item, const wxString& failureStatusMessage){
+    if (!item.IsOk() || !m_mainFrame) {
+        return true;
+    }
+    auto* itemData = static_cast<MyTreeItemData*>(GetItemData(item));
+    if (!itemData) {
+        return true;
+    }
+    const int itemType = GetTreeItemType(item);
+    return TreeSaveGate::EnsureSavedBeforeMutation(
+        itemType,
+        itemData->GetNoteID(),
+        FolderItemID,
+        WebCollectionItemID,
+        [this](int noteId) {
+            return m_mainFrame->SaveNoteContent(noteId);
+        },
+        [this, &failureStatusMessage]() {
+            if (m_mainFrame) {
+                m_mainFrame->SetStatusText(failureStatusMessage, 0);
+            }
+        }
+    );
+}
+
 void MyTreeCtrl::OnSelChanging(wxTreeEvent& event){
     if (!m_mainFrame || m_mainFrame->IsBeingDeleted()) {
         event.Skip();
         return;
     }
-    m_mainFrame->ResetAutoSaveSession();
     auto selectedItem = event.GetOldItem();
-    if (!selectedItem.IsOk())return;
-    auto itemData = static_cast<MyTreeItemData*>(GetItemData(selectedItem));
-    if (!itemData) {
+    if (!selectedItem.IsOk()) {
+        m_mainFrame->ResetAutoSaveSession();
         event.Skip();
         return;
     }
-    int itemType = GetTreeItemType(selectedItem);
-    if (itemType == FolderItemID && itemData->GetNoteID() != -1 || itemType == WebCollectionItemID && itemData->GetNoteID() != -1){
-        //储存笔记内容
-        m_mainFrame->SaveNoteContent(itemData->GetNoteID());
-        //修改显示名称
-        auto name = GetItemText(selectedItem);
-        if (name.EndsWith("*")){
-            name.RemoveLast(1);
-            SetItemText(selectedItem, name);
-        }
+    if (!SaveEditableNoteBeforeMutation(selectedItem, L"保存笔记失败，已取消切换")) {
+        event.Veto();
+        return;
     }
+    m_mainFrame->ResetAutoSaveSession();
     event.Skip();
 }
 
@@ -2760,6 +2776,12 @@ void MyTreeCtrl::OnChangeIconStyle(wxCommandEvent& event){
     }
     auto stateicon = itemData->GetStateIcon();
     auto newStyle = id - MainFrame::MENU_ICON_CHANGE_STYLE_BASE;
+    const bool isScintillaPage = m_mainFrame && m_mainFrame->GetCurrentSimplebookPageID() == MainFrame::ID_ScintillaPage;
+    if (isScintillaPage && newStyle == TREE_ICON_STYLE_LOCKED){
+        if (!SaveEditableNoteBeforeMutation(item, L"保存笔记失败，已取消锁定")){
+            return;
+        }
+    }
     //修改过样式
     if (stateicon & 0x80){
         //覆写样式位
@@ -2769,9 +2791,8 @@ void MyTreeCtrl::OnChangeIconStyle(wxCommandEvent& event){
     }
     SetItemImage(item, GetIconIndex(itemData->GetStateIcon()));
     //在这里手动发送一个事件通知stc切换可写状态
-    if (m_mainFrame->GetCurrentSimplebookPageID() == MainFrame::ID_ScintillaPage){
+    if (isScintillaPage){
         if (newStyle == TREE_ICON_STYLE_LOCKED){
-            m_mainFrame->SaveNoteContent(itemData->GetNoteID());
             m_mainFrame->m_scintilla->SetReadOnly(true);
         } else{
             m_mainFrame->m_scintilla->SetReadOnly(false);
@@ -3597,15 +3618,9 @@ wxTreeItemId MyTreeCtrl::TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem
     MyTreeItemData* tempData = static_cast<MyTreeItemData*>(GetItemData(fromItem));
     if (!tempData) return wxTreeItemId();
     int oldID = tempData->GetID();
-    //处理笔记保存（独立事务，必须在开移动事务前完成）
-    int fromItemType = GetTreeItemType(fromItem);
-    if ((fromItemType == FolderItemID || fromItemType == WebCollectionItemID) && tempData->GetNoteID() != -1){
-        m_mainFrame->SaveNoteContent(tempData->GetNoteID());
-        auto name = GetItemText(fromItem);
-        if (name.EndsWith("*")){
-            name.RemoveLast(1);
-            SetItemText(fromItem, name);
-        }
+    //处理笔记保存（独立事务，必须在开移动事务前完成；失败则中止移动）
+    if (!SaveEditableNoteBeforeMutation(fromItem, L"保存笔记失败，已取消移动")) {
+        return wxTreeItemId();
     }
 
     wxTreeItemId oldParent = GetItemParent(fromItem);
