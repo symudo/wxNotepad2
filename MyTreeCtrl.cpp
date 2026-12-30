@@ -1355,6 +1355,9 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
                 info = GetWebNoteUrl(db, currentItem);
             } else{
                 info += L"\t\t标签: " + GetNoteTags(db, itemData->GetID()) + L"\t\t创建时间: " + GetNoteTimestamp(db, itemData->GetNoteID(), 0);
+                if (itemType == TrashItemID){
+                    info = L"[回收站 · 只读] " + info;
+                }
             }
             m_mainFrame->SetStatusText(info, 0);
             m_mainFrame->switchToScintillaCtrl();
@@ -1951,6 +1954,8 @@ void MyTreeCtrl::OnItemMenu(wxTreeEvent& event){
     }
     case TrashItemID:
     {
+        menu.Append(MainFrame::MENU_RESTORE_FROM_TRASH, L"还原");
+        menu.AppendSeparator();
         menu.Append(MainFrame::MENU_DELETE_ITEM, L"删除");
         break;
     }
@@ -2322,6 +2327,19 @@ void MyTreeCtrl::OnRemoveToTrash(wxCommandEvent& event){
     if ((GetTreeItemType(item) != FolderItemID) && (GetTreeItemType(item) != WebCollectionItemID)) return;
 
     TreeMoveItem(item, m_idToItem[TrashRootID], 2);
+}
+
+void MyTreeCtrl::OnRestoreFromTrash(wxCommandEvent& event){
+    auto item = GetSelection();
+    if (!item.IsOk() || GetTreeItemType(item) != TrashItemID) return;
+    auto folderRootIt = m_idToItem.find(FolderRootID);
+    if (folderRootIt == m_idToItem.end() || !folderRootIt->second.IsOk()) return;
+
+    wxString itemName = GetItemText(item);
+    wxTreeItemId restoredItem = TreeMoveItem(item, folderRootIt->second, 3);
+    if (restoredItem.IsOk() && m_mainFrame){
+        m_mainFrame->SetStatusText(wxString::Format(L"已还原: %s", itemName), 0);
+    }
 }
 
 void MyTreeCtrl::OnRenameItem(wxCommandEvent& event){

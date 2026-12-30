@@ -115,6 +115,7 @@ public:
     void OnEmptyRecycleBin(wxCommandEvent& event);
     void OnDeleteItem(wxCommandEvent& event);
     void OnRemoveToTrash(wxCommandEvent& event);
+    void OnRestoreFromTrash(wxCommandEvent& event);
     void OnRenameItem(wxCommandEvent& event);
     void OnNewFolder(wxCommandEvent& event);
     void OnNewNote(wxCommandEvent& event);

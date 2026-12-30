@@ -432,6 +432,7 @@ void MainFrame::CreatMenuBar() {
     // fileMenu->Append(MENU_PROPERTIES, L"属性\tAlt-Enter");
     fileMenu->AppendSeparator();
     fileMenu->Append(MENU_MOVE_TO_RECYCLE_BIN, L"移动到回收站(&D)");
+    fileMenu->Append(MENU_RESTORE_FROM_TRASH, L"从回收站还原(&U)", L"将回收站中的选中项还原到根目录");
     fileMenu->Append(MENU_EXPORT_ITEM, L"导出(&E)...", L"导出当前文件夹或笔记");
     fileMenu->Append(MENU_IMPORT_FOLDER, L"导入文件夹(&I)...");
     fileMenu->Append(MENU_IMPORT_NOTE, L"导入笔记(&M)...");
@@ -923,10 +924,20 @@ void MainFrame::InitUI() {
     // 右侧：Simplebook
     m_simplebook = new wxSimplebook(m_splitter, ID_Notebook);
     m_editorPage = new wxPanel(m_simplebook, wxID_ANY);
+    m_trashBanner = new wxPanel(m_editorPage, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_SIMPLE);
+    m_trashBannerLabel = new wxStaticText(m_trashBanner, wxID_ANY, L"此笔记位于回收站中（只读），还原后即可编辑。");
+    m_trashRestoreBtn = new wxButton(m_trashBanner, wxID_ANY, L"还原笔记", wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+    wxBoxSizer* trashBannerSizer = new wxBoxSizer(wxHORIZONTAL);
+    trashBannerSizer->Add(m_trashBannerLabel, 1, wxALIGN_CENTER_VERTICAL | wxLEFT | wxTOP | wxBOTTOM, FromDIP(6));
+    trashBannerSizer->Add(m_trashRestoreBtn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, FromDIP(4));
+    m_trashBanner->SetSizer(trashBannerSizer);
+    m_trashBanner->Hide();
+
     m_scintilla = new MySTC(m_editorPage, this, ID_Scintilla);
     m_findBar = new FindReplaceBar(m_editorPage, m_scintilla);
     m_findBar->Hide();
     wxBoxSizer* editorSizer = new wxBoxSizer(wxVERTICAL);
+    editorSizer->Add(m_trashBanner, 0, wxEXPAND);
     editorSizer->Add(m_findBar, 0, wxEXPAND);
     editorSizer->Add(m_scintilla, 1, wxEXPAND);
     m_editorPage->SetSizer(editorSizer);
@@ -997,6 +1008,14 @@ void MainFrame::InitBind() {
     Bind(wxEVT_MENU, &MyTreeCtrl::OnImportNote, m_tree, MENU_IMPORT_NOTE);
     //Bind(wxEVT_MENU, &MyTreeCtrl::OnProperties, this, MENU_PROPERTIES);
     Bind(wxEVT_MENU, &MyTreeCtrl::OnRemoveToTrash, m_tree, MENU_MOVE_TO_RECYCLE_BIN);
+    Bind(wxEVT_MENU, &MyTreeCtrl::OnRestoreFromTrash, m_tree, MENU_RESTORE_FROM_TRASH);
+    if (m_trashRestoreBtn) {
+        m_trashRestoreBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& evt) {
+            if (m_tree) {
+                m_tree->OnRestoreFromTrash(evt);
+            }
+        });
+    }
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {OnRestart(); }, ID_Restart);
     Bind(wxEVT_MENU, &MainFrame::OnQuit, this, ID_Quit);
 
@@ -1099,8 +1118,19 @@ void MainFrame::InitBind() {
     Bind(wxEVT_THREAD, &MainFrame::OnHttpRequest, this, EVT_HTTP_REQUEST);
 }
 
+void MainFrame::UpdateTrashBanner(bool show) {
+    if (!m_trashBanner) return;
+    if (m_trashBanner->IsShown() != show) {
+        m_trashBanner->Show(show);
+        if (m_editorPage) {
+            m_editorPage->Layout();
+        }
+    }
+}
+
 void MainFrame::switchToCardViewPanel() {
     ResetAutoSaveSession();
+    UpdateTrashBanner(false);
     if (m_findBar) {
         m_findBar->InvalidateCache();
         if (m_findBar->IsShown()) {
@@ -1480,6 +1510,8 @@ void MainFrame::OnUpdateItemMenu(wxUpdateUIEvent& event) {
         event.Enable(type == MyTreeCtrl::FolderItemID || type == MyTreeCtrl::TagItemID || type == MyTreeCtrl::WebCollectionItemID);
     } else if (id == MENU_EXPORT_ITEM) {
         event.Enable(type == MyTreeCtrl::FolderItemID || type == MyTreeCtrl::FolderRootID || type == MyTreeCtrl::WebCollectionRootID || type == MyTreeCtrl::WebCollectionItemID);
+    } else if (id == MENU_RESTORE_FROM_TRASH) {
+        event.Enable(type == MyTreeCtrl::TrashItemID);
     } else {
         event.Enable(type == MyTreeCtrl::FolderItemID || type == MyTreeCtrl::WebCollectionItemID);
     }
@@ -1713,6 +1745,30 @@ void MainFrame::ApplyTheme(bool isDark, bool isStartup) {
     }
     if (m_findBar) {
         m_findBar->ApplyTheme(isDark);
+    }
+    if (m_trashBanner) {
+        const wxColour bannerBg = isDark ? wxColour(0x3B, 0x33, 0x22) : wxColour(0xFF, 0xF4, 0xCE);
+        const wxColour bannerFg = isDark ? wxColour(0xF5, 0xD0, 0x8A) : wxColour(0x5C, 0x3D, 0x00);
+        const wxColour btnBg = isDark ? ThemeColours::DarkBgSecondary : ThemeColours::LightBgSecondary;
+        const wxColour btnFg = isDark ? ThemeColours::DarkTextPrimary : ThemeColours::LightTextPrimary;
+
+        m_trashBanner->SetBackgroundColour(bannerBg);
+        m_trashBanner->SetForegroundColour(bannerFg);
+        if (m_trashBannerLabel) {
+            if (HWND labelHwnd = (HWND)m_trashBannerLabel->GetHWND()) {
+                ::SetWindowTheme(labelHwnd, isDark ? L"DarkMode_Explorer" : L"Explorer", NULL);
+            }
+            m_trashBannerLabel->SetBackgroundColour(bannerBg);
+            m_trashBannerLabel->SetForegroundColour(bannerFg);
+        }
+        if (m_trashRestoreBtn) {
+            if (HWND btnHwnd = (HWND)m_trashRestoreBtn->GetHWND()) {
+                ::SetWindowTheme(btnHwnd, isDark ? L"DarkMode_Explorer" : L"Explorer", NULL);
+            }
+            m_trashRestoreBtn->SetBackgroundColour(btnBg);
+            m_trashRestoreBtn->SetForegroundColour(btnFg);
+        }
+        m_trashBanner->Refresh();
     }
     if (m_scintilla && !isStartup) {
         m_scintilla->ApplyTheme(isDark);
@@ -2162,8 +2218,10 @@ void MainFrame::OnShowNoteContent(wxTreeEvent& event) {
         m_scintilla->LoadContent(content, i, emptyStyles);
     }
     wxTreeItemId item = event.GetItem();
+    bool isTrashed = false;
     if (item.IsOk() && m_tree) {
         int type = m_tree->GetTreeItemType(item);
+        isTrashed = (type == MyTreeCtrl::TrashItemID);
         auto itemData = static_cast<MyTreeItemData*>(m_tree->GetItemData(item));
         if (itemData && !itemData->IsFolder() && itemData->GetNoteID() != -1 &&
             (type == MyTreeCtrl::FolderItemID || type == MyTreeCtrl::WebCollectionItemID)) {
@@ -2171,6 +2229,7 @@ void MainFrame::OnShowNoteContent(wxTreeEvent& event) {
             TouchNoteAccessTime(m_currentNoteID);
         }
     }
+    UpdateTrashBanner(isTrashed);
     m_outlineNeedUpdate = true;
     RefreshOutlineChoice();
     //m_scintilla->SetFocus();
