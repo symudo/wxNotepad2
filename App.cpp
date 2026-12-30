@@ -227,6 +227,7 @@ bool MyApp::OnInit() {
     UpdateThemeColor();
 
     m_port = config->ReadLong("Network/Port", 8080);
+    m_enableNetServer = config->ReadBool("Network/EnableServer", false);
     g_apiToken = config->Read("Network/APIToken", wxEmptyString);
     if (g_apiToken.IsEmpty() || g_apiToken == L"default_token" || !IsValidNetToken(g_apiToken)) {
         g_apiToken = GenerateRandomToken();

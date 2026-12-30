@@ -12,6 +12,7 @@
 #include "SVG_ICON.h"
 #include <picojson/picojson.h>
 #include "MongooseServer.h"
+#include "WebClipperQuery.h"
 #include "FindMatchCache.h"
 #include "resource.h"
 
@@ -611,6 +612,7 @@ void MainFrame::CreatMenuBar() {
     toolsMenu->AppendSeparator();
     toolsMenu->Append(MENU_ALWAYS_TOP, L"切换总在最前(&P)", "", wxITEM_CHECK)->Check(m_PinToTop);
     toolsMenu->Append(MENU_NET_SERVER, L"启用网络功能(&N)", L"启用网络监听", wxITEM_CHECK)->Check(m_enableNetServer);
+    toolsMenu->Append(MENU_OPEN_SETUP_PAGE, L"打开网页剪藏配置页(&W)", L"在默认浏览器中打开本地网页剪藏配置页面");
     toolsMenu->AppendSeparator();
     toolsMenu->Append(MENU_GLOBAL_SETTINGS, L"全局设置(&G)...");
     toolsMenu->Append(MENU_EDIT_CONFIGFILE, L"编辑配置文件(&E)");
@@ -880,10 +882,12 @@ MainFrame::MainFrame(const wxString& title) : wxFrame(NULL, wxID_ANY, title) {
     m_server = new MongooseServer(this);
     CleanupClipboardTempFiles(3, 600);
 
-    /*std::string html = "<html><body><h1>wxNotepad2 Server Running</h1></body></html>";
-    if (m_server->Start(8080, html)){
-        wxLogMessage("服务器已在 8080 端口启动");
-    }*/
+    if (GetMyAppInstance()->GetEnableNetServer()) {
+        m_enableNetServer = StartServer(false);
+        if (wxMenuBar* mb = GetMenuBar()) {
+            mb->Check(MENU_NET_SERVER, m_enableNetServer);
+        }
+    }
 }
 
 MainFrame::~MainFrame() {
@@ -1061,14 +1065,19 @@ void MainFrame::InitBind() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->SetViewEOL(!m_scintilla->GetViewEOL()); }, MENU_SHOW_EOL);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
         if (!m_enableNetServer) {
-            m_enableNetServer = StartServer();
+            m_enableNetServer = StartServer(true);
         } else {
             m_enableNetServer = false;
             if (m_server) {
                 m_server->Stop();
             }
+            SetStatusText(L"网络服务已停止", 0);
         }
+        PersistNetServerEnabled(m_enableNetServer);
         }, MENU_NET_SERVER);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) {
+        OpenWebClipperSetupPage(this);
+        }, MENU_OPEN_SETUP_PAGE);
     Bind(wxEVT_MENU, &MainFrame::OnGlobalSettings, this, MENU_GLOBAL_SETTINGS);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {auto app = GetMyAppInstance(); wxLaunchDefaultApplication(app->GetConfigFilePath()); }, MENU_EDIT_CONFIGFILE);
     //帮助菜单
@@ -1391,11 +1400,44 @@ void MainFrame::OnActivate(wxActivateEvent& event) {
     event.Skip();
 }
 
+bool MainFrame::IsNetServerRunning() const {
+    return m_enableNetServer && m_server && m_server->IsRunning();
+}
+
+void MainFrame::PersistNetServerEnabled(bool enabled) {
+    auto app = GetMyAppInstance();
+    app->SetEnableNetServer(enabled);
+    wxFileConfig config{ wxEmptyString, wxEmptyString, app->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE };
+    config.Write("Network/EnableServer", enabled);
+    config.Flush();
+}
+
+void MainFrame::OpenWebClipperSetupPage(wxWindow* dialogParent) {
+    wxWindow* parent = dialogParent ? dialogParent : this;
+    if (!IsNetServerRunning()) {
+        int answer = wxMessageBox(
+            L"本地网络服务当前未启动，是否立即启动并打开配置页面？",
+            L"网络服务未启动",
+            wxYES_NO | wxICON_QUESTION,
+            parent);
+        if (answer != wxYES) {
+            return;
+        }
+        m_enableNetServer = StartServer(true);
+        PersistNetServerEnabled(m_enableNetServer);
+        if (!m_enableNetServer) {
+            return;
+        }
+    }
+    int port = GetMyAppInstance()->GetPort();
+    wxLaunchDefaultBrowser(wxString::Format("http://localhost:%d", port));
+}
+
 bool MainFrame::RestartServer() {
     if (m_enableNetServer && m_server) {
         m_server->Stop();
     }
-    m_enableNetServer = StartServer();
+    m_enableNetServer = StartServer(true);
     return m_enableNetServer;
 }
 
@@ -1787,28 +1829,20 @@ void MainFrame::ShowPreRendered() {
     }
     Raise();
 }
-//TODO
 static inline picojson::value GetNoteResponseByUrl(sqlite3* db, const wxString& url) {
     picojson::object res_obj;
-    res_obj["status"] = picojson::value("error");
-    res_obj["content"] = picojson::value("");
-
-    const char* sql = "SELECT CONTENT FROM NOTES WHERE URL = ? ORDER BY ID DESC LIMIT 1;";
-    sqlite3_stmt* stmt = nullptr;
-
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(stmt, 1, url.ToUTF8().data(), -1, SQLITE_TRANSIENT);
-
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            const unsigned char* text = sqlite3_column_text(stmt, 0);
-            if (text) {
-                res_obj["status"] = picojson::value("ok");
-                res_obj["content"] = picojson::value(std::string(reinterpret_cast<const char*>(text)));;
-            }
-        }
-        sqlite3_finalize(stmt);
+    const auto utf8Url = url.ToUTF8();
+    const std::string urlStr(utf8Url.data() ? utf8Url.data() : "", utf8Url.length());
+    const WebClipperNoteLookupResult lookup = QueryNoteByUrl(db, urlStr);
+    if (lookup.found) {
+        res_obj["status"] = picojson::value("ok");
+        res_obj["title"] = picojson::value(lookup.title);
+        res_obj["content"] = picojson::value(lookup.content);
+    } else {
+        res_obj["status"] = picojson::value("error");
+        res_obj["content"] = picojson::value("");
+        res_obj["message"] = picojson::value(lookup.message);
     }
-
     return picojson::value(res_obj);
 }
 void MainFrame::OnHttpRequest(wxThreadEvent& event) {
@@ -1826,12 +1860,18 @@ void MainFrame::OnHttpRequest(wxThreadEvent& event) {
         }
     } else if (task.action == L"save_by_url") {
         // 写入到treectrl，调用treectrl的方法
-        if (m_tree) {
-            m_tree->AddWebCollection(task.url, task.title, task.content);
+        picojson::object res_obj;
+        if (!m_tree) {
+            res_obj["status"] = picojson::value("error");
+            res_obj["message"] = picojson::value("Tree control unavailable");
+        } else if (m_tree->AddWebCollection(task.url, task.title, task.content)) {
+            res_obj["status"] = picojson::value("success");
+        } else {
+            res_obj["status"] = picojson::value("error");
+            res_obj["message"] = picojson::value("Failed to save note to database");
         }
-        std::string responseJson = "{\"status\":\"success\"}";
         if (m_server) {
-            m_server->SendResponse(task.requestId, responseJson);
+            m_server->SendResponse(task.requestId, picojson::value(res_obj).serialize());
         }
     } else if (task.action == L"append_to_note") {
         if (m_tree) {
@@ -1858,7 +1898,7 @@ void MainFrame::OnHttpRequest(wxThreadEvent& event) {
     }
 }
 
-bool MainFrame::StartServer() {
+bool MainFrame::StartServer(bool showErrorDialog) {
     if (!m_server) {
         m_enableNetServer = false;
         return false;
@@ -1898,8 +1938,10 @@ bool MainFrame::StartServer() {
     }
     m_enableNetServer = false;
     SetStatusText(wxString::Format(L"网络服务启动失败：端口 %d 可能已被占用", port), 0);
-    wxMessageBox(wxString::Format(L"网络服务启动失败，端口 %d 可能已被其他程序占用。", port),
-                 L"网络服务错误", wxOK | wxICON_ERROR, this);
+    if (showErrorDialog) {
+        wxMessageBox(wxString::Format(L"网络服务启动失败，端口 %d 可能已被其他程序占用。", port),
+                     L"网络服务错误", wxOK | wxICON_ERROR, this);
+    }
     return false;
 }
 
