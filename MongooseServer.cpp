@@ -32,8 +32,48 @@ MongooseServer::~MongooseServer() {
 }
 
 void MongooseServer::SendResponse(uint64_t requestId, const std::string& json) {
-    std::lock_guard<std::mutex> lock(m_responseMutex);
-    m_responseQueue.push_back({ requestId, json });
+    {
+        std::lock_guard<std::mutex> lock(m_responseMutex);
+        m_responseQueue.push_back({ requestId, json });
+    }
+    WakePoll(false);
+}
+
+void MongooseServer::WakePoll(bool force) {
+    if (!force && m_wakeupPending.exchange(true, std::memory_order_acq_rel)) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(m_wakeMutex);
+    if (m_wakeSendSock == kInvalidWakeSocket || m_wakePort == 0) {
+        return;
+    }
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = m_wakePort;
+    const char byte = 1;
+    ::sendto(
+        static_cast<SOCKET>(m_wakeSendSock),
+        &byte,
+        1,
+        0,
+        reinterpret_cast<const sockaddr*>(&addr),
+        sizeof(addr));
+}
+
+void MongooseServer::CloseWakeupSocket() {
+    std::lock_guard<std::mutex> lock(m_wakeMutex);
+    if (m_wakeSendSock != kInvalidWakeSocket) {
+        ::closesocket(static_cast<SOCKET>(m_wakeSendSock));
+        m_wakeSendSock = kInvalidWakeSocket;
+    }
+    m_wakePort = 0;
+}
+
+void MongooseServer::WakeupEventHandler(struct mg_connection* c, int ev, void*) {
+    if (ev == MG_EV_READ && c != nullptr) {
+        c->recv.len = 0;
+    }
 }
 
 bool MongooseServer::Start(int port, const wxString& html) {
@@ -65,7 +105,8 @@ bool MongooseServer::Start(int port, const wxString& html) {
 }
 
 void MongooseServer::Stop() {
-    m_running = false;
+    m_running.store(false, std::memory_order_seq_cst);
+    WakePoll(true);
     
     if (m_thread.joinable()) {
         m_thread.join();
@@ -91,10 +132,32 @@ void MongooseServer::Run(std::string address, std::promise<bool> startPromise) {
         startPromise.set_value(false);
         return;
     }
+
+    // 注册本地回环 UDP 监听连接，用于从其他线程立即唤醒 mg_mgr_poll
+    struct mg_connection* wakeConn = mg_listen(&m_mgr, "udp://127.0.0.1:0", WakeupEventHandler, this);
+    if (wakeConn != nullptr && wakeConn->fd != nullptr) {
+        SOCKET listenSock = static_cast<SOCKET>(reinterpret_cast<uintptr_t>(wakeConn->fd));
+        sockaddr_in boundAddr{};
+        int addrLen = sizeof(boundAddr);
+        if (::getsockname(listenSock, reinterpret_cast<sockaddr*>(&boundAddr), &addrLen) == 0 &&
+            boundAddr.sin_family == AF_INET &&
+            boundAddr.sin_port != 0) {
+            SOCKET sendSock = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            if (sendSock != INVALID_SOCKET) {
+                u_long nonBlocking = 1;
+                ::ioctlsocket(sendSock, FIONBIO, &nonBlocking);
+                std::lock_guard<std::mutex> lock(m_wakeMutex);
+                m_wakeSendSock = static_cast<uintptr_t>(sendSock);
+                m_wakePort = boundAddr.sin_port;
+            }
+        }
+    }
+    m_wakeupPending.store(false, std::memory_order_release);
     startPromise.set_value(true);
 
-    while (m_running) {
-        mg_mgr_poll(&m_mgr, 100); // 每 100 毫秒检查一次网络事件
+    while (m_running.load(std::memory_order_seq_cst)) {
+        mg_mgr_poll(&m_mgr, 100); // 阻塞等待网络事件或唤醒信号
+        m_wakeupPending.store(false, std::memory_order_seq_cst);
         // 处理待发送队列
         std::vector<NoteResponse> toSend;
         {
@@ -120,6 +183,7 @@ void MongooseServer::Run(std::string address, std::promise<bool> startPromise) {
             }
         }
     }
+    CloseWakeupSocket();
     mg_mgr_free(&m_mgr);
 }
 bool MongooseServer::IsAllowedOrigin(std::string_view origin) const {

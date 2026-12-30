@@ -5,6 +5,7 @@
 #include "mainFrame.h"
 #include "MyCardViewPanel.h"
 #include "MyTreeCtrl.h"
+#include "ExportNoteReader.h"
 #include "Helper.h"
 #include "SVG_ICON.h"
 #include <commctrl.h>
@@ -2207,11 +2208,24 @@ wxString MyTreeCtrl::GetWebNoteUrl(sqlite3* db, wxTreeItemId& item){
 }
 
 void MyTreeCtrl::ExportNode(const wxString& currentBaseDir, const wxTreeItemId& item){
-    sqlite3* db = GetMyAppInstance()->db;
-    std::vector<uint32_t> styleData;
-    wxString content = GetNoteContent(db, item, styleData);
+    PlainTextExportSession exportSession(GetMyAppInstance()->db);
+    ExportNode(currentBaseDir, item, &exportSession);
+}
+
+void MyTreeCtrl::ExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, PlainTextExportSession* exportSession){
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
     if (!itemData) return;
+
+    std::string utf8Content;
+    if (itemData->GetNoteID() != -1){
+        if (exportSession && exportSession->IsValid()){
+            exportSession->ReadNoteContentUtf8(itemData->GetNoteID(), utf8Content);
+        } else{
+            PlainTextExportSession fallbackSession(GetMyAppInstance()->db);
+            fallbackSession.ReadNoteContentUtf8(itemData->GetNoteID(), utf8Content);
+        }
+    }
+
     wxString safeName = SanitizeAndGetUniqueName(currentBaseDir, itemData->GetName(), false);
     // 构建完整的文件路径
     wxFileName fileName(currentBaseDir, safeName, _T("txt"));
@@ -2223,16 +2237,9 @@ void MyTreeCtrl::ExportNode(const wxString& currentBaseDir, const wxTreeItemId& 
         _wxLogError("无法打开文件进行写入：%s", fullFilePath);
         return;
     }
-    if (!content.IsEmpty()){
-        // 转换为 UTF-8 字节序列
-        wxCharBuffer utf8_buffer = content.ToUTF8();
-        const char* data = utf8_buffer.data();
-        size_t len = (data != nullptr) ? strlen(data) : 0;
-
-        if (len > 0){
-            if (outFile.Write(data, len) != len){
-                _wxLogError("文件内容写入失败：%s", fullFilePath);
-            }
+    if (!utf8Content.empty()){
+        if (outFile.Write(utf8Content.data(), utf8Content.size()) != utf8Content.size()){
+            _wxLogError("文件内容写入失败：%s", fullFilePath);
         }
     }
     outFile.Close();
@@ -2799,6 +2806,12 @@ void MyTreeCtrl::OnChangeIconColor(wxCommandEvent& event){
 }
 void MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item){
     if (!item.IsOk()) return;
+    PlainTextExportSession exportSession(GetMyAppInstance()->db);
+    RecursiveExportNode(currentBaseDir, item, exportSession);
+}
+
+void MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, PlainTextExportSession& exportSession){
+    if (!item.IsOk()) return;
 
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
     if (!itemData) return;
@@ -2829,14 +2842,14 @@ void MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTre
             wxTreeItemId child = GetFirstChild(item, cookie);
             while (child.IsOk()){
                 // 递归调用，将当前创建的唯一路径作为子节点的 BaseDir
-                RecursiveExportNode(current_full_path, child);
+                RecursiveExportNode(current_full_path, child, exportSession);
                 child = GetNextChild(item, cookie);
             }
         }
     }
-    // B. 笔记处理（将路径拼接交给 ExportNodeContent）
+    // B. 笔记处理（将路径拼接交给 ExportNode）
     else{
-        ExportNode(currentBaseDir, item);
+        ExportNode(currentBaseDir, item, &exportSession);
     }
 }
 

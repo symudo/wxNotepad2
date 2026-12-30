@@ -121,6 +121,64 @@ void TestRecentTieBreakerOnEqualScores() {
     assert((ids == std::vector<int>{ 402, 401, 403 }));
 }
 
+void TestPreparedIndexParityAndEmptyQueryCache() {
+    std::vector<QuickSwitchCandidate> candidates = {
+        { 1, "My_API_Notes", "Folder/Docs", -1 },
+        { 2, "api", "Folder/Docs", 1 },
+        { 3, "API Reference", "Folder/Docs", 0 },
+        { 4, "Rapid Prototyping", "Folder/Docs", -1 },
+        { 5, "工作计划", "文件夹/2026", 2 },
+        { 6, "季度工作总结与计划", "文件夹/2026", -1 },
+        { 7, "Budget", "Folder/Finance/2026", -1 },
+        { 8, "Zebra Notes", "Folder/Work", -1 },
+        { 9, "Alpha Plan", "Folder/Personal", -1 },
+    };
+
+    QuickSwitchMatcher::PreparedQuickSwitchIndex index;
+    index.Build(candidates);
+    assert(index.Size() == candidates.size());
+
+    const std::vector<std::string> queries = {
+        "",
+        "   \t  ",
+        "api",
+        "API",
+        "工作计划",
+        "工划",
+        "2026/bud",
+        "finance",
+        "zzzzzz-no-match",
+    };
+
+    for (const auto& q : queries) {
+        auto expected = QuickSwitchMatcher::FilterQuickSwitchCandidates(candidates, q);
+        auto actual = index.Filter(q);
+        assert(actual.size() == expected.size());
+        for (size_t i = 0; i < expected.size(); ++i) {
+            assert(actual[i].index == expected[i].index);
+            assert(actual[i].score == expected[i].score);
+        }
+    }
+
+    // EmptyQueryMatches matches Filter("") and Filter("   ")
+    const auto& cachedEmpty = index.EmptyQueryMatches();
+    auto fromEmpty = index.Filter("");
+    auto fromSpaces = index.Filter("   ");
+    assert(cachedEmpty.size() == fromEmpty.size());
+    assert(cachedEmpty.size() == fromSpaces.size());
+    for (size_t i = 0; i < cachedEmpty.size(); ++i) {
+        assert(cachedEmpty[i].index == fromEmpty[i].index);
+        assert(cachedEmpty[i].index == fromSpaces[i].index);
+    }
+
+    // Rebuilding index with empty candidates clears previous state
+    index.Build({});
+    assert(index.Size() == 0);
+    assert(index.EmptyQueryMatches().empty());
+    assert(index.Filter("").empty());
+    assert(index.Filter("api").empty());
+}
+
 } // namespace
 
 int main() {
@@ -130,6 +188,7 @@ int main() {
     TestBreadcrumbAndCrossSegmentMatching();
     TestZeroMatchesAndEmptyInput();
     TestRecentTieBreakerOnEqualScores();
+    TestPreparedIndexParityAndEmptyQueryCache();
     std::cout << "All QuickSwitchMatcher tests passed!\n";
     return 0;
 }

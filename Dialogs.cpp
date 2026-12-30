@@ -433,15 +433,17 @@ QuickSwitchDialog::QuickSwitchDialog(wxWindow* parent, std::vector<QuickSwitchEn
       m_entries(std::move(entries)) {
     const bool isDark = GetMyAppInstance()->GetDarkMode();
 
-    m_candidates.reserve(m_entries.size());
+    std::vector<QuickSwitchCandidate> candidates;
+    candidates.reserve(m_entries.size());
     for (const auto& entry : m_entries) {
         QuickSwitchCandidate cand;
         cand.pathId = entry.pathId;
         cand.title = WxToUtf8StdString(entry.title);
         cand.breadcrumb = WxToUtf8StdString(entry.breadcrumb);
         cand.recentRank = entry.recentRank;
-        m_candidates.push_back(std::move(cand));
+        candidates.push_back(std::move(cand));
     }
+    m_matcherIndex.Build(candidates);
 
     wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
 
@@ -473,13 +475,20 @@ QuickSwitchDialog::QuickSwitchDialog(wxWindow* parent, std::vector<QuickSwitchEn
 }
 
 void QuickSwitchDialog::ApplyFilter(const wxString& query) {
-    std::string queryUtf8 = WxToUtf8StdString(query);
-    auto matches = QuickSwitchMatcher::FilterQuickSwitchCandidates(m_candidates, queryUtf8);
-
     m_filteredIndices.clear();
-    m_filteredIndices.reserve(matches.size());
-    for (const auto& match : matches) {
-        m_filteredIndices.push_back(match.index);
+    if (query.IsEmpty()) {
+        const auto& matches = m_matcherIndex.EmptyQueryMatches();
+        m_filteredIndices.reserve(matches.size());
+        for (const auto& match : matches) {
+            m_filteredIndices.push_back(match.index);
+        }
+    } else {
+        std::string queryUtf8 = WxToUtf8StdString(query);
+        auto matches = m_matcherIndex.Filter(queryUtf8);
+        m_filteredIndices.reserve(matches.size());
+        for (const auto& match : matches) {
+            m_filteredIndices.push_back(match.index);
+        }
     }
 
     if (m_listBox) {

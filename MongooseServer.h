@@ -1,7 +1,8 @@
-﻿#pragma once
+#pragma once
 #include "mongoose.h"
 #include <thread>
 #include <atomic>
+#include <cstdint>
 #include <future>
 #include <string>
 #include <string_view>
@@ -41,6 +42,16 @@ private:
 
     std::vector<NoteResponse> m_responseQueue;                 // 待发送响应队列
     std::mutex m_responseMutex;
+
+    static constexpr uintptr_t kInvalidWakeSocket = ~static_cast<uintptr_t>(0);
+    std::mutex m_wakeMutex;
+    uintptr_t m_wakeSendSock = kInvalidWakeSocket;
+    uint16_t m_wakePort = 0;                                   // 网络字节序
+    std::atomic<bool> m_wakeupPending{ false };
+    void WakePoll(bool force = false);
+    void CloseWakeupSocket();
+    static void WakeupEventHandler(struct mg_connection* c, int ev, void* ev_data);
+
     static void EventHandler(struct mg_connection* c, int ev, void* ev_data);
     bool IsAllowedOrigin(std::string_view origin) const;
     int m_port = 8080;

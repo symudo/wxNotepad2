@@ -12,6 +12,7 @@
 struct sqlite3;
 struct CardData;
 class MainFrame;
+class PlainTextExportSession;
 class wxMenu;
 
 struct PathRecord{
@@ -222,7 +223,9 @@ private:
     wxString GetWebNoteUrl(sqlite3* db, wxTreeItemId& item);
 
     void ExportNode(const wxString& path, const wxTreeItemId& item);
+    void ExportNode(const wxString& path, const wxTreeItemId& item, PlainTextExportSession* exportSession);
     void RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item);
+    void RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, PlainTextExportSession& exportSession);
     bool ImportSingleNote(const wxTreeItemId& root, const wxString& filepath, std::vector<int>* createdIds = nullptr);
     void RecursiveImportFolder(const wxTreeItemId& parentTreeItem, const wxString& currentFolderPath);
     //递归复制节点，并处理data，不涉及数据库

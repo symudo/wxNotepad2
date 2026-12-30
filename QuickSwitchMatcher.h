@@ -241,17 +241,26 @@ inline std::optional<int> ScoreField(
     return std::max(1, bestSeqScore);
 }
 
-inline std::optional<int> ScoreQuickSwitchCandidate(
+struct PreparedQuickSwitchCandidate {
+    int pathId = 0;
+    int recentRank = -1;
+    std::u32string rawTitle;
+    std::u32string foldedTitle;
+    std::u32string rawBreadcrumb;
+    std::u32string foldedBreadcrumb;
+};
+
+inline std::optional<int> ScorePreparedFields(
     const std::u32string& trimmedFoldedQuery,
-    const QuickSwitchCandidate& candidate) {
+    const std::u32string& foldedTitle,
+    const std::u32string& rawTitle,
+    const std::u32string& foldedBreadcrumb,
+    const std::u32string& rawBreadcrumb,
+    std::u32string* combinedScratch = nullptr,
+    std::u32string* rawCombinedScratch = nullptr) {
     if (trimmedFoldedQuery.empty()) {
         return 0;
     }
-
-    std::u32string rawTitle;
-    std::u32string foldedTitle = DecodeUtf8AndFold(candidate.title, &rawTitle);
-    std::u32string rawBreadcrumb;
-    std::u32string foldedBreadcrumb = DecodeUtf8AndFold(candidate.breadcrumb, &rawBreadcrumb);
 
     std::optional<int> titleScore = ScoreField(trimmedFoldedQuery, foldedTitle, rawTitle);
     std::optional<int> breadcrumbScore = ScoreField(trimmedFoldedQuery, foldedBreadcrumb, rawBreadcrumb);
@@ -271,21 +280,170 @@ inline std::optional<int> ScoreQuickSwitchCandidate(
 
     // Fallback: combined "breadcrumb/title" so queries spanning folder + note title still match
     if (!foldedBreadcrumb.empty() && !foldedTitle.empty()) {
-        std::u32string combined = foldedBreadcrumb + U"/" + foldedTitle;
-        std::u32string rawCombined = rawBreadcrumb + U"/" + rawTitle;
-        std::optional<int> combinedScore = ScoreField(trimmedFoldedQuery, combined, rawCombined);
-        if (combinedScore.has_value()) {
-            return *combinedScore;
+        const size_t combinedLen = foldedBreadcrumb.size() + 1 + foldedTitle.size();
+        if (trimmedFoldedQuery.size() <= combinedLen) {
+            std::u32string localCombined;
+            std::u32string localRawCombined;
+            std::u32string& combined = combinedScratch ? *combinedScratch : localCombined;
+            std::u32string& rawCombined = rawCombinedScratch ? *rawCombinedScratch : localRawCombined;
+
+            combined.clear();
+            combined.reserve(combinedLen);
+            combined.append(foldedBreadcrumb);
+            combined.push_back(U'/');
+            combined.append(foldedTitle);
+
+            rawCombined.clear();
+            rawCombined.reserve(rawBreadcrumb.size() + 1 + rawTitle.size());
+            rawCombined.append(rawBreadcrumb);
+            rawCombined.push_back(U'/');
+            rawCombined.append(rawTitle);
+
+            std::optional<int> combinedScore = ScoreField(trimmedFoldedQuery, combined, rawCombined);
+            if (combinedScore.has_value()) {
+                return *combinedScore;
+            }
         }
     }
 
     return std::nullopt;
 }
 
+inline std::optional<int> ScoreQuickSwitchCandidate(
+    const std::u32string& trimmedFoldedQuery,
+    const QuickSwitchCandidate& candidate) {
+    if (trimmedFoldedQuery.empty()) {
+        return 0;
+    }
+
+    std::u32string rawTitle;
+    std::u32string foldedTitle = DecodeUtf8AndFold(candidate.title, &rawTitle);
+    std::u32string rawBreadcrumb;
+    std::u32string foldedBreadcrumb = DecodeUtf8AndFold(candidate.breadcrumb, &rawBreadcrumb);
+
+    return ScorePreparedFields(
+        trimmedFoldedQuery,
+        foldedTitle,
+        rawTitle,
+        foldedBreadcrumb,
+        rawBreadcrumb);
+}
+
+class PreparedQuickSwitchIndex {
+public:
+    void Build(const std::vector<QuickSwitchCandidate>& candidates) {
+        m_prepared.clear();
+        m_emptyQueryMatches.clear();
+        m_prepared.reserve(candidates.size());
+        m_emptyQueryMatches.reserve(candidates.size());
+
+        for (size_t i = 0; i < candidates.size(); ++i) {
+            const auto& cand = candidates[i];
+            PreparedQuickSwitchCandidate prepared;
+            prepared.pathId = cand.pathId;
+            prepared.recentRank = cand.recentRank;
+            prepared.foldedTitle = DecodeUtf8AndFold(cand.title, &prepared.rawTitle);
+            prepared.foldedBreadcrumb = DecodeUtf8AndFold(cand.breadcrumb, &prepared.rawBreadcrumb);
+            m_prepared.push_back(std::move(prepared));
+            m_emptyQueryMatches.push_back(QuickSwitchMatch{ i, 0 });
+        }
+
+        std::sort(m_emptyQueryMatches.begin(), m_emptyQueryMatches.end(),
+            [&](const QuickSwitchMatch& a, const QuickSwitchMatch& b) {
+                const auto& ca = m_prepared[a.index];
+                const auto& cb = m_prepared[b.index];
+                bool aRecent = ca.recentRank >= 0;
+                bool bRecent = cb.recentRank >= 0;
+                if (aRecent != bRecent) {
+                    return aRecent;
+                }
+                if (aRecent && ca.recentRank != cb.recentRank) {
+                    return ca.recentRank < cb.recentRank;
+                }
+                if (ca.foldedTitle != cb.foldedTitle) {
+                    return ca.foldedTitle < cb.foldedTitle;
+                }
+                if (ca.foldedBreadcrumb != cb.foldedBreadcrumb) {
+                    return ca.foldedBreadcrumb < cb.foldedBreadcrumb;
+                }
+                return ca.pathId < cb.pathId;
+            });
+    }
+
+    size_t Size() const { return m_prepared.size(); }
+
+    const std::vector<QuickSwitchMatch>& EmptyQueryMatches() const {
+        return m_emptyQueryMatches;
+    }
+
+    std::vector<QuickSwitchMatch> Filter(std::string_view queryUtf8) const {
+        if (queryUtf8.empty()) {
+            return m_emptyQueryMatches;
+        }
+
+        std::u32string query = TrimCodePoints(DecodeUtf8AndFold(queryUtf8));
+        if (query.empty()) {
+            return m_emptyQueryMatches;
+        }
+
+        std::vector<QuickSwitchMatch> results;
+        results.reserve(m_prepared.size());
+        std::u32string combinedScratch;
+        std::u32string rawCombinedScratch;
+
+        for (size_t i = 0; i < m_prepared.size(); ++i) {
+            const auto& cand = m_prepared[i];
+            std::optional<int> score = ScorePreparedFields(
+                query,
+                cand.foldedTitle,
+                cand.rawTitle,
+                cand.foldedBreadcrumb,
+                cand.rawBreadcrumb,
+                &combinedScratch,
+                &rawCombinedScratch);
+            if (score.has_value()) {
+                results.push_back(QuickSwitchMatch{ i, *score });
+            }
+        }
+
+        std::sort(results.begin(), results.end(), [&](const QuickSwitchMatch& a, const QuickSwitchMatch& b) {
+            if (a.score != b.score) {
+                return a.score > b.score;
+            }
+            const auto& ca = m_prepared[a.index];
+            const auto& cb = m_prepared[b.index];
+            bool aRecent = ca.recentRank >= 0;
+            bool bRecent = cb.recentRank >= 0;
+            if (aRecent != bRecent) {
+                return aRecent;
+            }
+            if (aRecent && ca.recentRank != cb.recentRank) {
+                return ca.recentRank < cb.recentRank;
+            }
+            if (ca.foldedTitle.size() != cb.foldedTitle.size()) {
+                return ca.foldedTitle.size() < cb.foldedTitle.size();
+            }
+            if (ca.foldedTitle != cb.foldedTitle) {
+                return ca.foldedTitle < cb.foldedTitle;
+            }
+            return ca.pathId < cb.pathId;
+        });
+
+        return results;
+    }
+
+private:
+    std::vector<PreparedQuickSwitchCandidate> m_prepared;
+    std::vector<QuickSwitchMatch> m_emptyQueryMatches;
+};
+
 inline std::vector<QuickSwitchMatch> FilterQuickSwitchCandidates(
     const std::vector<QuickSwitchCandidate>& candidates,
     std::string_view queryUtf8) {
-    std::u32string query = TrimCodePoints(DecodeUtf8AndFold(queryUtf8));
+    std::u32string query;
+    if (!queryUtf8.empty()) {
+        query = TrimCodePoints(DecodeUtf8AndFold(queryUtf8));
+    }
     std::vector<QuickSwitchMatch> results;
     results.reserve(candidates.size());
 
@@ -322,11 +480,24 @@ inline std::vector<QuickSwitchMatch> FilterQuickSwitchCandidates(
     }
 
     std::vector<std::u32string> foldedTitles(candidates.size());
+    std::u32string rawTitle;
+    std::u32string rawBreadcrumb;
+    std::u32string combinedScratch;
+    std::u32string rawCombinedScratch;
     for (size_t i = 0; i < candidates.size(); ++i) {
-        std::optional<int> score = ScoreQuickSwitchCandidate(query, candidates[i]);
+        std::u32string foldedTitle = DecodeUtf8AndFold(candidates[i].title, &rawTitle);
+        std::u32string foldedBreadcrumb = DecodeUtf8AndFold(candidates[i].breadcrumb, &rawBreadcrumb);
+        std::optional<int> score = ScorePreparedFields(
+            query,
+            foldedTitle,
+            rawTitle,
+            foldedBreadcrumb,
+            rawBreadcrumb,
+            &combinedScratch,
+            &rawCombinedScratch);
         if (score.has_value()) {
             results.push_back(QuickSwitchMatch{ i, *score });
-            foldedTitles[i] = DecodeUtf8AndFold(candidates[i].title);
+            foldedTitles[i] = std::move(foldedTitle);
         }
     }
 
