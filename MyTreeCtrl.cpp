@@ -1180,11 +1180,98 @@ void MyTreeCtrl::DeleteItemAndData(sqlite3* db, wxTreeItemId item){
     }
 }
 
+void MyTreeCtrl::DeleteTrashedItemWithConfirm(wxTreeItemId item){
+    if (!item.IsOk() || !IsTreeItemAlive(item)){
+        return;
+    }
+    auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
+    if (itemData == nullptr || !itemData->IsTrashed() || itemData->GetID() <= 0){
+        return;
+    }
+
+    wxString itemName = itemData->GetName();
+    if (itemName.empty()){
+        itemName = GetItemText(item);
+    }
+
+    wxString confirmMsg = itemData->IsFolder()
+        ? wxString::Format(L"确定要永久删除文件夹“%s”及其中的所有子项吗？\n此操作不可恢复。", itemName)
+        : wxString::Format(L"确定要永久删除笔记“%s”吗？\n此操作不可恢复。", itemName);
+
+    if (wxMessageBox(confirmMsg, L"确认永久删除", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, m_mainFrame) != wxYES){
+        return;
+    }
+
+    if (!item.IsOk() || !IsTreeItemAlive(item)){
+        return;
+    }
+    itemData = static_cast<MyTreeItemData*>(GetItemData(item));
+    if (itemData == nullptr || !itemData->IsTrashed() || itemData->GetID() <= 0){
+        return;
+    }
+
+    sqlite3* db = GetMyAppInstance()->db;
+    if (!db){
+        return;
+    }
+
+    wxTreeItemId parentItem = GetItemParent(item);
+    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+    DeleteItemAndData(db, item);
+    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    Delete(item);
+    if (parentItem.IsOk()){
+        sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+        UpdateNodeOrderForParent(db, parentItem);
+        sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    }
+}
+
+void MyTreeCtrl::RemoveTagWithConfirm(wxTreeItemId item){
+    if (!item.IsOk() || !IsTreeItemAlive(item)){
+        return;
+    }
+    auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
+    if (itemData == nullptr || itemData->GetID() <= 0){
+        return;
+    }
+
+    wxString tagName = itemData->GetName();
+    if (tagName.empty()){
+        tagName = GetItemText(item);
+    }
+
+    wxString confirmMsg = wxString::Format(
+        L"确定要永久删除标签“%s”吗？\n删除后将从所有关联笔记中移除该标签，且此操作不可恢复。",
+        tagName);
+
+    if (wxMessageBox(confirmMsg, L"确认删除标签", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, m_mainFrame) != wxYES){
+        return;
+    }
+
+    if (!item.IsOk() || !IsTreeItemAlive(item)){
+        return;
+    }
+    itemData = static_cast<MyTreeItemData*>(GetItemData(item));
+    if (itemData == nullptr || itemData->GetID() <= 0){
+        return;
+    }
+
+    sqlite3* db = GetMyAppInstance()->db;
+    if (!db){
+        return;
+    }
+
+    int tagID = itemData->GetID();
+    RemoveTagFromTags(db, tagID);
+    m_TagsList.erase(tagID);
+    Delete(item);
+}
+
 void MyTreeCtrl::OnTreeKeyDown(wxTreeEvent& event){
     int keyCode = event.GetKeyCode();
 
     if (keyCode == WXK_DELETE){
-        sqlite3* db = GetMyAppInstance()->db;
         //delete键，可以在[全部][回收站]节点，tag节点生效
         auto selectedItem = GetSelection();
         int type = GetTreeItemType(selectedItem);
@@ -1192,16 +1279,7 @@ void MyTreeCtrl::OnTreeKeyDown(wxTreeEvent& event){
         case ErrorTypeID:return;
         case TrashItemID:
         {
-            wxTreeItemId parentItem = GetItemParent(selectedItem);
-            sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
-            DeleteItemAndData(db, selectedItem);
-            sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
-            Delete(selectedItem);
-            if (parentItem.IsOk()){
-                sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
-                UpdateNodeOrderForParent(db, parentItem);
-                sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
-            }
+            DeleteTrashedItemWithConfirm(selectedItem);
             return;
         }
         case FolderItemID:
@@ -1212,11 +1290,7 @@ void MyTreeCtrl::OnTreeKeyDown(wxTreeEvent& event){
         }
         case TagItemID:
         {
-            auto tagData = static_cast<MyTreeItemData*>(GetItemData(selectedItem));
-            auto tagID = tagData->GetID();
-            RemoveTagFromTags(db, tagID);
-            m_TagsList.erase(tagID);
-            Delete(selectedItem);
+            RemoveTagWithConfirm(selectedItem);
             return;
         }
         default: return;
@@ -2187,13 +2261,44 @@ void MyTreeCtrl::ExportNode(const wxString& currentBaseDir, const wxTreeItemId& 
 }
 
 void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
+    sqlite3* db = GetMyAppInstance()->db;
+    if (!db){
+        return;
+    }
+
+    int trashedCount = 0;
+    {
+        const char* countSql = "SELECT COUNT(*) FROM PATHS WHERE TRASHED = 1;";
+        sqlite3_stmt* countStmt = nullptr;
+        int countRc = sqlite3_prepare_v2(db, countSql, -1, &countStmt, nullptr);
+        if (countRc != SQLITE_OK){
+            _wxLogError("SQL error preparing count statement: %s", sqlite3_errmsg(db));
+            sqlite3_finalize(countStmt);
+            return;
+        }
+        if (sqlite3_step(countStmt) == SQLITE_ROW){
+            trashedCount = sqlite3_column_int(countStmt, 0);
+        }
+        sqlite3_finalize(countStmt);
+    }
+
+    if (trashedCount <= 0){
+        return;
+    }
+
+    wxString confirmMsg = wxString::Format(
+        L"确定要清空回收站吗？\n这将永久删除回收站中的 %d 个项目，且此操作不可恢复。",
+        trashedCount);
+    if (wxMessageBox(confirmMsg, L"确认清空回收站", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, m_mainFrame) != wxYES){
+        return;
+    }
+
     //处理焦点：无论当前是否停留在回收站子项，清空前都切回回收站根节点，防止后续事件携带已删除子项的失效句柄
     auto currentItem = m_idToItem[TrashRootID];
     if (GetSelection() != currentItem){
         SelectItem(currentItem);
     }
 
-    sqlite3* db = GetMyAppInstance()->db;
     sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
     std::vector<int> itemsToDelete;
     const char* sql = "DELETE FROM PATHS WHERE TRASHED = 1 RETURNING ID;";
@@ -2229,22 +2334,7 @@ void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
 }
 
 void MyTreeCtrl::OnDeleteItem(wxCommandEvent& event){
-    auto item = GetSelection();
-    auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
-    if (itemData == nullptr || !itemData->IsTrashed())
-        return;
-    wxTreeItemId parentItem = GetItemParent(item);
-    sqlite3* db = GetMyAppInstance()->db;
-    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
-    DeleteItemAndData(db, item);
-    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
-    //  SelectItem(GetItemParent(item));
-    Delete(item);
-    if (parentItem.IsOk()){
-        sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
-        UpdateNodeOrderForParent(db, parentItem);
-        sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
-    }
+    DeleteTrashedItemWithConfirm(GetSelection());
     event.Skip();
 }
 
@@ -2547,14 +2637,7 @@ void MyTreeCtrl::OnNewTag(wxCommandEvent& event){
 }
 
 void MyTreeCtrl::OnRemoveTag(wxCommandEvent& event){
-    auto item = GetSelection();
-    auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
-    if (itemData == nullptr)        return;
-    int ID = itemData->GetID();
-    sqlite3* db = GetMyAppInstance()->db;
-    RemoveTagFromTags(db, ID);
-    m_TagsList.erase(ID);
-    Delete(item);
+    RemoveTagWithConfirm(GetSelection());
     event.Skip();
 }
 

@@ -201,6 +201,8 @@ private:
     wxString GetNoteTimestamp(sqlite3* db, int noteID, int type);
     void RemoveTagFromTags(sqlite3* db, int tagID);
     void DeleteItemAndData(sqlite3* db, wxTreeItemId item);
+    void DeleteTrashedItemWithConfirm(wxTreeItemId item);
+    void RemoveTagWithConfirm(wxTreeItemId item);
     //构造文件夹路径字符串
     wxString MakePath(const wxTreeItemId& item);
     wxString MakePath(const wxTreeItemId& item, const wxTreeItemId& root);
