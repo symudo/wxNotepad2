@@ -208,9 +208,16 @@ private:
     wxString GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<uint32_t>& styleData);
     wxString GetWebNoteUrl(sqlite3* db, wxTreeItemId& item);
 
-    void ExportNode(const wxString& path, const wxTreeItemId& item);
-    void RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item);
-    bool ImportSingleNote(const wxTreeItemId& root, const wxString& filepath, std::vector<int>* createdIds = nullptr);
+    struct ExportSummary {
+        int succeededFiles = 0;
+        int succeededDirs = 0;
+        std::vector<wxString> failures;
+    };
+
+    bool GuardNoteSaveBeforeAction(const wxTreeItemId& item, int noteID, const wxString& actionLabel);
+    void ExportNode(const wxString& path, const wxTreeItemId& item, ExportSummary& summary);
+    void RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, ExportSummary& summary);
+    bool ImportSingleNote(const wxTreeItemId& root, const wxString& filepath, std::vector<int>* createdIds = nullptr, wxString* outError = nullptr);
     void RecursiveImportFolder(const wxTreeItemId& parentTreeItem, const wxString& currentFolderPath);
     //递归复制节点，并处理data，不涉及数据库
     wxTreeItemId CopyItemRecursivelyAndMoveData(const wxTreeItemId& itemToCopy, const wxTreeItemId& targetParent, std::unordered_map<int, wxTreeItemId>& mapToUpdate);

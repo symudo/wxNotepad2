@@ -24,6 +24,29 @@ struct OutlineItem {
     wxString text;
     int position;
 };
+
+struct SaveErrorInfo {
+    int sqliteCode = 0; // SQLITE_OK
+    wxString sqliteMessage;
+    wxString userMessage;
+
+    void Clear() {
+        sqliteCode = 0;
+        sqliteMessage.Clear();
+        userMessage.Clear();
+    }
+
+    bool HasError() const {
+        return sqliteCode != 0 || !userMessage.IsEmpty() || !sqliteMessage.IsEmpty();
+    }
+};
+
+enum class SaveGuardOutcome {
+    Saved,
+    Discarded,
+    Cancelled
+};
+
 class MongooseServer;
 class MainFrame : public wxFrame {
 public:
@@ -33,11 +56,15 @@ public:
     void OnRestart();
     void switchToCardViewPanel();
     void switchToScintillaCtrl();
-    bool SaveNoteContent(int noteID);
+    bool SaveNoteContent(int noteID, SaveErrorInfo* outError = nullptr);
     void ScheduleAutoSave();
-    void FlushAutoSave();
+    bool FlushAutoSave(SaveErrorInfo* outError = nullptr);
     void ResetAutoSaveSession();
-    bool SaveCurrentNoteIfModified();
+    bool SaveCurrentNoteIfModified(SaveErrorInfo* outError = nullptr);
+    bool HasUnsavedNoteChanges() const;
+    const SaveErrorInfo& GetLastSaveError() const { return m_lastSaveError; }
+    bool ExportCurrentNoteToTextFile();
+    SaveGuardOutcome EnsureNoteSavedOrPrompt(int noteID, const wxString& actionLabel, bool allowExport);
     int GetCurrentNoteID() const { return m_currentNoteID; }
     int GetCurrentSimplebookPageID() { return m_simplebook->GetSelection(); }
     void FreezeSplitter()const { m_splitter->Freeze(); }
@@ -229,6 +256,8 @@ private:
     bool m_enableNetServer = false;
     bool m_treeVisible = true;
     bool m_exiting = false;
+    bool m_inSaveFailurePrompt = false;
+    SaveErrorInfo m_lastSaveError;
     int m_savedSplitterPos = 400;
     int m_currentNoteID = -1;
     int m_autoSaveDelayMs = 1000;
@@ -251,7 +280,9 @@ private:
     bool StartServer();
 
     void OnQuit(wxCommandEvent& event);
-    bool PersistStateBeforeExit(bool closeDialogs = true);
+    bool PersistStateBeforeExit(bool closeDialogs = true, bool* outSaved = nullptr);
+    bool TryExit(bool allowCancel = true);
+    bool HandleManualSaveFailure(int noteID, const SaveErrorInfo& initialError);
     void OnAbout(wxCommandEvent& event);
     void OnClose(wxCloseEvent& event);
     void OnSaveNote(wxCommandEvent& event);

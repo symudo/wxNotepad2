@@ -714,7 +714,10 @@ bool MainFrame::MSWHandleMessage(WXLRESULT* result, WXUINT message, WXWPARAM wPa
                 if (m_tree) {
                     m_tree->CommitPendingLabelEdit();
                 }
-                FlushAutoSave();
+                SaveErrorInfo saveErr;
+                if (!FlushAutoSave(&saveErr)) {
+                    SetStatusText(L"自动保存失败（未保存）：" + saveErr.userMessage, 0);
+                }
                 if (m_minimizeToTray) {
                     Hide();
                 } else {
@@ -940,14 +943,25 @@ void MainFrame::InitBind() {
     Bind(wxEVT_TOOL, &MainFrame::OnToolbarStyleButtonClicked, this, TOOLBAR_SET_STYLE);
     //窗口事件
     Bind(wxEVT_CLOSE_WINDOW, &MainFrame::OnClose, this);
-    Bind(wxEVT_ICONIZE, [this](wxIconizeEvent&) {if (IsIconized() && m_minimizeToTray) { if (m_tree) { m_tree->CommitPendingLabelEdit(); } FlushAutoSave(); Hide(); }; });
+    Bind(wxEVT_ICONIZE, [this](wxIconizeEvent&) {
+        if (IsIconized() && m_minimizeToTray) {
+            if (m_tree) {
+                m_tree->CommitPendingLabelEdit();
+            }
+            SaveErrorInfo saveErr;
+            if (!FlushAutoSave(&saveErr)) {
+                SetStatusText(L"自动保存失败（未保存）：" + saveErr.userMessage, 0);
+            }
+            Hide();
+        }
+    });
     Bind(wxEVT_ACTIVATE, &MainFrame::OnActivate, this);
     Bind(wxEVT_TIMER, &MainFrame::OnAutoSaveTimer, this, ID_TIMER_AUTOSAVE);
     Bind(wxEVT_QUERY_END_SESSION, [this](wxCloseEvent& event) {
         PersistStateBeforeExit(false);
         event.Skip();
     });
-    Bind(wxEVT_END_SESSION, [this](wxCloseEvent&) { OnExit(); });
+    Bind(wxEVT_END_SESSION, [this](wxCloseEvent&) { TryExit(false); });
     // 检查更新回调（只绑定一次，避免重复弹窗）
     Bind(wxEVT_WEBREQUEST_STATE, &MainFrame::OnCheckUpdateResponse, this);
 
@@ -1082,11 +1096,156 @@ void MainFrame::switchToScintillaCtrl() {
     if (m_Choice)m_Choice->Enable();
 }
 
-bool MainFrame::PersistStateBeforeExit(bool closeDialogs) {
+namespace {
+    SaveErrorInfo BuildSaveErrorInfo(int rc, sqlite3* db) {
+        SaveErrorInfo info;
+        info.sqliteCode = (rc != SQLITE_OK) ? rc : (db ? sqlite3_errcode(db) : SQLITE_ERROR);
+        if (db) {
+            const char* errText = sqlite3_errmsg(db);
+            if (errText && errText[0] != '\0') {
+                info.sqliteMessage = wxString::FromUTF8(errText);
+            }
+        }
+        if (info.sqliteMessage.IsEmpty()) {
+            const char* fallback = sqlite3_errstr(info.sqliteCode);
+            if (fallback && fallback[0] != '\0') {
+                info.sqliteMessage = wxString::FromUTF8(fallback);
+            }
+        }
+
+        const int primaryCode = info.sqliteCode & 0xFF;
+        switch (primaryCode) {
+        case SQLITE_BUSY:
+        case SQLITE_LOCKED:
+            info.userMessage = L"数据库正被其他操作或程序占用，暂时无法写入。";
+            break;
+        case SQLITE_READONLY:
+            info.userMessage = L"数据库文件当前为只读状态，无法保存更改。";
+            break;
+        case SQLITE_FULL:
+            info.userMessage = L"磁盘空间不足，无法写入笔记内容。";
+            break;
+        case SQLITE_IOERR:
+            info.userMessage = L"写入磁盘时发生读写错误，请检查磁盘状态或权限。";
+            break;
+        case SQLITE_CORRUPT:
+        case SQLITE_NOTADB:
+            info.userMessage = L"数据库文件可能已损坏，无法完成保存。";
+            break;
+        case SQLITE_PERM:
+        case SQLITE_CANTOPEN:
+            info.userMessage = L"没有足够权限访问数据库文件。";
+            break;
+        default:
+            info.userMessage = L"保存笔记到数据库时发生错误。";
+            break;
+        }
+        return info;
+    }
+
+    wxString FormatSaveErrorDialogDetail(const SaveErrorInfo& err) {
+        wxString detail = err.userMessage.IsEmpty() ? wxString(L"保存笔记到数据库时发生错误。") : err.userMessage;
+        if (!err.sqliteMessage.IsEmpty()) {
+            detail += wxString::Format(L"\n\n错误详情：%s（错误码 %d）", err.sqliteMessage, err.sqliteCode);
+        } else if (err.sqliteCode != 0) {
+            detail += wxString::Format(L"\n\n错误码：%d", err.sqliteCode);
+        }
+        return detail;
+    }
+
+    enum class SaveFailureAction {
+        Retry,
+        Export,
+        Discard,
+        Cancel
+    };
+
+    class SaveFailureActionDialog : public wxDialog {
+    public:
+        enum {
+            ID_BTN_RETRY = wxID_HIGHEST + 1,
+            ID_BTN_EXPORT,
+            ID_BTN_DISCARD
+        };
+
+        SaveFailureActionDialog(wxWindow* parent,
+                                const wxString& title,
+                                const wxString& message,
+                                bool allowExport,
+                                bool allowDiscard,
+                                const wxString& discardLabel,
+                                const wxString& cancelLabel)
+            : wxDialog(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE) {
+            wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
+
+            wxStaticText* msgLabel = new wxStaticText(this, wxID_ANY, message);
+            msgLabel->Wrap(FromDIP(440));
+            mainSizer->Add(msgLabel, 0, wxALL | wxEXPAND, FromDIP(16));
+
+            wxBoxSizer* btnSizer = new wxBoxSizer(wxHORIZONTAL);
+            btnSizer->AddStretchSpacer();
+
+            wxButton* retryBtn = new wxButton(this, ID_BTN_RETRY, L"重试保存");
+            retryBtn->SetDefault();
+            retryBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+                m_action = SaveFailureAction::Retry;
+                EndModal(ID_BTN_RETRY);
+            });
+            btnSizer->Add(retryBtn, 0, wxRIGHT, FromDIP(8));
+
+            if (allowExport) {
+                wxButton* exportBtn = new wxButton(this, ID_BTN_EXPORT, L"导出文本备份");
+                exportBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+                    m_action = SaveFailureAction::Export;
+                    EndModal(ID_BTN_EXPORT);
+                });
+                btnSizer->Add(exportBtn, 0, wxRIGHT, FromDIP(8));
+            }
+
+            if (allowDiscard) {
+                wxButton* discardBtn = new wxButton(this, ID_BTN_DISCARD, discardLabel);
+                discardBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+                    m_action = SaveFailureAction::Discard;
+                    EndModal(ID_BTN_DISCARD);
+                });
+                btnSizer->Add(discardBtn, 0, wxRIGHT, FromDIP(8));
+            }
+
+            wxButton* cancelBtn = new wxButton(this, wxID_CANCEL, cancelLabel);
+            cancelBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+                m_action = SaveFailureAction::Cancel;
+                EndModal(wxID_CANCEL);
+            });
+            btnSizer->Add(cancelBtn, 0);
+
+            SetEscapeId(wxID_CANCEL);
+            mainSizer->Add(btnSizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(14));
+
+            SetSizerAndFit(mainSizer);
+            ApplyDialogTheme(this, GetMyAppInstance()->GetDarkMode());
+            CenterOnParent();
+        }
+
+        SaveFailureAction GetAction() const { return m_action; }
+
+    private:
+        SaveFailureAction m_action = SaveFailureAction::Cancel;
+    };
+}
+
+bool MainFrame::PersistStateBeforeExit(bool closeDialogs, bool* outSaved) {
     if (m_tree) {
         m_tree->CommitPendingLabelEdit();
     }
-    FlushAutoSave();
+    SaveErrorInfo saveErr;
+    bool savedOk = FlushAutoSave(&saveErr);
+    if (outSaved) {
+        *outSaved = savedOk;
+    }
+    if (!savedOk) {
+        SetStatusText(L"保存失败（未保存）：" + saveErr.userMessage, 0);
+        return false;
+    }
     ResetAutoSaveSession();
     // 快照遍历并按模态/非模态区分关闭所有对话框，避免活链表迭代器失效与非模态 EndModal 断言
     bool hadModalDialog = false;
@@ -1138,10 +1297,24 @@ bool MainFrame::PersistStateBeforeExit(bool closeDialogs) {
     return hadModalDialog;
 }
 
-void MainFrame::OnExit() {
-    if (m_exiting) return;
+bool MainFrame::TryExit(bool allowCancel) {
+    if (m_exiting) return true;
+    if (m_tree) {
+        m_tree->CommitPendingLabelEdit();
+    }
+    if (allowCancel && HasUnsavedNoteChanges()) {
+        SaveGuardOutcome outcome = EnsureNoteSavedOrPrompt(m_currentNoteID, L"退出", true);
+        if (outcome == SaveGuardOutcome::Cancelled) {
+            return false;
+        }
+    }
     m_exiting = true;
-    bool hadModalDialog = PersistStateBeforeExit(true);
+    bool savedOk = true;
+    bool hadModalDialog = PersistStateBeforeExit(true, &savedOk);
+    if (!savedOk && allowCancel) {
+        m_exiting = false;
+        return false;
+    }
     if (hadModalDialog) {
         // 等待嵌套的 ShowModal 调用栈安全返回后再销毁主窗口，避免返回后访问已析构 this
         CallAfter([this]() {
@@ -1152,13 +1325,32 @@ void MainFrame::OnExit() {
     } else {
         Destroy();
     }
+    return true;
+}
+
+void MainFrame::OnExit() {
+    TryExit(true);
 }
 
 void MainFrame::OnRestart() {
     if (m_exiting) return;
+    if (m_tree) {
+        m_tree->CommitPendingLabelEdit();
+    }
+    if (HasUnsavedNoteChanges()) {
+        SaveGuardOutcome outcome = EnsureNoteSavedOrPrompt(m_currentNoteID, L"重启", true);
+        if (outcome == SaveGuardOutcome::Cancelled) {
+            return;
+        }
+    }
     m_exiting = true;
     // 先落盘未保存笔记与配置、停止服务并释放热键，避免新旧进程资源冲突
-    PersistStateBeforeExit(true);
+    bool savedOk = true;
+    PersistStateBeforeExit(true, &savedOk);
+    if (!savedOk) {
+        m_exiting = false;
+        return;
+    }
     if (m_server) {
         m_server->Stop();
     }
@@ -1192,8 +1384,24 @@ void MainFrame::OnRestart() {
     }
 }
 
-bool MainFrame::SaveNoteContent(int noteID) {
+bool MainFrame::SaveNoteContent(int noteID, SaveErrorInfo* outError) {
+    m_lastSaveError.Clear();
+    if (outError) {
+        outError->Clear();
+    }
+
+    auto recordError = [&](const SaveErrorInfo& info) {
+        m_lastSaveError = info;
+        if (outError) {
+            *outError = info;
+        }
+    };
+
     if (!m_scintilla || noteID == -1) {
+        SaveErrorInfo err;
+        err.sqliteCode = SQLITE_MISUSE;
+        err.userMessage = L"当前没有可保存的笔记。";
+        recordError(err);
         return false;
     }
     const bool contentModified = m_scintilla->GetModify();
@@ -1208,6 +1416,15 @@ bool MainFrame::SaveNoteContent(int noteID) {
     }
 
     sqlite3* db = GetMyAppInstance()->db;
+    if (!db) {
+        SaveErrorInfo err;
+        err.sqliteCode = SQLITE_ERROR;
+        err.userMessage = L"数据库连接不可用，无法保存笔记。";
+        recordError(err);
+        _wxLogError(L"保存笔记失败 (noteID=%d): 数据库连接为空", noteID);
+        return false;
+    }
+
     sqlite3_stmt* stmt = nullptr;
     bool success = false;
 
@@ -1229,8 +1446,11 @@ bool MainFrame::SaveNoteContent(int noteID) {
         sqlite3_bind_blob(targetStmt, paramIndex, buffer.data(), static_cast<int>(totalBytes), SQLITE_TRANSIENT);
     };
 
-    if (sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr) != SQLITE_OK) {
-        _wxLogError("SQL begin transaction failed: %s", sqlite3_errmsg(db));
+    int rc = sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+    if (rc != SQLITE_OK) {
+        SaveErrorInfo err = BuildSaveErrorInfo(rc, db);
+        recordError(err);
+        _wxLogError(L"保存笔记开始事务失败 (noteID=%d, rc=%d): %s", noteID, err.sqliteCode, err.sqliteMessage);
         return false;
     }
 
@@ -1238,8 +1458,11 @@ bool MainFrame::SaveNoteContent(int noteID) {
     if (contentModified) {
         // 内容有改动，更新CONTENT、MODIFY_TIME和ACCESS_TIME
         const char* sql_update = "UPDATE NOTES SET CONTENT = ?, STYLEDATA = ?, MODIFY_TIME = CURRENT_TIMESTAMP, ACCESS_TIME = CURRENT_TIMESTAMP WHERE ID = ?;";
-        if (sqlite3_prepare_v2(db, sql_update, -1, &stmt, nullptr) != SQLITE_OK) {
-            _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
+        rc = sqlite3_prepare_v2(db, sql_update, -1, &stmt, nullptr);
+        if (rc != SQLITE_OK) {
+            SaveErrorInfo err = BuildSaveErrorInfo(rc, db);
+            recordError(err);
+            _wxLogError(L"保存笔记预处理失败 (noteID=%d, rc=%d): %s", noteID, err.sqliteCode, err.sqliteMessage);
             sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
             return false;
         }
@@ -1249,15 +1472,21 @@ bool MainFrame::SaveNoteContent(int noteID) {
         bindStyleBlob(stmt, 2);
         sqlite3_bind_int(stmt, 3, noteID);
 
-        success = sqlite3_step(stmt) == SQLITE_DONE;
+        rc = sqlite3_step(stmt);
+        success = (rc == SQLITE_DONE);
         if (!success) {
-            _wxLogError(L"无法更新笔记内容: %s", sqlite3_errmsg(db));
+            SaveErrorInfo err = BuildSaveErrorInfo(rc, db);
+            recordError(err);
+            _wxLogError(L"无法更新笔记内容 (noteID=%d, rc=%d): %s", noteID, err.sqliteCode, err.sqliteMessage);
         }
         sqlite3_finalize(stmt);
     } else if (styleModified) {
         const char* sql_update = "UPDATE NOTES SET STYLEDATA = ?, MODIFY_TIME = CURRENT_TIMESTAMP, ACCESS_TIME = CURRENT_TIMESTAMP WHERE ID = ?;";
-        if (sqlite3_prepare_v2(db, sql_update, -1, &stmt, nullptr) != SQLITE_OK) {
-            _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
+        rc = sqlite3_prepare_v2(db, sql_update, -1, &stmt, nullptr);
+        if (rc != SQLITE_OK) {
+            SaveErrorInfo err = BuildSaveErrorInfo(rc, db);
+            recordError(err);
+            _wxLogError(L"保存样式预处理失败 (noteID=%d, rc=%d): %s", noteID, err.sqliteCode, err.sqliteMessage);
             sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
             return false;
         }
@@ -1265,9 +1494,12 @@ bool MainFrame::SaveNoteContent(int noteID) {
         bindStyleBlob(stmt, 1);
         sqlite3_bind_int(stmt, 2, noteID);
 
-        success = sqlite3_step(stmt) == SQLITE_DONE;
+        rc = sqlite3_step(stmt);
+        success = (rc == SQLITE_DONE);
         if (!success) {
-            _wxLogError(L"无法更新样式内容: %s", sqlite3_errmsg(db));
+            SaveErrorInfo err = BuildSaveErrorInfo(rc, db);
+            recordError(err);
+            _wxLogError(L"无法更新样式内容 (noteID=%d, rc=%d): %s", noteID, err.sqliteCode, err.sqliteMessage);
         }
         sqlite3_finalize(stmt);
     }
@@ -1277,8 +1509,11 @@ bool MainFrame::SaveNoteContent(int noteID) {
         return false;
     }
 
-    if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK) {
-        _wxLogError("SQL commit failed: %s", sqlite3_errmsg(db));
+    rc = sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    if (rc != SQLITE_OK) {
+        SaveErrorInfo err = BuildSaveErrorInfo(rc, db);
+        recordError(err);
+        _wxLogError(L"保存笔记提交事务失败 (noteID=%d, rc=%d): %s", noteID, err.sqliteCode, err.sqliteMessage);
         sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
         return false;
     }
@@ -1306,6 +1541,207 @@ bool MainFrame::SaveNoteContent(int noteID) {
     return true;
 }
 
+bool MainFrame::HasUnsavedNoteChanges() const {
+    return m_currentNoteID != -1 && m_scintilla && !m_scintilla->GetReadOnly() &&
+           (m_scintilla->GetModify() || m_scintilla->m_styleModified);
+}
+
+bool MainFrame::ExportCurrentNoteToTextFile() {
+    if (!m_scintilla) {
+        return false;
+    }
+
+    wxString defaultTitle = L"未命名笔记";
+    if (m_tree) {
+        wxTreeItemId selItem = m_tree->GetSelection();
+        if (selItem.IsOk()) {
+            auto* selData = static_cast<MyTreeItemData*>(m_tree->GetItemData(selItem));
+            if (selData && !selData->GetName().IsEmpty()) {
+                defaultTitle = selData->GetName();
+            }
+        }
+    }
+    // 清理非法文件名字符
+    wxString safeTitle = defaultTitle;
+    const wxString invalidChars = L"\\/:*?\"<>|";
+    for (wxUniChar ch : invalidChars) {
+        safeTitle.Replace(wxString(ch), L"_");
+    }
+    safeTitle.Trim(true).Trim(false);
+    if (safeTitle.IsEmpty()) {
+        safeTitle = L"未命名笔记";
+    }
+
+    wxFileDialog saveDialog(
+        this,
+        L"导出当前笔记为文本备份",
+        wxEmptyString,
+        safeTitle + L".txt",
+        L"文本文件 (*.txt)|*.txt|Markdown 文件 (*.md)|*.md|所有文件 (*.*)|*.*",
+        wxFD_SAVE | wxFD_OVERWRITE_PROMPT
+    );
+    if (saveDialog.ShowModal() != wxID_OK) {
+        return false;
+    }
+
+    wxString targetPath = saveDialog.GetPath();
+    wxString content = m_scintilla->GetValue();
+    wxFile outFile;
+    if (!outFile.Open(targetPath, wxFile::write)) {
+        _wxLogError(L"导出备份失败，无法打开文件：%s", targetPath);
+        wxMessageBox(L"无法打开目标文件进行写入：\n" + targetPath, L"导出备份失败", wxOK | wxICON_ERROR, this);
+        return false;
+    }
+
+    wxScopedCharBuffer utf8 = content.ToUTF8();
+    if (utf8.data() && utf8.length() > 0) {
+        if (outFile.Write(utf8.data(), utf8.length()) != utf8.length()) {
+            outFile.Close();
+            _wxLogError(L"导出备份失败，写入文件不完整：%s", targetPath);
+            wxMessageBox(L"写入备份文件失败，请检查磁盘空间或权限：\n" + targetPath, L"导出备份失败", wxOK | wxICON_ERROR, this);
+            return false;
+        }
+    }
+    outFile.Close();
+    SetStatusText(L"已导出文本备份：" + targetPath, 0);
+    return true;
+}
+
+bool MainFrame::HandleManualSaveFailure(int noteID, const SaveErrorInfo& initialError) {
+    if (m_inSaveFailurePrompt) {
+        return false;
+    }
+    m_inSaveFailurePrompt = true;
+    m_autoSaveTimer.Stop();
+
+    SaveErrorInfo currentErr = initialError;
+    bool saved = false;
+    while (true) {
+        SetStatusText(L"保存失败：" + currentErr.userMessage, 0);
+        wxString message = L"无法保存当前笔记，编辑器仍保留未保存内容（* 标记未清除）。\n\n"
+            + FormatSaveErrorDialogDetail(currentErr)
+            + L"\n\n您可以重试保存，或先将当前内容导出为本地文本文件备份。";
+
+        SaveFailureActionDialog dlg(
+            this,
+            L"保存失败",
+            message,
+            true,
+            false,
+            wxEmptyString,
+            L"关闭"
+        );
+        dlg.ShowModal();
+        SaveFailureAction action = dlg.GetAction();
+        if (action == SaveFailureAction::Retry) {
+            SaveErrorInfo retryErr;
+            if (SaveNoteContent(noteID, &retryErr)) {
+                SetStatusText(L"已保存", 0);
+                saved = true;
+                break;
+            }
+            currentErr = retryErr;
+        } else if (action == SaveFailureAction::Export) {
+            if (ExportCurrentNoteToTextFile()) {
+                SetStatusText(L"已导出文本备份（数据库仍未保存）", 0);
+            }
+        } else {
+            break;
+        }
+    }
+
+    m_inSaveFailurePrompt = false;
+    return saved;
+}
+
+SaveGuardOutcome MainFrame::EnsureNoteSavedOrPrompt(int noteID, const wxString& actionLabel, bool allowExport) {
+    if (!m_scintilla || noteID == -1) {
+        return SaveGuardOutcome::Saved;
+    }
+    if (noteID == m_currentNoteID && !HasUnsavedNoteChanges()) {
+        return SaveGuardOutcome::Saved;
+    }
+
+    SaveErrorInfo err;
+    if (SaveNoteContent(noteID, &err)) {
+        return SaveGuardOutcome::Saved;
+    }
+
+    if (m_inSaveFailurePrompt) {
+        return SaveGuardOutcome::Cancelled;
+    }
+    m_inSaveFailurePrompt = true;
+    m_autoSaveTimer.Stop();
+
+    SaveGuardOutcome outcome = SaveGuardOutcome::Cancelled;
+    bool exportedBackup = false;
+
+    while (true) {
+        SetStatusText(L"保存失败：" + err.userMessage, 0);
+        wxString message = wxString::Format(L"在执行“%s”前无法保存当前笔记，未保存的更改仍保留在编辑器中。\n\n", actionLabel)
+            + FormatSaveErrorDialogDetail(err);
+        if (exportedBackup) {
+            message += L"\n\n提示：您刚才已导出文本备份，可选择重试保存、放弃更改或留在当前笔记。";
+        }
+
+        wxString discardLabel = allowExport
+            ? wxString::Format(L"放弃更改并%s", actionLabel)
+            : L"放弃更改并继续";
+        wxString cancelLabel = allowExport ? L"取消" : L"留在当前笔记";
+
+        SaveFailureActionDialog dlg(
+            this,
+            L"保存失败",
+            message,
+            allowExport,
+            true,
+            discardLabel,
+            cancelLabel
+        );
+        dlg.ShowModal();
+        SaveFailureAction action = dlg.GetAction();
+
+        if (action == SaveFailureAction::Retry) {
+            SaveErrorInfo retryErr;
+            if (SaveNoteContent(noteID, &retryErr)) {
+                SetStatusText(L"已保存", 0);
+                outcome = SaveGuardOutcome::Saved;
+                break;
+            }
+            err = retryErr;
+        } else if (action == SaveFailureAction::Export && allowExport) {
+            if (ExportCurrentNoteToTextFile()) {
+                exportedBackup = true;
+            }
+        } else if (action == SaveFailureAction::Discard) {
+            m_scintilla->SetSavePoint();
+            m_scintilla->m_styleModified = false;
+            if (m_tree) {
+                wxTreeItemId selItem = m_tree->GetSelection();
+                if (selItem.IsOk()) {
+                    auto* selData = static_cast<MyTreeItemData*>(m_tree->GetItemData(selItem));
+                    if (selData && selData->GetNoteID() == noteID) {
+                        wxString name = m_tree->GetItemText(selItem);
+                        if (name.EndsWith("*")) {
+                            name.RemoveLast(1);
+                            m_tree->SetItemText(selItem, name);
+                        }
+                    }
+                }
+            }
+            SetStatusText(L"已放弃未保存的更改", 0);
+            outcome = SaveGuardOutcome::Discarded;
+            break;
+        } else {
+            outcome = SaveGuardOutcome::Cancelled;
+            break;
+        }
+    }
+
+    m_inSaveFailurePrompt = false;
+    return outcome;
+}
+
 void MainFrame::ScheduleAutoSave() {
     if (m_autoSaveDelayMs <= 0 || m_currentNoteID == -1 || !m_scintilla || m_scintilla->GetReadOnly()) {
         return;
@@ -1326,28 +1762,41 @@ void MainFrame::ResetAutoSaveSession() {
     m_currentNoteID = -1;
 }
 
-bool MainFrame::SaveCurrentNoteIfModified() {
-    if (m_currentNoteID == -1 || !m_scintilla || m_scintilla->GetReadOnly()) {
-        return false;
+bool MainFrame::SaveCurrentNoteIfModified(SaveErrorInfo* outError) {
+    if (!HasUnsavedNoteChanges()) {
+        if (outError) {
+            outError->Clear();
+        }
+        return true;
     }
-    if (!m_scintilla->GetModify() && !m_scintilla->m_styleModified) {
-        return false;
-    }
-    return SaveNoteContent(m_currentNoteID);
+    return SaveNoteContent(m_currentNoteID, outError);
 }
 
-void MainFrame::FlushAutoSave() {
+bool MainFrame::FlushAutoSave(SaveErrorInfo* outError) {
     m_autoSaveTimer.Stop();
-    SaveCurrentNoteIfModified();
+    return SaveCurrentNoteIfModified(outError);
 }
 
 void MainFrame::OnAutoSaveTimer(wxTimerEvent& WXUNUSED(event)) {
-    SaveCurrentNoteIfModified();
+    if (m_inSaveFailurePrompt || !HasUnsavedNoteChanges()) {
+        return;
+    }
+    SaveErrorInfo err;
+    if (SaveNoteContent(m_currentNoteID, &err)) {
+        SetStatusText(L"已自动保存", 0);
+    } else {
+        // 后台自动保存绝不弹出模态框抢夺焦点，仅在状态栏持续提示错误并保留 * 标记
+        SetStatusText(L"自动保存失败（未保存）：" + err.userMessage, 0);
+    }
 }
 
 void MainFrame::OnActivate(wxActivateEvent& event) {
-    if (m_autoSaveDelayMs > 0 && !event.GetActive() && !IsBeingDeleted()) {
-        FlushAutoSave();
+    if (m_autoSaveDelayMs > 0 && !event.GetActive() && !IsBeingDeleted() && !m_inSaveFailurePrompt) {
+        SaveErrorInfo err;
+        if (!FlushAutoSave(&err)) {
+            // 窗口失活触发的自动保存同样不弹模态框，仅在状态栏提示
+            SetStatusText(L"自动保存失败（未保存）：" + err.userMessage, 0);
+        }
     }
     event.Skip();
 }
@@ -1895,11 +2344,19 @@ void MainFrame::OnClose(wxCloseEvent& event) {
         if (m_tree) {
             m_tree->CommitPendingLabelEdit();
         }
-        FlushAutoSave();
+        if (HasUnsavedNoteChanges()) {
+            SaveGuardOutcome outcome = EnsureNoteSavedOrPrompt(m_currentNoteID, L"隐藏到托盘", true);
+            if (outcome == SaveGuardOutcome::Cancelled) {
+                event.Veto();
+                return;
+            }
+        }
         Hide();
         event.Veto();
     } else {
-        OnExit();
+        if (!TryExit(event.CanVeto()) && event.CanVeto()) {
+            event.Veto();
+        }
     }
 }
 
@@ -1911,8 +2368,11 @@ void MainFrame::OnSaveNote(wxCommandEvent& WXUNUSED(event)) {
         return;
     }
     if (m_scintilla->GetModify() || m_scintilla->m_styleModified) {
-        if (SaveNoteContent(m_currentNoteID)) {
+        SaveErrorInfo err;
+        if (SaveNoteContent(m_currentNoteID, &err)) {
             SetStatusText(L"已保存", 0);
+        } else {
+            HandleManualSaveFailure(m_currentNoteID, err);
         }
     } else {
         m_autoSaveTimer.Stop();

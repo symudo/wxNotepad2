@@ -77,19 +77,37 @@
 #include <wx/wrapsizer.h> 
 #include <wx/wxprec.h>
 
+#include <utility>
+
 #ifndef LOGGING_MACROS_H
 #define LOGGING_MACROS_H
 
+namespace wxNotepadLog {
+    void InitErrorLog(const wxString& userDataDir);
+    void ShutdownErrorLog();
+    wxString GetErrorLogPath();
+    void WriteErrorEntry(const wxString& message);
 
-#ifdef _DEBUG 
-// Debug ģʽ��������־����
-#define _wxLogError(format, ...)   wxLogError(format, __VA_ARGS__)
-#define _wxLogDebug(format, ...)   wxLogDebug(format, __VA_ARGS__)
-#define _wxLogMessage(format, ...) wxLogMessage(format, __VA_ARGS__)
+    inline void LogErrorFormatted(const wxString& msg) {
+        WriteErrorEntry(msg);
+    }
+
+    template <typename Fmt, typename Arg1, typename... Args>
+    inline void LogErrorFormatted(const Fmt& fmt, Arg1&& arg1, Args&&... args) {
+        WriteErrorEntry(wxString::Format(fmt, std::forward<Arg1>(arg1), std::forward<Args>(args)...));
+    }
+}
+
+#ifdef _DEBUG
+// Debug 模式：启用日志功能
+#define _wxLogError(format, ...)   wxLogError(format, ##__VA_ARGS__)
+#define _wxLogDebug(format, ...)   wxLogDebug(format, ##__VA_ARGS__)
+#define _wxLogMessage(format, ...) wxLogMessage(format, ##__VA_ARGS__)
 #else
-#define _wxLogError(format, ...)   ((void)0)
-#define _wxLogDebug(format, ...)   ((void)0)
-#define _wxLogMessage(format, ...) ((void)0)
+// Release 模式：错误日志写入用户数据目录的轮转日志文件，不弹出模态框；调试与普通日志保持空操作
+#define _wxLogError(...)           ::wxNotepadLog::LogErrorFormatted(__VA_ARGS__)
+#define _wxLogDebug(...)           ((void)0)
+#define _wxLogMessage(...)         ((void)0)
 #endif // _DEBUG
 
 #endif // LOGGING_MACROS_H
