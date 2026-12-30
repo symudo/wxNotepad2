@@ -32,7 +32,6 @@
 #define TREE_ICON_STYLE_9 icon_star
 #define TREE_ICON_STYLE_10 icon_favorite
 #define TREE_ICON_STYLE_11 icon_locked
-#define TREE_ICON_STYLE_12 icon_web
 #define TREE_ICON_STYLE_LOCKED 11
 
 #define TREE_ICON_TABLE(X) \

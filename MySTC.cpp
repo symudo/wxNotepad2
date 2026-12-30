@@ -571,7 +571,6 @@ typedef struct {
 #define SCI_FINDTEXT 2150
 #define SCI_INDICATORFILLRANGE 2504
 #define SCI_POSITIONAFTER 2418
-#define SC_MODEVENTMASKALL 0x7FFFFF
 void MySTC::UpdateMatchesIndicator() {
     _wxLogDebug(wxT("%s [开始] 待测函数运行。"), GetCurrentTimestampWithMs());
     _wxLogDebug(wxT("%s [开始] 待测函数运行。渲染技术%d"), GetCurrentTimestampWithMs(), GetTechnology());
