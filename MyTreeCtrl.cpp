@@ -12,7 +12,7 @@
 #include <wx/weakref.h>
 
 MyTreeCtrl::MyTreeCtrl(wxWindow* parent, MainFrame* mainFrame, wxWindowID id, const wxPoint& pos, const wxSize& size, long style)
-    : wxTreeCtrl(parent, id, pos, size, style), m_mainFrame(mainFrame), m_imageListTreeCtrl(nullptr){
+    : wxTreeCtrl(parent, id, pos, size, style), m_mainFrame(mainFrame){
     ApplyTheme(GetMyAppInstance()->GetDarkMode());
     Initialization();
 }
@@ -36,7 +36,6 @@ MyTreeCtrl::~MyTreeCtrl(){
     }
     sqlite3* db = GetMyAppInstance()->db;
     if (!db){
-        delete m_imageListTreeCtrl;
         return;
     }
     sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
@@ -46,7 +45,6 @@ MyTreeCtrl::~MyTreeCtrl(){
         _wxLogError("Reset status failed.");
         sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
 
-        delete m_imageListTreeCtrl;
         return;
     }
 
@@ -74,8 +72,6 @@ MyTreeCtrl::~MyTreeCtrl(){
         }
     }
     sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
-
-    delete m_imageListTreeCtrl;
 }
 
 void MyTreeCtrl::ShowRecent(){
@@ -1974,29 +1970,29 @@ void MyTreeCtrl::InitTreeCtrlIcons(){
     wxConfigBase* config = wxConfigBase::Get();
     auto TreeiconSize = config->ReadLong("Tree/IconSize", 64);
     if (TreeiconSize < 16 || TreeiconSize > 256)  TreeiconSize = 64;
-    auto Size_j = wxSize(TreeiconSize, TreeiconSize);
-    wxImageList* oldList = m_imageListTreeCtrl;
-    m_imageListTreeCtrl = new wxImageList(TreeiconSize, TreeiconSize);
+    m_treeIconSize = wxSize(TreeiconSize, TreeiconSize);
+    m_treeImages.clear();
     char buff[4096];
     auto color = GetMyAppInstance()->GetThemeColor();
 
 #define AS_LIST_ADD(name, svg) \
-    m_imageListTreeCtrl->Add(wxBitmapBundle::FromSVG(ChangeSVGColor(buff, svg, color, 73), Size_j).GetBitmap(Size_j));
+    m_treeImages.push_back(wxBitmapBundle::FromSVG(ChangeSVGColor(buff, svg, color, 73), m_treeIconSize));
 
     TREE_ICON_TABLE(AS_LIST_ADD)
 #undef AS_LIST_ADD
-    SetImageList(m_imageListTreeCtrl);
     memset(m_IconCache, 0, sizeof(m_IconCache));
+    std::vector<std::pair<wxTreeItemId, int>> customIconItems;
     for (const auto& [id, item] : m_idToItem){
         if (id > 0 && item.IsOk()){
             auto dataIt = m_idToData.find(id);
             if (dataIt != m_idToData.end() && dataIt->second && (dataIt->second->GetStateIcon() & 0x80)){
-                SetItemImage(item, GetIconIndex(dataIt->second->GetStateIcon()));
+                customIconItems.emplace_back(item, GetIconIndex(dataIt->second->GetStateIcon(), false));
             }
         }
     }
-    if (oldList) {
-        delete oldList;
+    SetImages(m_treeImages);
+    for (const auto& [item, iconIdx] : customIconItems){
+        SetItemImage(item, iconIdx);
     }
 }
 
@@ -3130,7 +3126,7 @@ void MyTreeCtrl::PostEventToCardViewPanel(const wxTreeItemId& currentItem){
     wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
 }
 
-int MyTreeCtrl::GetIconIndex(int stateicon){
+int MyTreeCtrl::GetIconIndex(int stateicon, bool refreshImages){
     if ((stateicon & 0x80) == 0)return stateicon;
     int index_icon = stateicon & 0xF;
     int index_color = (stateicon >> 4) & 0x7;
@@ -3138,14 +3134,12 @@ int MyTreeCtrl::GetIconIndex(int stateicon){
         return 0;
     }
     if (m_IconCache[index_icon][index_color])return m_IconCache[index_icon][index_color];
-    auto imgList = GetImageList();
-    if (!imgList) return 0;
-    auto size = imgList->GetSize();
-    wxBitmapBundle bundle;
-    wxBitmap bitmap;
+    if (m_treeImages.empty() || !m_treeIconSize.IsFullySpecified() || m_treeIconSize.GetWidth() <= 0 || m_treeIconSize.GetHeight() <= 0){
+        return 0;
+    }
     char buff[4096];
-    const char* color;
-    const char* svgStr;
+    const char* color = nullptr;
+    const char* svgStr = nullptr;
     switch (index_icon){
     case 0:svgStr = TREE_ICON_STYLE_NOTE; break;
     case 1:svgStr = TREE_ICON_STYLE_FOLDER; break;
@@ -3173,9 +3167,13 @@ int MyTreeCtrl::GetIconIndex(int stateicon){
     case 7:color = TREE_ICON_COLOR_7; break;
         //最多8个样式
     }
-    bundle = wxBitmapBundle::FromSVG(ChangeSVGColor(buff, svgStr, color, 73), size);
-    m_IconCache[index_icon][index_color] = imgList->Add(bundle.GetBitmap(size));
-    return m_IconCache[index_icon][index_color];
+    int newIndex = static_cast<int>(m_treeImages.size());
+    m_treeImages.push_back(wxBitmapBundle::FromSVG(ChangeSVGColor(buff, svgStr, color, 73), m_treeIconSize));
+    m_IconCache[index_icon][index_color] = newIndex;
+    if (refreshImages){
+        SetImages(m_treeImages);
+    }
+    return newIndex;
 }
 
 wxTreeItemId MyTreeCtrl::TreeSwapSiblings(wxTreeItemId& currentItem, int direction){

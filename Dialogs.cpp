@@ -238,12 +238,12 @@ void TagDialog::AddTagToken(int tagId, const wxString& tagName) {
     tagText->SetBackgroundColour(tokenBgColor); // 确保 StaticText 背景与 Panel 一致
 
     // 3. 删除按钮
-    // 假设 wxArtProvider::GetBitmap(wxART_CLOSE...) 返回的图标颜色能适应两种主题。
+    // 假设 wxArtProvider::GetBitmapBundle(wxART_CLOSE...) 返回的图标颜色能适应两种主题。
     // 在旧版 wxWidgets 中，可能需要手动更换为白色图标。
     wxBitmapButton* deleteBtn = new wxBitmapButton(
         tagToken,
         wxID_ANY,
-        wxArtProvider::GetBitmap(wxART_CLOSE, wxART_BUTTON, FromDIP(wxSize(12, 12)))
+        wxArtProvider::GetBitmapBundle(wxART_CLOSE, wxART_BUTTON, wxSize(12, 12))
     );
 
     // 应用按钮背景色

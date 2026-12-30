@@ -2,6 +2,8 @@
 #ifndef _MYTREECTRL_H_
 #define _MYTREECTRL_H_
 #include "wx/treectrl.h"
+#include <wx/bmpbndl.h>
+#include <wx/vector.h>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -143,7 +145,8 @@ public:
     wxTreeItemId GetCurrentItem() const{ return m_currentItem; }
 private:
     MainFrame* m_mainFrame;
-    wxImageList* m_imageListTreeCtrl = nullptr;
+    wxVector<wxBitmapBundle> m_treeImages;
+    wxSize m_treeIconSize;
     wxTreeItemId m_hiddenRoot;
     wxTreeItemId m_currentItem;	//当前节点
     wxTreeItemId m_draggedItem;	//拖动节点
@@ -214,7 +217,7 @@ private:
     //需要更新来源与目标处的order
     bool UpdateNodeOrderForParent(sqlite3* db, wxTreeItemId parentItem);
     void PostEventToCardViewPanel(const wxTreeItemId& currentItem);
-    int GetIconIndex(int stateicon);
+    int GetIconIndex(int stateicon, bool refreshImages = true);
     wxTreeItemId TreeSwapSiblings(wxTreeItemId& currentItem, int direction);
 
     wxTreeItemId FindOrCreateWebCollectionNote(const wxTreeItemId& parentItem, wxString& targetText);
