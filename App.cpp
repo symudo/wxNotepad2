@@ -168,7 +168,14 @@ bool MyApp::OnInit() {
     //临时增加字段（在后继版本中合并到sql_batch中）
     sqlite3_exec(db, "ALTER TABLE NOTES ADD COLUMN URL TEXT; ", 0, 0, 0);
     sqlite3_exec(db, "CREATE INDEX IF NOT EXISTS IDX_NOTES_URL ON NOTES(URL);", 0, 0, 0);
-    sqlite3_exec(db, SQLITE_CREATE_CORE_INDEXES, 0, 0, 0);
+    char* idx_err_msg = nullptr;
+    rc = sqlite3_exec(db, SQLITE_CREATE_CORE_INDEXES, 0, 0, &idx_err_msg);
+    if (rc != SQLITE_OK) {
+        const char* errText = idx_err_msg ? idx_err_msg : sqlite3_errmsg(db);
+        fprintf(stderr, "Failed to create core indexes: %s\n", errText);
+        _wxLogError("Failed to create core indexes: %s", errText);
+    }
+    sqlite3_free(idx_err_msg);
 
     // 平滑迁移旧版全列 TRIGGER_NOTES_AU 与错误删除触发器 TRIGGER_NOTES_AD
     {
