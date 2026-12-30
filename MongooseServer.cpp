@@ -4,6 +4,26 @@
 #include "mainFrame.h"
 #include "App.h"
 #include <algorithm>
+
+namespace {
+bool EqualsIgnoreCaseAscii(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        unsigned char ca = static_cast<unsigned char>(a[i]);
+        unsigned char cb = static_cast<unsigned char>(b[i]);
+        if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb - 'A' + 'a');
+        if (ca != cb) return false;
+    }
+    return true;
+}
+
+bool StartsWithIgnoreCaseAscii(std::string_view s, std::string_view prefix) {
+    if (s.size() < prefix.size()) return false;
+    return EqualsIgnoreCaseAscii(s.substr(0, prefix.size()), prefix);
+}
+} // namespace
+
 MongooseServer::MongooseServer(MainFrame* mainFrame) :m_mainFrame(mainFrame) {
 }
 
@@ -27,6 +47,8 @@ bool MongooseServer::Start(int port, const wxString& html) {
 
     m_host_127 = "127.0.0.1:" + std::to_string(m_port);
     m_host_local = "localhost:" + std::to_string(m_port);
+    m_origin_127 = "http://" + m_host_127;
+    m_origin_local = "http://" + m_host_local;
 
     std::promise<bool> startPromise;
     std::future<bool> startFuture = startPromise.get_future();
@@ -93,14 +115,29 @@ void MongooseServer::Run(std::string address, std::promise<bool> startPromise) {
             }
             if (c) {
                 mg_http_reply(c, 200,
-                    "Content-Type: application/json; charset=utf-8\r\n"
-                    "Access-Control-Allow-Origin: *\r\n",
+                    "Content-Type: application/json; charset=utf-8\r\n",
                     "%s", res.jsonData.c_str());
             }
         }
     }
     mg_mgr_free(&m_mgr);
 }
+bool MongooseServer::IsAllowedOrigin(std::string_view origin) const {
+    if (origin.empty()) return false;
+    if (EqualsIgnoreCaseAscii(origin, m_origin_127) ||
+        EqualsIgnoreCaseAscii(origin, m_origin_local)) {
+        return true;
+    }
+    // 允许浏览器扩展（如 Tampermonkey / Violentmonkey）发送的扩展 Origin
+    constexpr std::string_view kChromeExt = "chrome-extension://";
+    constexpr std::string_view kMozExt = "moz-extension://";
+    if ((StartsWithIgnoreCaseAscii(origin, kChromeExt) && origin.size() > kChromeExt.size()) ||
+        (StartsWithIgnoreCaseAscii(origin, kMozExt) && origin.size() > kMozExt.size())) {
+        return true;
+    }
+    return false;
+}
+
 /*
     HTTP POST请求：Query储存请求类型和参数，Body储存笔记内容
     1.获取存在笔记: action=get_by_url,url=...,Body=NULL
@@ -124,15 +161,19 @@ void MongooseServer::EventHandler(struct mg_connection* c, int ev, void* ev_data
             mg_http_reply(c, 403, "", "Forbidden: Localhost Only");
             return;
         }
-        // OPTIONS 预检请求
+        // 拒绝跨源 OPTIONS 预检请求
         if (mg_strcmp(hm->method, mg_str("OPTIONS")) == 0) {
-            mg_http_reply(c, 204,
-                "Access-Control-Allow-Origin: *\r\n"
-                "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
-                "Access-Control-Allow-Headers: X-Notepad-Token, Content-Type\r\n"
-                "Access-Control-Max-Age: 86400\r\n",
-                "");
+            mg_http_reply(c, 403, "", "Forbidden: CORS Preflight Not Allowed");
             return;
+        }
+        // 校验 Origin 头：允许无 Origin（如 GM_xmlhttpRequest / 本地客户端）、本机同源及浏览器扩展，拒绝跨源网页
+        struct mg_str* originHeader = mg_http_get_header(hm, "Origin");
+        if (originHeader != NULL) {
+            std::string_view originView(originHeader->buf ? originHeader->buf : "", originHeader->len);
+            if (!self->IsAllowedOrigin(originView)) {
+                mg_http_reply(c, 403, "", "Forbidden: Cross-Origin Request Not Allowed");
+                return;
+            }
         }
         if (mg_strcmp(hm->method, mg_str("GET")) == 0) {
             // 仅允许访问不含敏感 Token 的静态配置主页
@@ -146,7 +187,7 @@ void MongooseServer::EventHandler(struct mg_connection* c, int ev, void* ev_data
         }
         if (mg_strcmp(hm->method, mg_str("POST")) == 0) {
             if (!mg_match(hm->uri, mg_str("/api"), NULL)) {
-                mg_http_reply(c, 404, "Access-Control-Allow-Origin: *\r\n", "Not Found");
+                mg_http_reply(c, 404, "", "Not Found");
                 return;
             }
             // 验证 Token（拒绝空 Token）
@@ -163,8 +204,7 @@ void MongooseServer::EventHandler(struct mg_connection* c, int ev, void* ev_data
             }
             if (!isTokenValid) {
                 mg_http_reply(c, 401,
-                    "Content-Type: application/json\r\n"
-                    "Access-Control-Allow-Origin: *\r\n",
+                    "Content-Type: application/json\r\n",
                     "{\"status\":\"error\",\"message\":\"Unauthorized: Invalid Token\"}");
                 return;
             }
@@ -174,16 +214,14 @@ void MongooseServer::EventHandler(struct mg_connection* c, int ev, void* ev_data
             // 如果 POST 请求中没有 action 参数，返回在线状态供油猴脚本探测
             if (mg_http_get_var(&hm->query, "action", action, sizeof(action)) <= 0) {
                 mg_http_reply(c, 200,
-                    "Content-Type: application/json\r\n"
-                    "Access-Control-Allow-Origin: *\r\n",
+                    "Content-Type: application/json\r\n",
                     "{\"status\":\"online\"}");
                 break;
             }
 
             if (!self->m_mainFrame || !self->m_running) {
                 mg_http_reply(c, 503,
-                    "Content-Type: application/json\r\n"
-                    "Access-Control-Allow-Origin: *\r\n",
+                    "Content-Type: application/json\r\n",
                     "{\"status\":\"error\",\"message\":\"Service Unavailable\"}");
                 break;
             }
@@ -221,7 +259,7 @@ void MongooseServer::EventHandler(struct mg_connection* c, int ev, void* ev_data
             evt->SetPayload<NoteTask>(task);
             wxQueueEvent(self->m_mainFrame, evt);
         } else {
-            mg_http_reply(c, 405, "Access-Control-Allow-Origin: *\r\n", "Method Not Allowed");
+            mg_http_reply(c, 405, "", "Method Not Allowed");
         }
 
         break;

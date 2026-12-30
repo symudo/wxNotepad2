@@ -4,6 +4,7 @@
 #include <atomic>
 #include <future>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <unordered_map>
 #include <mutex>
@@ -41,6 +42,7 @@ private:
     std::vector<NoteResponse> m_responseQueue;                 // 待发送响应队列
     std::mutex m_responseMutex;
     static void EventHandler(struct mg_connection* c, int ev, void* ev_data);
+    bool IsAllowedOrigin(std::string_view origin) const;
     int m_port = 8080;
     wxString m_htmlContent;
     struct mg_mgr m_mgr{};
@@ -50,4 +52,6 @@ private:
     MainFrame* m_mainFrame;
     std::string m_host_127;
     std::string m_host_local;
+    std::string m_origin_127;
+    std::string m_origin_local;
 };

@@ -247,7 +247,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     m_netApply = new wxButton(page4, wxID_ANY, wxT("应用设置"));
     box_sizer7->Add(m_netApply, wxSizerFlags().Center().Border(wxALL));
     auto m_staticText3 = new wxStaticText(page4, wxID_ANY,
-        wxT("修改后请点击应用设置，并在弹出的页面中重新安装油猴脚本或者bookmarklet"));
+        wxT("修改后请点击应用设置，并在弹出的页面中重新安装油猴脚本"));
     box_sizer7->Add(m_staticText3, wxSizerFlags().Border(wxALL));
 
     box_sizer4->Add(box_sizer7, wxSizerFlags().Border(wxALL));
