@@ -1,6 +1,7 @@
 #include "../FindMatchCache.h"
 
 #include <wx/wx.h>
+#include <wx/evtloop.h>
 #include <wx/stc/stc.h>
 #include <wx/timer.h>
 
@@ -476,8 +477,26 @@ private:
 
 void PumpEventsForMs(int ms) {
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
-    while (std::chrono::steady_clock::now() < deadline) {
+    while (true) {
         wxTheApp->Yield(true);
+        if (std::chrono::steady_clock::now() >= deadline) {
+            break;
+        }
+        wxMilliSleep(5);
+    }
+}
+
+template <typename Predicate>
+bool PumpEventsUntil(Predicate&& pred, int timeoutMs) {
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    while (true) {
+        wxTheApp->Yield(true);
+        if (pred()) {
+            return true;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
         wxMilliSleep(5);
     }
 }
@@ -502,6 +521,9 @@ public:
     }
 
     int OnRun() override {
+        wxEventLoop eventLoop;
+        wxEventLoopActivator activateLoop(&eventLoop);
+
         wxFrame* frame = new wxFrame(nullptr, wxID_ANY, "Test", wxDefaultPosition, wxSize(900, 700));
         TestSTC* stc = new TestSTC(frame);
         TestFindBar* bar = new TestFindBar(frame, stc);
@@ -523,7 +545,16 @@ public:
         }
         assert(bar->scanCount == 0 && "No scan should run before debounce expires");
         assert(bar->IsDebounceRunning());
-        PumpEventsForMs(240);
+        const bool debounceFired = PumpEventsUntil(
+            [&]() { return !bar->IsDebounceRunning() && bar->scanCount >= 1; },
+            2000);
+        if (!debounceFired || bar->scanCount != 1) {
+            std::cerr << "[FAIL] Test 1 debounce state: fired=" << debounceFired
+                      << ", debounceRunning=" << bar->IsDebounceRunning()
+                      << ", scanCount=" << bar->scanCount
+                      << ", status=" << bar->GetStatusLabel().ToStdString() << "\n";
+        }
+        assert(debounceFired && "Debounce timer should fire within timeout");
         assert(bar->scanCount == 1 && "Exactly one scan should run after debounce expires");
         assert(bar->GetStatusLabel() == L"1/200");
         assert(stc->GetSelectedText() == query10);
