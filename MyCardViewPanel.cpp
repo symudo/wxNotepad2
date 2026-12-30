@@ -40,13 +40,7 @@ MyCard::MyCard(wxWindow* parent, const CardData& data, wxWindowID id)
 
     wxBoxSizer* titleSizer = new wxBoxSizer(wxHORIZONTAL);
 
-    wxBitmap iconBitmap;
-    if (data.type == 0){
-        iconBitmap = icon_folder.GetBitmap(wxDefaultSize);
-    } else{
-        iconBitmap = icon_note.GetBitmap(wxDefaultSize);
-    }
-    m_iconBitmap = new wxStaticBitmap(titleBar, wxID_ANY, iconBitmap);
+    m_iconBitmap = new wxStaticBitmap(titleBar, wxID_ANY, data.type == 0 ? icon_folder : icon_note);
     titleSizer->Add(m_iconBitmap, 0, wxALIGN_CENTER_VERTICAL | wxALL, 2);
 
     m_titleText = new wxStaticText(titleBar, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
