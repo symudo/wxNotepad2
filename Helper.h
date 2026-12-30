@@ -238,20 +238,67 @@ inline wxString CutStringForTitle(const wxString& str) {
     return content;
 }
 
+inline bool IsDarkColour(const wxColour& colour) {
+    double luminance = 0.299 * colour.Red() + 0.587 * colour.Green() + 0.114 * colour.Blue();
+    return luminance < 128.0;
+}
+
 inline wxColour GetInvertedColour(const wxColour& colour) {
-    // 获取原始颜色的RGB分量
-    unsigned char red = colour.Red();
-    unsigned char green = colour.Green();
-    unsigned char blue = colour.Blue();
-
-    double luminance = 0.299 * red + 0.587 * green + 0.114 * blue;
-
     // 根据亮度选择前景色
-    if (luminance < 128) {
+    if (IsDarkColour(colour)) {
         return wxColour(255, 255, 255); // 白色前景色
     } else {
         return wxColour(0, 0, 0); // 黑色前景色
     }
+}
+
+struct EditorColorConfig {
+    bool useCustom = false;
+    wxColour foreground;
+    wxColour background;
+};
+
+inline EditorColorConfig ReadEditorColorsFromConfig(bool isDark) {
+    EditorColorConfig result;
+    const wxColour defaultFg = isDark ? ThemeColours::DarkTextPrimary : ThemeColours::LightTextPrimary;
+    const wxColour defaultBg = isDark ? ThemeColours::DarkBgBase : ThemeColours::LightBgBase;
+    result.foreground = defaultFg;
+    result.background = defaultBg;
+
+    auto App = static_cast<MyApp*>(wxTheApp);
+    if (!App) {
+        return result;
+    }
+
+    wxFileConfig config{ wxEmptyString, wxEmptyString, App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE };
+
+    bool useCustom = false;
+    const bool hasUseCustom = config.Read("Scintilla/Colours/UseCustom", &useCustom);
+
+    wxString fgStr;
+    wxString bgStr;
+    const bool hasFg = config.Read("Scintilla/Colours/Foreground", &fgStr);
+    const bool hasBg = config.Read("Scintilla/Colours/Background", &bgStr);
+
+    wxColour parsedFg;
+    wxColour parsedBg;
+    const bool fgOk = hasFg && parsedFg.Set(fgStr);
+    const bool bgOk = hasBg && parsedBg.Set(bgStr);
+
+    if (!hasUseCustom) {
+        // 兼容旧配置：旧版在深色模式下也会写入默认的 #000000 / #FFFFFF，
+        // 若缺少 UseCustom 且保存的颜色等于默认黑白，则视为未启用自定义颜色。
+        const bool isLegacyDefaultFg = !fgOk || parsedFg == ThemeColours::LightTextPrimary;
+        const bool isLegacyDefaultBg = !bgOk || parsedBg == ThemeColours::LightBgBase;
+        useCustom = (fgOk || bgOk) && !(isLegacyDefaultFg && isLegacyDefaultBg);
+    }
+
+    result.useCustom = useCustom;
+    if (useCustom) {
+        result.foreground = fgOk ? parsedFg : defaultFg;
+        result.background = bgOk ? parsedBg : defaultBg;
+    }
+    return result;
 }
 inline wxFont ReadFontFromConfig() {
     auto App = static_cast<MyApp*>(wxTheApp);

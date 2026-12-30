@@ -38,6 +38,7 @@ public:
         wxString dm_linkContent[5];
         wxColour dm_DefaultThemeColor;
         wxColour dm_DarkModeThemeColor;
+        bool dm_useCustomEditorColors;
         wxColour dm_stcBGcolor;
         wxColour dm_stcFGcolor;
         wxFont dm_stcFont;
@@ -75,6 +76,7 @@ public:
                 dm_linkContent[4] == other.dm_linkContent[4] &&
                 dm_DefaultThemeColor == other.dm_DefaultThemeColor &&
                 dm_DarkModeThemeColor == other.dm_DarkModeThemeColor &&
+                dm_useCustomEditorColors == other.dm_useCustomEditorColors &&
                 dm_stcBGcolor == other.dm_stcBGcolor &&
                 dm_stcFGcolor == other.dm_stcFGcolor &&
                 dm_stcFont == other.dm_stcFont &&
@@ -100,6 +102,7 @@ private:
     void OnOK(wxCommandEvent& event);
     void OnHotkeyPressed(wxKeyEvent& event);
     void OnNetApply(wxCommandEvent& event);
+    void OnEditorColorChanged(wxColourPickerEvent& event);
     // Validator variables
 
     unsigned int ImagePreviewMaxSize;
@@ -119,6 +122,7 @@ private:
     wxChoice* m_link5;
     wxColourPickerCtrl* m_DefaultThemeColor;
     wxColourPickerCtrl* m_DarkModeThemeColor;
+    wxCheckBox* m_useCustomEditorColors;
     wxColourPickerCtrl* m_stcBGcolor;
     wxColourPickerCtrl* m_stcFGcolor;
     wxFontPickerCtrl* m_stcFont;

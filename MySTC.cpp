@@ -167,61 +167,70 @@ void MySTC::InitRegExprAndIndicators() {
 }
 
 void MySTC::InitStyles() {
-    StyleSetForeground(STYLE_BOLD, StyleGetForeground(0));
-    StyleSetBackground(STYLE_BOLD, StyleGetBackground(0));
-    StyleSetFaceName(STYLE_BOLD, StyleGetFaceName(0));
-    StyleSetSize(STYLE_BOLD, StyleGetSize(0));
+    const wxColour baseBg = StyleGetBackground(0);
+    const wxColour baseFg = StyleGetForeground(0);
+    const wxString baseFace = StyleGetFaceName(0);
+    const int baseSize = StyleGetSize(0);
+    const bool isDarkBg = IsDarkColour(baseBg);
+
+    StyleSetForeground(STYLE_BOLD, baseFg);
+    StyleSetBackground(STYLE_BOLD, baseBg);
+    StyleSetFaceName(STYLE_BOLD, baseFace);
+    StyleSetSize(STYLE_BOLD, baseSize);
     StyleSetBold(STYLE_BOLD, true);
 
-    StyleSetBackground(STYLE_ITALICGREY, StyleGetBackground(0));
-    StyleSetFaceName(STYLE_ITALICGREY, StyleGetFaceName(0));
-    StyleSetSize(STYLE_ITALICGREY, StyleGetSize(0));
+    StyleSetBackground(STYLE_ITALICGREY, baseBg);
+    StyleSetFaceName(STYLE_ITALICGREY, baseFace);
+    StyleSetSize(STYLE_ITALICGREY, baseSize);
     StyleSetItalic(STYLE_ITALICGREY, true);
     StyleSetForeground(STYLE_ITALICGREY, *wxLIGHT_GREY);
 
-    StyleSetBackground(STYLE_RED, StyleGetBackground(0));
-    StyleSetFaceName(STYLE_RED, StyleGetFaceName(0));
-    StyleSetSize(STYLE_RED, StyleGetSize(0));
+    StyleSetBackground(STYLE_RED, baseBg);
+    StyleSetFaceName(STYLE_RED, baseFace);
+    StyleSetSize(STYLE_RED, baseSize);
     StyleSetForeground(STYLE_RED, *wxRED);
 
-    StyleSetBackground(STYLE_BLUE, StyleGetBackground(0));
-    StyleSetFaceName(STYLE_BLUE, StyleGetFaceName(0));
-    StyleSetSize(STYLE_BLUE, StyleGetSize(0));
-    StyleSetForeground(STYLE_BLUE, *wxBLUE);
+    StyleSetBackground(STYLE_BLUE, baseBg);
+    StyleSetFaceName(STYLE_BLUE, baseFace);
+    StyleSetSize(STYLE_BLUE, baseSize);
+    StyleSetForeground(STYLE_BLUE, isDarkBg ? wxColour(0x6C, 0xB6, 0xFF) : *wxBLUE);
 
-    StyleSetForeground(STYLE_YELLOW_BG, StyleGetForeground(0));
-    StyleSetFaceName(STYLE_YELLOW_BG, StyleGetFaceName(0));
-    StyleSetSize(STYLE_YELLOW_BG, StyleGetSize(0));
-    StyleSetBackground(STYLE_YELLOW_BG, *wxYELLOW);
+    const wxColour yellowBg = isDarkBg ? wxColour(0x5C, 0x4D, 0x14) : *wxYELLOW;
+    StyleSetBackground(STYLE_YELLOW_BG, yellowBg);
+    StyleSetForeground(STYLE_YELLOW_BG, GetInvertedColour(yellowBg));
+    StyleSetFaceName(STYLE_YELLOW_BG, baseFace);
+    StyleSetSize(STYLE_YELLOW_BG, baseSize);
 
-    StyleSetForeground(STYLE_PINK_BG, StyleGetForeground(0));
-    StyleSetFaceName(STYLE_PINK_BG, StyleGetFaceName(0));
-    StyleSetSize(STYLE_PINK_BG, StyleGetSize(0));
-    StyleSetBackground(STYLE_PINK_BG, wxColour(255, 0, 255));
+    const wxColour pinkBg = isDarkBg ? wxColour(0x6B, 0x2D, 0x5C) : wxColour(255, 0, 255);
+    StyleSetBackground(STYLE_PINK_BG, pinkBg);
+    StyleSetForeground(STYLE_PINK_BG, isDarkBg ? GetInvertedColour(pinkBg) : *wxBLACK);
+    StyleSetFaceName(STYLE_PINK_BG, baseFace);
+    StyleSetSize(STYLE_PINK_BG, baseSize);
 
-    StyleSetForeground(STYLE_LIGHTBLUE_BG, StyleGetForeground(0));
-    StyleSetFaceName(STYLE_LIGHTBLUE_BG, StyleGetFaceName(0));
-    StyleSetSize(STYLE_LIGHTBLUE_BG, StyleGetSize(0));
-    StyleSetBackground(STYLE_LIGHTBLUE_BG, wxColour(0, 255, 255));
+    const wxColour lightBlueBg = isDarkBg ? wxColour(0x1F, 0x53, 0x66) : wxColour(0, 255, 255);
+    StyleSetBackground(STYLE_LIGHTBLUE_BG, lightBlueBg);
+    StyleSetForeground(STYLE_LIGHTBLUE_BG, GetInvertedColour(lightBlueBg));
+    StyleSetFaceName(STYLE_LIGHTBLUE_BG, baseFace);
+    StyleSetSize(STYLE_LIGHTBLUE_BG, baseSize);
 
-    StyleSetForeground(STYLE_TITLE, StyleGetForeground(0));
-    StyleSetBackground(STYLE_TITLE, StyleGetBackground(0));
+    StyleSetForeground(STYLE_TITLE, baseFg);
+    StyleSetBackground(STYLE_TITLE, baseBg);
     //StyleSetBackground(STYLE_TITLE, *wxRED);
-    StyleSetFaceName(STYLE_TITLE, StyleGetFaceName(0));
-    StyleSetSize(STYLE_TITLE, StyleGetSize(0));
+    StyleSetFaceName(STYLE_TITLE, baseFace);
+    StyleSetSize(STYLE_TITLE, baseSize);
     StyleSetBold(STYLE_TITLE, true);
     //StyleSetEOLFilled(STYLE_TITLE, true);
 
-    StyleSetForeground(STYLE_LEVEL1, StyleGetForeground(0));
-    StyleSetBackground(STYLE_LEVEL1, StyleGetBackground(0));
-    StyleSetFaceName(STYLE_LEVEL1, StyleGetFaceName(0));
-    StyleSetSize(STYLE_LEVEL1, StyleGetSize(0));
+    StyleSetForeground(STYLE_LEVEL1, baseFg);
+    StyleSetBackground(STYLE_LEVEL1, baseBg);
+    StyleSetFaceName(STYLE_LEVEL1, baseFace);
+    StyleSetSize(STYLE_LEVEL1, baseSize);
     StyleSetBold(STYLE_LEVEL1, true);
 
-    StyleSetForeground(STYLE_LEVEL2, StyleGetForeground(0));
-    StyleSetBackground(STYLE_LEVEL2, StyleGetBackground(0));
-    StyleSetFaceName(STYLE_LEVEL2, StyleGetFaceName(0));
-    StyleSetSize(STYLE_LEVEL2, StyleGetSize(0));
+    StyleSetForeground(STYLE_LEVEL2, baseFg);
+    StyleSetBackground(STYLE_LEVEL2, baseBg);
+    StyleSetFaceName(STYLE_LEVEL2, baseFace);
+    StyleSetSize(STYLE_LEVEL2, baseSize);
     StyleSetBold(STYLE_LEVEL2, true);
 }
 
@@ -1362,7 +1371,7 @@ void MySTC::ChangeAllStyleFont(int pointSize, const wxString& faceName) {
 }
 
 void MySTC::ChangeAllStyleForeground(wxColour& color) {
-    for (int i : {STYLE_BOLD, STYLE_YELLOW_BG, STYLE_PINK_BG, STYLE_LIGHTBLUE_BG, STYLE_TITLE, STYLE_LEVEL1, STYLE_LEVEL2}) {
+    for (int i : {STYLE_BOLD, STYLE_TITLE, STYLE_LEVEL1, STYLE_LEVEL2}) {
         StyleSetForeground(i, color);
     }
 }
@@ -1379,12 +1388,13 @@ void MySTC::ApplyTheme(bool isDark) {
         ::SetWindowTheme(hwndSTC, isDark ? L"DarkMode_Explorer" : L"Explorer", NULL);
         ::SendMessageW(hwndSTC, WM_THEMECHANGED, 0, 0);
     }
-    wxColour bgColor = isDark ? ThemeColours::DarkBgBase : ThemeColours::LightBgBase;
-    wxColour fgColor = isDark ? ThemeColours::DarkTextPrimary : ThemeColours::LightTextPrimary;
+    const EditorColorConfig editorColors = ReadEditorColorsFromConfig(isDark);
+    wxColour bgColor = editorColors.background;
+    wxColour fgColor = editorColors.foreground;
     wxColour marginBg = isDark ? ThemeColours::DarkBgSecondary : ThemeColours::LightBgSecondary;
     wxColour marginFg = isDark ? ThemeColours::DarkTextSecondary : ThemeColours::LightLineNumberFg;
     wxColour selBg = isDark ? ThemeColours::DarkSelection : ThemeColours::LightSelection;
-    wxColour caretColor = isDark ? ThemeColours::DarkCaret : ThemeColours::LightCaret;
+    wxColour caretColor = GetInvertedColour(bgColor);
 
     SetBackgroundColour(bgColor);
 
