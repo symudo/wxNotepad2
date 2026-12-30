@@ -93,7 +93,6 @@ public:
     void ExecuteGlobalSearch(const wxString& findText);
     void RenameCurrentItem(wxString& newName);
     void OnMyCardViewPanelDClick(wxCommandEvent& event);
-    void OnChangeNoteTags(wxTreeEvent& event);
     void ApplyNoteTagChanges(const wxString& newTagsText, const std::vector<int>& deletedTagIds);
     inline int GetTreeItemType(wxTreeItemId item);
     void RestoreNoteContent();//通过重新发送事件来还原笔记内容
@@ -148,8 +147,6 @@ private:
     wxTreeItemId m_hiddenRoot;
     wxTreeItemId m_currentItem;	//当前节点
     wxTreeItemId m_draggedItem;	//拖动节点
-    bool m_isDragging;	//是否正在拖动
-    int m_dropPosition;	//拖动位置
     std::unordered_map<int, MyTreeItemData*> m_idToData;
     int m_IconCache[12][8] = { 0 };
 

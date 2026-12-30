@@ -197,47 +197,6 @@ inline wxString CutStringForPreview(const wxString& str) {
     return result;
 }
 
-inline wxString CutStringForTitle(const wxString& str) {
-    const size_t maxLength = 24;
-
-    // 第一步：检查空字符串或仅含空字符
-    bool isEmptyOrWhitespace = true;
-    for (size_t i = 0; i < str.Length(); ++i) {
-        if (str[i] != ' ' && str[i] != '\t' && str[i] != '\n' && str[i] != '\r') {
-            isEmptyOrWhitespace = false;
-            break;
-        }
-    }
-    if (str.IsEmpty() || isEmptyOrWhitespace) {
-        return wxT("<空>");
-    }
-
-    // 第二步：跳过开头的空字符（空格和制表符）
-    size_t startPos = 0;
-    while (startPos < str.Length() && (str[startPos] == ' ' || str[startPos] == '\t')) {
-        startPos++;
-    }
-
-    // 第三步：从有效内容开始处理
-    wxString content = str.Mid(startPos);
-
-    // 第四步：查找换行符位置
-    size_t newlinePos = content.Find('\n');
-
-    // 第五步：若存在换行符且在24个字符内，截取到换行符前
-    if (newlinePos != wxString::npos && newlinePos <= maxLength) {
-        return content.Left(newlinePos);
-    }
-
-    // 第六步：若长度超过24，截取前24个字符并添加省略号
-    if (content.Length() > maxLength) {
-        return content.Left(maxLength) + wxT("...");
-    }
-
-    // 第七步：若长度不超过24且无换行符，直接返回有效内容
-    return content;
-}
-
 inline wxColour GetInvertedColour(const wxColour& colour) {
     // 获取原始颜色的RGB分量
     unsigned char red = colour.Red();
@@ -272,55 +231,6 @@ inline wxFont ReadFontFromConfig() {
         font = wxFont(wxFontInfo(pointSize));
     }
     return font;
-}
-
-inline size_t ConvertBytePosToCharPos(const wxString& str_utf8, size_t byte_pos_in_str) {
-    // 持有 wxScopedCharBuffer 生命周期，避免临时缓冲析构导致悬垂指针 Use-After-Free
-    wxScopedCharBuffer utf8Buf = str_utf8.ToUTF8();
-    const char* p_str = utf8Buf.data();
-    if (!p_str) {
-        return std::string::npos;
-    }
-
-    size_t char_count = 0; // 字符计数器
-    size_t byte_pos_current = 0; // 当前遍历到的字节位置
-    size_t byte_length = utf8Buf.length();
-    // 如果给定的字节位置超过了字符串长度，直接返回无效值
-    if (byte_pos_in_str > byte_length) {
-        return std::string::npos;
-    }
-
-    // 循环遍历字节
-    while (p_str[byte_pos_current] != '\0' && byte_pos_current < byte_pos_in_str) {
-        // 根据 UTF-8 编码规则判断当前字符占用的字节数
-        unsigned char current_byte = static_cast<unsigned char>(p_str[byte_pos_current]);
-        size_t char_byte_len = 0;
-
-        if ((current_byte & 0x80) == 0x00) {
-            // 单字节字符 (0xxxxxxx)
-            char_byte_len = 1;
-        } else if ((current_byte & 0xE0) == 0xC0) {
-            // 双字节字符 (110xxxxx)
-            char_byte_len = 2;
-        } else if ((current_byte & 0xF0) == 0xE0) {
-            // 三字节字符 (1110xxxx)
-            char_byte_len = 3;
-        } else if ((current_byte & 0xF8) == 0xF0) {
-            // 四字节字符 (11110xxx)
-            char_byte_len = 4;
-        } else {
-            // 遇到非法的 UTF-8 序列，直接跳过一个字节
-            char_byte_len = 1;
-        }
-
-        // 移动到下一个字符的起始位置
-        byte_pos_current += char_byte_len;
-        // 字符计数加一
-        char_count++;
-    }
-
-    // 最终的字符计数器值就是目标字符位置
-    return char_count;
 }
 
 /* invalid default char for conversion */

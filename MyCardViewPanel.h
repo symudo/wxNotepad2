@@ -12,9 +12,6 @@
 #include <wx/stattext.h>
 #include <wx/treebase.h>
 
-#define HIGHLIGHT_COLOR wxColour(255, 192, 203)
-#define NORMAL_COLOR wxColour(165, 216, 198)
-
 // 定义卡片的数据结构
 struct CardData{
     int type;        // 0: 文件夹, 1: 笔记

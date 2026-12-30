@@ -12,7 +12,7 @@
 #include <wx/weakref.h>
 
 MyTreeCtrl::MyTreeCtrl(wxWindow* parent, MainFrame* mainFrame, wxWindowID id, const wxPoint& pos, const wxSize& size, long style)
-    : wxTreeCtrl(parent, id, pos, size, style), m_mainFrame(mainFrame), m_imageListTreeCtrl(nullptr), m_isDragging(false), m_dropPosition(0){
+    : wxTreeCtrl(parent, id, pos, size, style), m_mainFrame(mainFrame), m_imageListTreeCtrl(nullptr){
     ApplyTheme(GetMyAppInstance()->GetDarkMode());
     Initialization();
 }
@@ -547,7 +547,6 @@ void MyTreeCtrl::OnBeginDrag(wxTreeEvent& event){
     if (itemType == FolderItemID || itemType == TrashItemID || itemType == WebCollectionItemID){
         m_draggedItem = itemId;
         event.Allow();
-        m_isDragging = true;
         SelectItem(m_draggedItem);
         return;
     } else{
@@ -565,7 +564,6 @@ void MyTreeCtrl::OnEndDrag(wxTreeEvent& event){
     int state = 0;
     if (!event.IsAllowed() || !m_draggedItem.IsOk()){
         m_draggedItem.Unset();
-        m_isDragging = false;
         return;
     }
     wxPoint dropPoint = event.GetPoint(); // 获取鼠标释放时的坐标
@@ -573,7 +571,6 @@ void MyTreeCtrl::OnEndDrag(wxTreeEvent& event){
     wxTreeItemId dropTargetItem = HitTest(dropPoint, flags);
     // 判断目标有效且不允许拖动到自身或子节点（防止拖到空白处导致无效项死循环）
     if (!dropTargetItem.IsOk() || m_draggedItem == dropTargetItem || IsTreeItemDescendant(m_draggedItem, dropTargetItem)){
-        m_isDragging = false;
         m_draggedItem.Unset();
         return;
     }
@@ -607,7 +604,6 @@ void MyTreeCtrl::OnEndDrag(wxTreeEvent& event){
         TreeMoveItem(m_draggedItem, dropTargetItem, 4);
         break;
     }
-    m_isDragging = false;
     m_draggedItem.Unset();
     return;
 }
@@ -688,19 +684,6 @@ void MyTreeCtrl::ApplyNoteTagChanges(const wxString& newTagsText, const std::vec
         }
     }
     sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
-}
-
-void MyTreeCtrl::OnChangeNoteTags(wxTreeEvent& event){
-    // 兼容旧事件路径：先接管并释放裸指针，再走统一同步逻辑
-    std::unique_ptr<std::vector<int>> tagToDel(static_cast<std::vector<int>*>(event.GetClientData()));
-    wxTreeItemId itemId = event.GetItem();
-    if (!itemId.IsOk()){
-        return;
-    }
-    if (GetSelection() != itemId){
-        SelectItem(itemId);
-    }
-    ApplyNoteTagChanges(event.GetString(), tagToDel ? *tagToDel : std::vector<int>{});
 }
 
 inline int MyTreeCtrl::GetTreeItemType(wxTreeItemId item){
@@ -2658,84 +2641,6 @@ void MyTreeCtrl::OnImportFolder(wxCommandEvent& event){
     PostEventToCardViewPanel(clickedItem);
 }
 
-//void MyTreeCtrl::OnNewExtenstion(wxCommandEvent& event) {
-//    auto clickedItem = GetSelection();
-//    auto clickedItemData = static_cast<MyTreeItemData*>(GetItemData(clickedItem));
-//    int menuID = event.GetId();
-//    wxString newNoteName;
-//    int stateIcon;
-//    switch (menuID) {
-//    case MainFrame::MENU_ADD_EXTENSION_LIST:
-//    {
-//        newNoteName = L"待办";
-//        stateIcon = TreeIcon::ICON_TODO;
-//        break;
-//    }
-//    case MainFrame::MENU_ADD_EXTENSION_ALARM:
-//    {
-//        newNoteName = L"定时提醒";
-//        stateIcon = TreeIcon::ICON_ALARM;
-//        break;
-//    }
-//    case MainFrame::MENU_ADD_EXTENSION_LINK:
-//    {
-//        newNoteName = L"链接";
-//        stateIcon = TreeIcon::ICON_LINK;
-//        break;
-//    }
-//    }
-//    sqlite3* db = GetMyAppInstance()->db;
-//    int order = GetChildrenCount(clickedItem);
-//    int parentID = clickedItemData->GetID();
-//
-//    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
-//    auto newItemID = AppendNewRecordToPaths(db, newNoteName, parentID, TreeIcon::ICON_NOTE, order, stateIcon, -1, 1);
-//    if (newItemID == -1) {
-//        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-//        _wxLogError(L"无法在数据库PATHS中创建新笔记。");
-//        return;
-//    }
-//    wxString noteString = wxEmptyString;
-//    auto noteID = AppendNewRecordToNotes(db, noteString, newItemID);
-//    if (noteID == -1) {
-//        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-//        _wxLogError(L"无法在数据库NOTES中创建新笔记。");
-//        return;
-//    }
-//    // 更新PATHS表中的NOTE_ID字段
-//    sqlite3_stmt* stmt = nullptr;
-//    const char* sql = "UPDATE PATHS SET NOTE_ID = ? WHERE ID = ?;";
-//    int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-//    if (rc != SQLITE_OK || sqlite3_bind_int(stmt, 1, noteID) != SQLITE_OK ||
-//        sqlite3_bind_int(stmt, 2, newItemID) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE) {
-//        _wxLogError("SQL error updating NOTE_ID: %s", sqlite3_errmsg(db));
-//        sqlite3_finalize(stmt);
-//
-//    }
-//
-//    sqlite3_finalize(stmt);
-//    // 2. 在map和wxTreeCtrl中创建新文件夹节点
-//
-//    auto noteData = new MyTreeItemData(newItemID, parentID, newNoteName, order, stateIcon, noteID, false, false, false);
-//    auto noteItem = AppendItem(clickedItem, newNoteName, stateIcon, -1, noteData);
-//
-//    if (!noteItem.IsOk()) {
-//        _wxLogError(L"无法创建树节点。");
-//        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-//        delete noteData;
-//        return;
-//    }
-//
-//    m_idToItem[newItemID] = noteItem;
-//    m_idToData[newItemID] = noteData;
-//    // 所有数据库操作成功，提交事务
-//    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
-//    if (!IsExpanded(clickedItem)) { Expand(clickedItem); }
-//    // UI操作
-//    SelectItem(noteItem);
-//    CallAfter([this, noteItem]() { EditLabel(noteItem); });
-//}
-
 void MyTreeCtrl::OnShowTags(wxCommandEvent& event){
     ShowTags();
     m_mainFrame->m_showTags = true;
@@ -3435,31 +3340,6 @@ wxTreeItemId MyTreeCtrl::FindOrCreateWebCollectionNote(const wxTreeItemId& paren
     if (!IsExpanded(parentItem)){ Expand(parentItem); }
     return noteItem;
 }
-
-//wxTreeItemId MyTreeCtrl::DoRecursiveSearchNote(wxTreeItemId parent, const wxString& text){
-//    wxTreeItemIdValue cookie;
-//    wxTreeItemId child = this->GetFirstChild(parent, cookie);
-//
-//    while (child.IsOk()){
-//        auto itemData = static_cast<MyTreeItemData*>(this->GetItemData(child));
-//
-//        if (itemData && !itemData->IsFolder() && this->GetItemText(child) == text){
-//            return child;
-//        }
-//
-//        // 递归检查子节点的子节点
-//        if (this->ItemHasChildren(child)){
-//            wxTreeItemId grandChild = DoRecursiveSearchNote(child, text);
-//            if (grandChild.IsOk()){
-//                return grandChild;
-//            }
-//        }
-//
-//        child = this->GetNextChild(parent, cookie);
-//    }
-//
-//    return wxTreeItemId();
-//}
 
 //flag:2，3是跨根，1是不跨根
 void MyTreeCtrl::EnsureTrashLoaded(){
