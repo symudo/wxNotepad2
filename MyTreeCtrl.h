@@ -25,6 +25,13 @@ struct PathRecord{
     int noteID;
 };
 
+struct QuickSwitchEntry{
+    int pathId = 0;
+    wxString title;
+    wxString breadcrumb;
+    int recentRank = -1;
+};
+
 //常规节点，来自paths表
 class MyTreeItemData: public wxTreeItemData{
 public:
@@ -101,6 +108,8 @@ public:
     inline int GetTreeItemType(wxTreeItemId item);
     void RestoreNoteContent();//通过重新发送事件来还原笔记内容
     bool SelectPrevItem();
+    std::vector<QuickSwitchEntry> CollectQuickSwitchEntries(int recentLimit = 50);
+    bool SelectNoteById(int pathId);
     std::unordered_set<int> GetNoteTagList(sqlite3* db, int pathID);
     //菜单方法
     void OnEmptyRecycleBin(wxCommandEvent& event);

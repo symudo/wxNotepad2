@@ -3139,6 +3139,90 @@ bool MyTreeCtrl::SelectPrevItem(){
     return true;
 }
 
+std::vector<QuickSwitchEntry> MyTreeCtrl::CollectQuickSwitchEntries(int recentLimit){
+    std::vector<QuickSwitchEntry> entries;
+    if (!m_hiddenRoot.IsOk()){
+        return entries;
+    }
+
+    // 单次遍历收集所有存活的树节点句柄，与 IsTreeItemAlive 语义一致且避免 O(N^2) 开销
+    std::unordered_set<wxTreeItemIdValue> aliveItems;
+    std::vector<wxTreeItemId> stack{ m_hiddenRoot };
+    while (!stack.empty()){
+        wxTreeItemId cur = stack.back();
+        stack.pop_back();
+        aliveItems.insert(cur.GetID());
+        wxTreeItemIdValue cookie;
+        for (wxTreeItemId ch = GetFirstChild(cur, cookie); ch.IsOk(); ch = GetNextChild(cur, cookie)){
+            stack.push_back(ch);
+        }
+    }
+
+    std::unordered_map<int, int> recentRankMap;
+    auto* app = GetMyAppInstance();
+    if (app && app->db && recentLimit > 0){
+        auto recentIds = GetRecentNotes(app->db, 2, recentLimit);
+        recentRankMap.reserve(recentIds.size());
+        for (size_t i = 0; i < recentIds.size(); ++i){
+            recentRankMap.emplace(recentIds[i], static_cast<int>(i));
+        }
+    }
+
+    entries.reserve(m_idToData.size());
+    for (const auto& [pathId, data] : m_idToData){
+        if (pathId <= 0 || data == nullptr){
+            continue;
+        }
+        if (data->IsFolder() || data->IsTrashed() || data->GetNoteID() <= 0){
+            continue;
+        }
+        auto itemIt = m_idToItem.find(pathId);
+        if (itemIt == m_idToItem.end() || !itemIt->second.IsOk()){
+            continue;
+        }
+        if (aliveItems.find(itemIt->second.GetID()) == aliveItems.end()){
+            continue;
+        }
+
+        QuickSwitchEntry entry;
+        entry.pathId = pathId;
+        entry.title = data->GetName();
+        if (entry.title.IsEmpty()){
+            entry.title = GetItemText(itemIt->second);
+        }
+        entry.breadcrumb = MakePath(itemIt->second);
+        if (entry.breadcrumb.EndsWith(L"/")){
+            entry.breadcrumb.RemoveLast();
+        }
+        auto rankIt = recentRankMap.find(pathId);
+        if (rankIt != recentRankMap.end()){
+            entry.recentRank = rankIt->second;
+        }
+        entries.push_back(std::move(entry));
+    }
+
+    return entries;
+}
+
+bool MyTreeCtrl::SelectNoteById(int pathId){
+    if (pathId <= 0){
+        return false;
+    }
+    auto itemIt = m_idToItem.find(pathId);
+    if (itemIt == m_idToItem.end() || !itemIt->second.IsOk() || !IsTreeItemAlive(itemIt->second)){
+        return false;
+    }
+    auto dataIt = m_idToData.find(pathId);
+    if (dataIt != m_idToData.end() && dataIt->second != nullptr){
+        if (dataIt->second->IsFolder() || dataIt->second->IsTrashed()){
+            return false;
+        }
+    }
+    EnsureVisible(itemIt->second);
+    SelectItem(itemIt->second);
+    return true;
+}
+
 bool MyTreeCtrl::LoadFolderCardList(sqlite3* db, const wxTreeItemId& folderItem, std::vector<CardData>& cardList){
     auto parentData = static_cast<MyTreeItemData*>(GetItemData(folderItem));
     if (!parentData || !parentData->IsFolder() || !db){

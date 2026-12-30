@@ -556,6 +556,7 @@ void MainFrame::CreatMenuBar() {
     navMenu->Append(MENU_EXPAND_ALL, L"展开所有(&E)\tCtrl-Shift-E");
     navMenu->Append(MENU_COLLAPSE_ALL, L"折叠所有(&C)\tCtrl-Alt-C");
     navMenu->AppendSeparator();
+    navMenu->Append(MENU_FUZZY_QUICK_SWITCH, L"快速跳转笔记(&O)\tCtrl-O", L"模糊搜索并快速跳转到任意笔记");
 
     // 快速切换功能
     wxMenu* quickSwitchMenu = new wxMenu;
@@ -868,11 +869,13 @@ MainFrame::MainFrame(const wxString& title) : wxFrame(NULL, wxID_ANY, title) {
     m_autoSaveTimer.SetOwner(this, ID_TIMER_AUTOSAVE);
     RegisterGlobalHotkey();
     //快捷键
-    wxAcceleratorEntry entry[3];
+    wxAcceleratorEntry entry[5];
     entry[0].Set(wxACCEL_NORMAL, WXK_F10, ID_HOTKEY_SETNAME);
     entry[1].Set(wxACCEL_NORMAL, WXK_F3, ID_HOTKEY_FOCUSTREE);
     entry[2].Set(wxACCEL_NORMAL, WXK_F4, ID_HOTKEY_FOCUSEDITOR);
-    wxAcceleratorTable accel(3, entry);
+    entry[3].Set(wxACCEL_CTRL, static_cast<int>('O'), MENU_FUZZY_QUICK_SWITCH);
+    entry[4].Set(wxACCEL_CTRL, static_cast<int>('P'), MENU_FUZZY_QUICK_SWITCH);
+    wxAcceleratorTable accel(5, entry);
     SetAcceleratorTable(accel);
     m_server = new MongooseServer(this);
     CleanupClipboardTempFiles(3, 600);
@@ -1042,6 +1045,7 @@ void MainFrame::InitBind() {
     Bind(wxEVT_MENU, &MainFrame::OnEditTags, this, MENU_EDIT_TAGS);
     //导航菜单
     Bind(wxEVT_MENU, &MainFrame::OnToggleTree, this, MENU_TOGGLE_TREE);
+    Bind(wxEVT_MENU, &MainFrame::OnFuzzyQuickSwitch, this, MENU_FUZZY_QUICK_SWITCH);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { if (m_tree) m_tree->SelectPrevItem(); }, MENU_PREV_VIEW);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_tree->ExpandAll(); }, MENU_EXPAND_ALL);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_tree->CollapseAll(); }, MENU_COLLAPSE_ALL);
@@ -1545,6 +1549,29 @@ void MainFrame::OnFindSql(wxCommandEvent& event) {
         if (!findText.IsEmpty()) {
             m_lastGlobalSearchText = findText;
             m_tree->ExecuteGlobalSearch(findText);
+        }
+    }
+}
+
+void MainFrame::OnFuzzyQuickSwitch(wxCommandEvent&) {
+    if (m_exiting || IsBeingDeleted() || !m_tree) {
+        return;
+    }
+    m_tree->CommitPendingLabelEdit();
+    int recentLimit = std::max(m_recentMaxCount, 50);
+    auto entries = m_tree->CollectQuickSwitchEntries(recentLimit);
+    QuickSwitchDialog dlg(this, std::move(entries));
+    if (dlg.ShowModal() == wxID_OK && !m_exiting && !IsBeingDeleted()) {
+        int selectedId = dlg.GetSelectedPathId();
+        if (selectedId > 0 && m_tree && m_tree->SelectNoteById(selectedId)) {
+            CallAfter([this]() {
+                if (m_exiting || IsBeingDeleted()) {
+                    return;
+                }
+                if (m_scintilla && m_simplebook && m_simplebook->GetSelection() == ID_ScintillaPage) {
+                    m_scintilla->SetFocus();
+                }
+            });
         }
     }
 }
