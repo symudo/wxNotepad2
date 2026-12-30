@@ -4,6 +4,7 @@
 #include "events.h"
 #include "mainFrame.h"
 #include "MyCardViewPanel.h"
+#include "CardViewHelpers.h"
 #include "MyTreeCtrl.h"
 #include "Helper.h"
 #include "SVG_ICON.h"
@@ -615,8 +616,7 @@ inline bool MyTreeCtrl::IsTreeItemDescendant(wxTreeItemId parent, wxTreeItemId c
     return false;
 }
 
-void MyTreeCtrl::OnMyCardViewPanelDClick(wxCommandEvent& event){
-    int nodeId = event.GetInt();
+wxTreeItemId MyTreeCtrl::ResolveCardTargetItem(int nodeId){
     // 标签子节点不在 m_idToItem 中（避免与 PATHS.ID 冲突），停留在标签根时直接按 TAGS.ID 查找活子节点
     auto tagsIt = m_idToItem.find(TagsRootID);
     if (tagsIt != m_idToItem.end() && tagsIt->second.IsOk() && GetSelection() == tagsIt->second){
@@ -624,17 +624,54 @@ void MyTreeCtrl::OnMyCardViewPanelDClick(wxCommandEvent& event){
         for (wxTreeItemId ch = GetFirstChild(tagsIt->second, cookie); ch.IsOk(); ch = GetNextChild(tagsIt->second, cookie)){
             auto* data = static_cast<MyTreeItemData*>(GetItemData(ch));
             if (data && data->GetID() == nodeId){
-                SelectItem(ch);
-                break;
+                return ch;
             }
         }
-        event.Skip();
-        return;
+        return wxTreeItemId();
     }
     auto it = m_idToItem.find(nodeId);
     if (it != m_idToItem.end() && it->second.IsOk() && IsTreeItemAlive(it->second)){
-        SelectItem(it->second);
+        return it->second;
     }
+    return wxTreeItemId();
+}
+
+void MyTreeCtrl::OnMyCardViewPanelDClick(wxCommandEvent& event){
+    int nodeId = event.GetInt();
+    wxTreeItemId targetItem = ResolveCardTargetItem(nodeId);
+    if (targetItem.IsOk()){
+        // 若当前处于全局搜索结果视图，打开笔记时记录搜索词以便编辑器自动跳转并预填查找栏
+        auto searchIt = m_idToItem.find(SearchRootID);
+        if (m_mainFrame && searchIt != m_idToItem.end() && searchIt->second.IsOk() && GetSelection() == searchIt->second){
+            if (auto* searchData = static_cast<MyTreeItemData*>(GetItemData(searchIt->second))){
+                const wxString activeQuery = searchData->GetName();
+                if (!activeQuery.IsEmpty()){
+                    m_mainFrame->SetPendingSearchJump(activeQuery, nodeId);
+                }
+            }
+        }
+        SelectItem(targetItem);
+    }
+    event.Skip();
+}
+
+void MyTreeCtrl::OnMyCardViewPanelContextMenu(wxCommandEvent& event){
+    int nodeId = event.GetInt();
+    wxTreeItemId targetItem = ResolveCardTargetItem(nodeId);
+    if (!targetItem.IsOk()){
+        event.Skip();
+        return;
+    }
+    wxPoint screenPos = wxGetMousePosition();
+    wxString posStr = event.GetString();
+    int commaPos = posStr.Find(',');
+    if (commaPos != wxNOT_FOUND){
+        long sx = 0, sy = 0;
+        if (posStr.Left(commaPos).ToLong(&sx) && posStr.Mid(commaPos + 1).ToLong(&sy)){
+            screenPos = wxPoint(static_cast<int>(sx), static_cast<int>(sy));
+        }
+    }
+    ShowItemContextMenu(targetItem, ScreenToClient(screenPos));
     event.Skip();
 }
 
@@ -1422,7 +1459,12 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             CardData cardData{ 0, childData->GetName(), "", "", CutStringForPreview(content), childData->GetID(), it, -1 };
             cardList->push_back(std::move(cardData));
         }
-        evt.SetClientData(cardList.release());
+        auto payload = std::make_unique<CardViewPayload>();
+        payload->context.kind = CardViewKind::TagsRoot;
+        payload->context.title = GetItemText(currentItem);
+        payload->context.canCreateTag = true;
+        payload->cards = std::move(*cardList);
+        evt.SetClientData(payload.release());
         wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
         break;
     }
@@ -1483,7 +1525,11 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             sqlite3_finalize(stmt);
         }
 
-        evt.SetClientData(cardList.release());
+        auto payload = std::make_unique<CardViewPayload>();
+        payload->context.kind = CardViewKind::TagItem;
+        payload->context.title = itemData->GetName();
+        payload->cards = std::move(*cardList);
+        evt.SetClientData(payload.release());
         wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
         break;
     }
@@ -1493,8 +1539,10 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
         m_mainFrame->SetStatusText(info, 0);
         m_mainFrame->switchToCardViewPanel();
 
-        auto cardList = new std::vector<CardData>();
-        evt.SetClientData(cardList);
+        auto payload = std::make_unique<CardViewPayload>();
+        payload->context.kind = CardViewKind::Recent;
+        payload->context.title = GetItemText(currentItem);
+        evt.SetClientData(payload.release());
         wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
         break;
     }
@@ -1573,7 +1621,11 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             sqlite3_finalize(stmt);
         }
 
-        evt.SetClientData(cardList.release());
+        auto payload = std::make_unique<CardViewPayload>();
+        payload->context.kind = CardViewKind::Recent;
+        payload->context.title = GetItemText(currentItem);
+        payload->cards = std::move(*cardList);
+        evt.SetClientData(payload.release());
         wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
         break;
     }
@@ -1582,10 +1634,8 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
         info = MakePath(currentItem) + GetItemText(currentItem);
 
         m_mainFrame->switchToCardViewPanel();
-        auto cardList = std::make_unique<std::vector<CardData>>();
         auto searchRootData = static_cast<MyTreeItemData*>(GetItemData(m_idToItem[SearchRootID]));
         auto findText = searchRootData->GetName();
-        std::unordered_set<int> matchedPathIds;
 
         auto formatUtcToLocal = [](const char* timeText) -> wxString {
             if (!timeText) return wxEmptyString;
@@ -1597,16 +1647,19 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             return wxEmptyString;
         };
 
-        // 1. FTS5 正文全文搜索（经安全转义，避免特殊字符触发语法报错）
+        std::vector<CardViewHelpers::SearchResultEntry> ftsHits;
+        std::vector<CardViewHelpers::SearchResultEntry> titleHits;
+
+        // 1. FTS5 正文全文搜索（按 bm25 相关性排序，并请求显式高亮分隔符 char(30)/char(31)）
         wxString ftsQuery = BuildFts5Query(findText);
         if (!ftsQuery.IsEmpty()) {
             const char* sql =
-                "SELECT p.ID, snippet(NOTES_FTS, 0, '', '', '...', 10) AS preview, n.MODIFY_TIME "
+                "SELECT p.ID, snippet(NOTES_FTS, 0, char(30), char(31), '...', 24) AS preview, n.MODIFY_TIME, bm25(NOTES_FTS) AS rank "
                 "FROM NOTES_FTS "
                 "JOIN NOTES n ON NOTES_FTS.rowid = n.ID "
                 "JOIN PATHS p ON n.PATH_ID = p.ID "
                 "WHERE p.TRASHED = 0 AND NOTES_FTS MATCH ? "
-                "ORDER BY p.ID;";
+                "ORDER BY bm25(NOTES_FTS) ASC, p.ID ASC;";
             sqlite3_stmt* stmt = nullptr;
             int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
             if (rc == SQLITE_OK) {
@@ -1614,17 +1667,21 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
                 if (rc == SQLITE_OK) {
                     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
                         int pathID = sqlite3_column_int(stmt, 0);
-                        if (m_idToItem.count(pathID) == 0) continue;
-                        matchedPathIds.insert(pathID);
-                        const unsigned char* preview = sqlite3_column_text(stmt, 1);
-                        wxString context = preview ? wxString::FromUTF8(reinterpret_cast<const char*>(preview)) : wxString();
+                        if (m_idToItem.count(pathID) == 0 || m_idToData.count(pathID) == 0) continue;
 
-                        auto name = m_idToData[pathID]->GetName();
-                        auto notePath = MakePath(m_idToItem[pathID]);
-                        auto noteID = m_idToData[pathID]->GetNoteID();
-                        wxString noteTimestamp = formatUtcToLocal(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2)));
-                        CardData cardData{ 1, name, notePath, L"修改时间：" + noteTimestamp, context, pathID, m_idToItem[pathID], noteID };
-                        cardList->push_back(std::move(cardData));
+                        const unsigned char* previewCol = sqlite3_column_text(stmt, 1);
+                        const char* timeCol = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+                        double bm25Rank = sqlite3_column_double(stmt, 3);
+
+                        CardViewHelpers::SearchResultEntry entry;
+                        entry.pathId = pathID;
+                        entry.noteId = m_idToData[pathID]->GetNoteID();
+                        entry.title = WxStringToUtf8StdString(m_idToData[pathID]->GetName());
+                        entry.preview = previewCol ? reinterpret_cast<const char*>(previewCol) : "";
+                        entry.modifyTime = timeCol ? timeCol : "";
+                        entry.fromFts = true;
+                        entry.bm25Score = bm25Rank;
+                        ftsHits.push_back(std::move(entry));
                     }
                     if (rc != SQLITE_DONE) {
                         _wxLogError("FTS search step failed: %s", sqlite3_errmsg(db));
@@ -1638,7 +1695,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             }
         }
 
-        // 2. 补充按笔记标题检索（去重合并，支持仅通过标题查找笔记）
+        // 2. 补充按笔记标题检索（去重合并，支持仅通过标题查找笔记并将精确标题匹配置顶）
         wxString trimmedFind = findText;
         trimmedFind.Trim(true).Trim(false);
         if (!trimmedFind.IsEmpty()) {
@@ -1653,14 +1710,13 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
                 "FROM PATHS p "
                 "JOIN NOTES n ON n.PATH_ID = p.ID "
                 "WHERE p.NOTE_ID != -1 AND p.TRASHED = 0 AND p.NAME LIKE ? ESCAPE '\\' "
-                "ORDER BY p.ID;";
+                "ORDER BY p.ID ASC;";
             sqlite3_stmt* stmtTitle = nullptr;
             if (sqlite3_prepare_v2(db, sqlTitle, -1, &stmtTitle, nullptr) == SQLITE_OK) {
                 if (sqlite3_bind_text(stmtTitle, 1, likePattern.utf8_str(), -1, SQLITE_TRANSIENT) == SQLITE_OK) {
                     while (sqlite3_step(stmtTitle) == SQLITE_ROW) {
                         int pathID = sqlite3_column_int(stmtTitle, 0);
-                        if (matchedPathIds.count(pathID) > 0 || m_idToItem.count(pathID) == 0) continue;
-                        matchedPathIds.insert(pathID);
+                        if (m_idToItem.count(pathID) == 0 || m_idToData.count(pathID) == 0) continue;
 
                         const unsigned char* contentCol = sqlite3_column_text(stmtTitle, 1);
                         wxString contentStr = contentCol ? wxString::FromUTF8(reinterpret_cast<const char*>(contentCol)) : wxString();
@@ -1668,21 +1724,50 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
                         if (preview.IsEmpty()) {
                             preview = L"（标题匹配）";
                         }
+                        const char* timeCol = reinterpret_cast<const char*>(sqlite3_column_text(stmtTitle, 2));
 
-                        auto name = m_idToData[pathID]->GetName();
-                        auto notePath = MakePath(m_idToItem[pathID]);
-                        auto noteID = m_idToData[pathID]->GetNoteID();
-                        wxString noteTimestamp = formatUtcToLocal(reinterpret_cast<const char*>(sqlite3_column_text(stmtTitle, 2)));
-                        CardData cardData{ 1, name, notePath, L"修改时间：" + noteTimestamp, preview, pathID, m_idToItem[pathID], noteID };
-                        cardList->push_back(std::move(cardData));
+                        CardViewHelpers::SearchResultEntry entry;
+                        entry.pathId = pathID;
+                        entry.noteId = m_idToData[pathID]->GetNoteID();
+                        entry.title = WxStringToUtf8StdString(m_idToData[pathID]->GetName());
+                        entry.preview = WxStringToUtf8StdString(preview);
+                        entry.modifyTime = timeCol ? timeCol : "";
+                        entry.fromFts = false;
+                        titleHits.push_back(std::move(entry));
                     }
                 }
                 sqlite3_finalize(stmtTitle);
             }
         }
 
-        int resultCount = static_cast<int>(cardList->size());
-        evt.SetClientData(cardList.release());
+        const auto merged = CardViewHelpers::MergeAndRankSearchResults(
+            ftsHits,
+            titleHits,
+            WxStringToUtf8StdString(trimmedFind)
+        );
+
+        auto payload = std::make_unique<CardViewPayload>();
+        payload->context.kind = CardViewKind::Search;
+        payload->context.title = GetItemText(currentItem);
+        payload->context.searchQuery = findText;
+        payload->cards.reserve(merged.size());
+
+        for (const auto& entry : merged) {
+            auto itemIt = m_idToItem.find(entry.pathId);
+            auto dataIt = m_idToData.find(entry.pathId);
+            if (itemIt == m_idToItem.end() || dataIt == m_idToData.end()) continue;
+
+            wxString name = dataIt->second->GetName();
+            wxString notePath = MakePath(itemIt->second);
+            wxString noteTimestamp = formatUtcToLocal(entry.modifyTime.empty() ? nullptr : entry.modifyTime.c_str());
+            wxString preview = wxString::FromUTF8(entry.preview.data(), entry.preview.size());
+
+            CardData cardData{ 1, name, notePath, L"修改时间：" + noteTimestamp, preview, entry.pathId, itemIt->second, entry.noteId, entry.fromFts };
+            payload->cards.push_back(std::move(cardData));
+        }
+
+        int resultCount = static_cast<int>(payload->cards.size());
+        evt.SetClientData(payload.release());
         wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
 
         info += wxString::Format(L"\t\t找到%d条结果", resultCount);
@@ -1852,14 +1937,45 @@ void MyTreeCtrl::RenameCurrentItem(wxString& newName){
     SetItemText(selectedItem, name);
 }
 
+void MyTreeCtrl::CloseGlobalSearch(){
+    auto folderIt = m_idToItem.find(FolderRootID);
+    if (folderIt != m_idToItem.end() && folderIt->second.IsOk()){
+        SelectItem(folderIt->second);
+    }
+    auto searchIt = m_idToItem.find(SearchRootID);
+    if (searchIt != m_idToItem.end() && searchIt->second.IsOk()){
+        SetEvtHandlerEnabled(false);
+        Delete(searchIt->second);
+        SetEvtHandlerEnabled(true);
+        m_idToData.erase(SearchRootID);
+        m_idToItem.erase(SearchRootID);
+    }
+}
+
+void MyTreeCtrl::SelectFolderRoot(){
+    auto folderIt = m_idToItem.find(FolderRootID);
+    if (folderIt != m_idToItem.end() && folderIt->second.IsOk()){
+        SelectItem(folderIt->second);
+    }
+}
+
+void MyTreeCtrl::OnHideSearch(wxCommandEvent& event){
+    CloseGlobalSearch();
+    event.Skip();
+}
+
 void MyTreeCtrl::OnItemMenu(wxTreeEvent& event){
-    wxTreeItemId clickedItem = event.GetItem(); // 获取被右键点击的节点ID
+    ShowItemContextMenu(event.GetItem(), event.GetPoint());
+}
+
+void MyTreeCtrl::ShowItemContextMenu(const wxTreeItemId& clickedItem, const wxPoint& popupPos){
+    if (!clickedItem.IsOk()) return;
     m_currentItem = clickedItem;          // 存储到成员变量，以便菜单回调函数使用
     wxMenu menu; // 创建一个空的菜单
     //单独处理最近根
     if (m_idToItem.count(RecentRootID) && clickedItem == m_idToItem[RecentRootID]){
         menu.Append(MainFrame::MENU_HIDE_RECENT, L"关闭最近");
-        PopupMenu(&menu, event.GetPoint());
+        PopupMenu(&menu, popupPos);
         return;
     }
     SelectItem(clickedItem); // 选中该节点，以便菜单显示正确
@@ -1965,14 +2081,7 @@ void MyTreeCtrl::OnItemMenu(wxTreeEvent& event){
     {
         menu.Append(MainFrame::MENU_HIDE_SEARCH, L"关闭搜索");
         menu.Bind(wxEVT_MENU, [this](wxCommandEvent&){
-            SelectItem(m_idToItem[FolderRootID]);
-            if (m_idToItem.count(SearchRootID)){
-                SetEvtHandlerEnabled(false);
-                Delete(m_idToItem[SearchRootID]);
-                SetEvtHandlerEnabled(true);
-                m_idToData.erase(SearchRootID);
-                m_idToItem.erase(SearchRootID);
-            }
+            CloseGlobalSearch();
             }, MainFrame::MENU_HIDE_SEARCH);
         menu.Append(MainFrame::MENU_FIND_SQL, L"新的搜索");
         break;
@@ -1999,7 +2108,7 @@ void MyTreeCtrl::OnItemMenu(wxTreeEvent& event){
     }
     }
     if (menu.GetMenuItemCount() > 0){
-        PopupMenu(&menu, event.GetPoint()); // 弹出菜单
+        PopupMenu(&menu, popupPos); // 弹出菜单
     }
 }
 
@@ -2305,8 +2414,11 @@ void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
     SetItemHasChildren(m_idToItem[TrashRootID], false);
     wxTreeEvent evt(EVT_SHOW_NODE_CONTENT, GetId());
     evt.SetItem(currentItem);
-    auto cardList = new std::vector<CardData>();
-    evt.SetClientData(cardList);
+    auto payload = std::make_unique<CardViewPayload>();
+    payload->context.kind = CardViewKind::Trash;
+    payload->context.title = GetItemText(currentItem);
+    payload->context.canEmptyTrash = true;
+    evt.SetClientData(payload.release());
     wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
     event.Skip();
 }
@@ -3333,11 +3445,20 @@ void MyTreeCtrl::PostEventToCardViewPanel(const wxTreeItemId& currentItem){
     sqlite3* db = GetMyAppInstance()->db;
 
     m_mainFrame->switchToCardViewPanel();
-    auto cardList = std::make_unique<std::vector<CardData>>();
-    if (!LoadFolderCardList(db, currentItem, *cardList)){
+    auto payload = std::make_unique<CardViewPayload>();
+    if (!LoadFolderCardList(db, currentItem, payload->cards)){
         return;
     }
-    evt.SetClientData(cardList.release());
+    int itemType = GetTreeItemType(currentItem);
+    payload->context.title = GetItemText(currentItem);
+    if (itemType == TrashRootID || itemType == TrashItemID){
+        payload->context.kind = CardViewKind::Trash;
+        payload->context.canEmptyTrash = (itemType == TrashRootID);
+    } else{
+        payload->context.kind = CardViewKind::Folder;
+        payload->context.canCreateNote = (itemType == FolderRootID || itemType == FolderItemID);
+    }
+    evt.SetClientData(payload.release());
     wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
 }
 

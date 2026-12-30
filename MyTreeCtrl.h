@@ -102,8 +102,12 @@ public:
     void SwitchToWebCollectionNote();
 
     void ExecuteGlobalSearch(const wxString& findText);
+    void CloseGlobalSearch();
+    void SelectFolderRoot();
+    void OnHideSearch(wxCommandEvent& event);
     void RenameCurrentItem(wxString& newName);
     void OnMyCardViewPanelDClick(wxCommandEvent& event);
+    void OnMyCardViewPanelContextMenu(wxCommandEvent& event);
     void ApplyNoteTagChanges(const wxString& newTagsText, const std::vector<int>& deletedTagIds);
     inline int GetTreeItemType(wxTreeItemId item);
     void RestoreNoteContent();//通过重新发送事件来还原笔记内容
@@ -190,6 +194,8 @@ private:
     //事件辅助，非数据库操作
     inline bool IsTreeItemDescendant(wxTreeItemId parent, wxTreeItemId child);
     bool IsTreeItemAlive(const wxTreeItemId& target) const;
+    wxTreeItemId ResolveCardTargetItem(int nodeId);
+    void ShowItemContextMenu(const wxTreeItemId& clickedItem, const wxPoint& popupPos);
     //事件辅助，数据库操作
     wxTreeItemId TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem, int flag);
     long long AppendNewRecordToPaths(sqlite3* db, wxString& name, int parentID, int type, int order, int stateIcon, int noteID, int trashed);
