@@ -4,6 +4,7 @@
 #include "wx/treectrl.h"
 #include <wx/bmpbndl.h>
 #include <wx/vector.h>
+#include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -154,7 +155,10 @@ public:
         HiddenRootID = -1,
     };
     wxTreeItemId GetCurrentItem() const{ return m_currentItem; }
+    uint64_t GetSelectionGeneration() const{ return m_selectionGeneration; }
 private:
+    uint64_t AdvanceSelectionGeneration(){ return ++m_selectionGeneration; }
+    uint64_t m_selectionGeneration = 0;
     MainFrame* m_mainFrame;
     wxVector<wxBitmapBundle> m_treeImages;
     wxSize m_treeIconSize;
