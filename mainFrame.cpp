@@ -1804,7 +1804,7 @@ bool MainFrame::StartServer() {
         _wxLogMessage(L"未找到外部 index.html，使用内置默认页面");
     }
 
-    // 替换端口与安全校验后的 Token（仅允许 [A-Za-z0-9_-]，额外兜底转义防止注入）
+    // 替换端口并确保已生成合法的 API Token（绝不将实时 Token 注入到未认证的 HTML 页面）
     int port = GetMyAppInstance()->GetPort();
     wxString portStr = wxString::Format("%d", port);
     htmlContent.Replace("{{APP_PORT}}", portStr);
@@ -1813,7 +1813,6 @@ bool MainFrame::StartServer() {
         tokenStr = GenerateRandomToken();
         GetMyAppInstance()->SetToken(tokenStr);
     }
-    htmlContent.Replace("{{APP_TOKEN}}", tokenStr);
 
     if (m_server->Start(port, htmlContent)) {
         _wxLogMessage(L"服务器已启动");

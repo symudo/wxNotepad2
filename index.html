@@ -20,11 +20,27 @@
         .footer-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 10px; }
         .link-card { display: flex; align-items: center; justify-content: center; background: #fff; border: 1px solid #ddd; padding: 12px; border-radius: 6px; text-decoration: none; color: #333; transition: all 0.2s; }
         .link-card:hover { border-color: #03a9f4; background: #f1faff; transform: translateY(-2px); }
+        .notice { background: #fff8e1; border-left: 4px solid #ffb300; padding: 12px 16px; border-radius: 4px; margin-bottom: 20px; font-size: 14px; }
+        .notice strong { color: #e65100; }
+        .token-row { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+        .token-input { flex: 1; min-width: 240px; padding: 8px 10px; border: 1px solid #ccc; border-radius: 4px; font-family: Consolas, monospace; font-size: 13px; }
+        .token-hint { font-size: 12px; color: #666; margin-top: 6px; }
+        .token-hint.error { color: #d32f2f; }
+        .token-hint.ok { color: #2e7d32; }
     </style>
 </head>
 <body>
 
     <h1>wxNotepad2 浏览器服务配置</h1>
+
+    <div class="card notice">
+        <div><strong>安全提示：</strong>为防止本地未认证程序窃取 API Token，此页面不再自动填充密钥。请前往 wxNotepad2 桌面端 <code>设置 -&gt; 网络 -&gt; 自定义Token</code> 复制您的 Token，并粘贴到下方输入框（仅在当前浏览器页面本地替换模板，不会发送到任何网络），或安装后手动替换代码中的 <code>PASTE_TOKEN_FROM_WXNOTEPAD2_SETTINGS</code>。</div>
+        <div class="token-row">
+            <input id="token-input" class="token-input" type="password" autocomplete="off" placeholder="粘贴来自 wxNotepad2 设置中的自定义Token..." oninput="applyUserToken()">
+            <button id="token-vis-btn" class="btn btn-toggle" type="button" onclick="toggleTokenVisibility()">显示</button>
+        </div>
+        <div id="token-hint" class="token-hint">当前模板使用占位符：<code>PASTE_TOKEN_FROM_WXNOTEPAD2_SETTINGS</code></div>
+    </div>
 
     <div class="card">
         <h2>1. 安装油猴脚本 (推荐)</h2>
@@ -53,7 +69,7 @@
 (function() {
     'use strict';
     const SERVER_URL = 'http://127.0.0.1:{{APP_PORT}}/api';
-    const API_TOKEN = '{{APP_TOKEN}}';
+    const API_TOKEN = 'PASTE_TOKEN_FROM_WXNOTEPAD2_SETTINGS';
     function gmRequest(opts) {
         return new Promise((res, rej) => {
             GM_xmlhttpRequest({
@@ -142,8 +158,8 @@
 
     <div class="card">
         <h2>2. 安装 Bookmarklet</h2>
-		<p>将下方按钮拖拽到浏览器书签栏。</p>
-        <a class="bookmarklet" href="javascript:(function(){const SERVER_URL='http://127.0.0.1:{{APP_PORT}}/api',TOKEN='{{APP_TOKEN}}';if(document.getElementById('wx-bml')){document.getElementById('wx-bml').remove();return;}const c=document.createElement('div');c.id='wx-bml';const s=c.attachShadow({mode:'open'});document.body.appendChild(c);const st=document.createElement('style');st.textContent='#p{position:fixed;right:20px;top:20px;width:340px;background:#fff;border:1px solid #ccc;border-radius:8px;padding:15px;z-index:2147483647;box-shadow:0 8px 24px rgba(0,0,0,0.2);font-family:sans-serif;color:#333;}.r{margin-bottom:8px;}input,textarea{width:100%;box-sizing:border-box;padding:8px;border:1px solid #ddd;border-radius:4px;}textarea{height:150px;resize:vertical;min-height:50px;}.b{display:flex;gap:5px;}button{flex:1;padding:8px;cursor:pointer;font-size:12px;}#st{text-align:center;font-size:12px;margin-top:10px;color:#666;}';s.appendChild(st);const p=document.createElement('div');p.id='p';p.innerHTML='<div style=&quot;display:flex;justify-content:space-between;margin-bottom:10px;&quot;><strong>wxNotepad2 BML</strong><span id=&quot;x&quot; style=&quot;cursor:pointer;font-weight:bold;padding:0 5px;&quot;>×</span></div><div class=&quot;r&quot;><input id=&quot;t&quot; type=&quot;text&quot;></div><div class=&quot;r&quot;><textarea id=&quot;n&quot;></textarea></div><div class=&quot;b&quot;><button id=&quot;s&quot;>💾 存新</button><button id=&quot;a&quot;>➕ 追加</button><button id=&quot;g&quot; style=&quot;background:#e3f2fd&quot;>🔍 获取</button></div><div id=&quot;st&quot;></div>';s.appendChild(p);const tE=p.querySelector(&quot;#t&quot;),nE=p.querySelector(&quot;#n&quot;),sE=p.querySelector(&quot;#st&quot;);tE.value=document.title;nE.value=window.getSelection().toString();const req=async(act)=>{sE.innerText=&quot;发送中...&quot;;const q=new URLSearchParams({action:act,url:location.href,title:tE.value});try{const r=await fetch(SERVER_URL+'?'+q.toString(),{method:&quot;POST&quot;,mode:&quot;cors&quot;,headers:{&quot;X-Notepad-Token&quot;:TOKEN,&quot;Content-Type&quot;:&quot;text/plain&quot;},body:nE.value});const d=await r.json();if(act===&quot;get_by_url&quot;&amp;&amp;r.ok&amp;&amp;d&amp;&amp;d.status===&quot;ok&quot;){tE.value=d.title||tE.value;nE.value=d.content||&quot;&quot;;}sE.innerText=(d&amp;&amp;(d.message||d.status))||&quot;操作成功&quot;;}catch(e){sE.innerText=&quot;❌ 失败：检查CORS或服务器&quot;;}};p.querySelector(&quot;#x&quot;).onclick=()=>c.remove();p.querySelector(&quot;#s&quot;).onclick=()=>req(&quot;save_by_url&quot;);p.querySelector(&quot;#a&quot;).onclick=()=>req(&quot;append_to_note&quot;);p.querySelector(&quot;#g&quot;).onclick=()=>req(&quot;get_by_url&quot;);})();">拖拽到书签栏 (wxNotepad2)</a>
+		<p>将下方按钮拖拽到浏览器书签栏（如未在上方粘贴 Token，拖拽后请编辑书签并将 <code>PASTE_TOKEN_FROM_WXNOTEPAD2_SETTINGS</code> 替换为设置中的自定义Token）。</p>
+        <a id="bookmarklet-link" class="bookmarklet" href="javascript:(function(){const SERVER_URL='http://127.0.0.1:{{APP_PORT}}/api',TOKEN='PASTE_TOKEN_FROM_WXNOTEPAD2_SETTINGS';if(document.getElementById('wx-bml')){document.getElementById('wx-bml').remove();return;}const c=document.createElement('div');c.id='wx-bml';const s=c.attachShadow({mode:'open'});document.body.appendChild(c);const st=document.createElement('style');st.textContent='#p{position:fixed;right:20px;top:20px;width:340px;background:#fff;border:1px solid #ccc;border-radius:8px;padding:15px;z-index:2147483647;box-shadow:0 8px 24px rgba(0,0,0,0.2);font-family:sans-serif;color:#333;}.r{margin-bottom:8px;}input,textarea{width:100%;box-sizing:border-box;padding:8px;border:1px solid #ddd;border-radius:4px;}textarea{height:150px;resize:vertical;min-height:50px;}.b{display:flex;gap:5px;}button{flex:1;padding:8px;cursor:pointer;font-size:12px;}#st{text-align:center;font-size:12px;margin-top:10px;color:#666;}';s.appendChild(st);const p=document.createElement('div');p.id='p';p.innerHTML='<div style=&quot;display:flex;justify-content:space-between;margin-bottom:10px;&quot;><strong>wxNotepad2 BML</strong><span id=&quot;x&quot; style=&quot;cursor:pointer;font-weight:bold;padding:0 5px;&quot;>×</span></div><div class=&quot;r&quot;><input id=&quot;t&quot; type=&quot;text&quot;></div><div class=&quot;r&quot;><textarea id=&quot;n&quot;></textarea></div><div class=&quot;b&quot;><button id=&quot;s&quot;>💾 存新</button><button id=&quot;a&quot;>➕ 追加</button><button id=&quot;g&quot; style=&quot;background:#e3f2fd&quot;>🔍 获取</button></div><div id=&quot;st&quot;></div>';s.appendChild(p);const tE=p.querySelector(&quot;#t&quot;),nE=p.querySelector(&quot;#n&quot;),sE=p.querySelector(&quot;#st&quot;);tE.value=document.title;nE.value=window.getSelection().toString();const req=async(act)=>{sE.innerText=&quot;发送中...&quot;;const q=new URLSearchParams({action:act,url:location.href,title:tE.value});try{const r=await fetch(SERVER_URL+'?'+q.toString(),{method:&quot;POST&quot;,mode:&quot;cors&quot;,headers:{&quot;X-Notepad-Token&quot;:TOKEN,&quot;Content-Type&quot;:&quot;text/plain&quot;},body:nE.value});const d=await r.json();if(act===&quot;get_by_url&quot;&amp;&amp;r.ok&amp;&amp;d&amp;&amp;d.status===&quot;ok&quot;){tE.value=d.title||tE.value;nE.value=d.content||&quot;&quot;;}sE.innerText=(d&amp;&amp;(d.message||d.status))||&quot;操作成功&quot;;}catch(e){sE.innerText=&quot;❌ 失败：检查CORS或服务器&quot;;}};p.querySelector(&quot;#x&quot;).onclick=()=>c.remove();p.querySelector(&quot;#s&quot;).onclick=()=>req(&quot;save_by_url&quot;);p.querySelector(&quot;#a&quot;).onclick=()=>req(&quot;append_to_note&quot;);p.querySelector(&quot;#g&quot;).onclick=()=>req(&quot;get_by_url&quot;);})();">拖拽到书签栏 (wxNotepad2)</a>
     </div>
 
     <div class="card">
@@ -155,6 +171,44 @@
     </div>
 
     <script>
+        const TOKEN_PLACEHOLDER = 'PASTE_TOKEN_FROM_WXNOTEPAD2_SETTINGS';
+        const TOKEN_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+        const scriptDisplayEl = document.getElementById('script-display');
+        const bookmarkletLinkEl = document.getElementById('bookmarklet-link');
+        const scriptTemplate = scriptDisplayEl.textContent;
+        const bookmarkletTemplate = bookmarkletLinkEl.getAttribute('href');
+
+        function applyUserToken() {
+            const raw = document.getElementById('token-input').value.trim();
+            const hint = document.getElementById('token-hint');
+            if (!raw) {
+                scriptDisplayEl.textContent = scriptTemplate;
+                bookmarkletLinkEl.setAttribute('href', bookmarkletTemplate);
+                hint.className = 'token-hint';
+                hint.innerHTML = '当前模板使用占位符：<code>' + TOKEN_PLACEHOLDER + '</code>';
+                return;
+            }
+            if (!TOKEN_PATTERN.test(raw)) {
+                scriptDisplayEl.textContent = scriptTemplate;
+                bookmarkletLinkEl.setAttribute('href', bookmarkletTemplate);
+                hint.className = 'token-hint error';
+                hint.textContent = 'Token 格式无效：仅允许英文字母、数字、下划线(_)与短横线(-)，长度不超过 128 位。';
+                return;
+            }
+            scriptDisplayEl.textContent = scriptTemplate.replaceAll(TOKEN_PLACEHOLDER, raw);
+            bookmarkletLinkEl.setAttribute('href', bookmarkletTemplate.replaceAll(TOKEN_PLACEHOLDER, raw));
+            hint.className = 'token-hint ok';
+            hint.textContent = '已在本地将 Token 填入下方油猴脚本与 Bookmarklet，可直接复制或拖拽安装。';
+        }
+
+        function toggleTokenVisibility() {
+            const input = document.getElementById('token-input');
+            const btn = document.getElementById('token-vis-btn');
+            const isPassword = input.type === 'password';
+            input.type = isPassword ? 'text' : 'password';
+            btn.innerText = isPassword ? '隐藏' : '显示';
+        }
+
         function toggleCode() {
             const scriptDisplay = document.getElementById('script-display');
             const btn = document.getElementById('toggle-btn');
