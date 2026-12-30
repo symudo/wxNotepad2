@@ -33,7 +33,7 @@ Run these checks before committing or opening a pull request:
    python3 scripts/check_utf8.py
    ```
 
-2. **C++ formatting check** (strict, exits non-zero on any violation):
+2. **C++ formatting check** (strict, exits non-zero on any violation; CI runs `clang-format-18` to match `.pre-commit-config.yaml`):
 
    ```bash
    git ls-files -z '*.cpp' '*.h' | xargs -0 -r clang-format --dry-run --Werror
