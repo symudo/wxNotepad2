@@ -195,8 +195,8 @@ private:
     long long AppendNewRecordToPaths(sqlite3* db, wxString& name, int parentID, int type, int order, int stateIcon, int noteID, int trashed);
     long long AppendNewRecordToNotes(sqlite3* db, const wxString& content, int pathId, const wxString& url);
     void UpdateStateIcon(sqlite3* db, wxTreeItemId item);
-    void AddTagForNote(wxTreeItemId item, int tagID);
-    void RemoveTagForNote(wxTreeItemId item, int tagID);
+    bool AddTagForNote(wxTreeItemId item, int tagID);
+    bool RemoveTagForNote(wxTreeItemId item, int tagID);
     int AddNewTag(sqlite3* db, wxString& name);
     //获取笔记的标签
     wxString GetNoteTags(sqlite3* db, int pathID);
@@ -210,8 +210,8 @@ private:
     std::vector<int> GetRecentNotes(sqlite3* db, int type, int maxCount);
     //获取笔记时间戳,type=0为创建时间，1为修改时间,2为访问时间
     wxString GetNoteTimestamp(sqlite3* db, int noteID, int type);
-    void RemoveTagFromTags(sqlite3* db, int tagID);
-    void DeleteItemAndData(sqlite3* db, wxTreeItemId item);
+    bool RemoveTagFromTags(sqlite3* db, int tagID);
+    bool DeleteItemAndData(sqlite3* db, wxTreeItemId item, std::vector<int>& deletedIds);
     void DeleteTrashedItemWithConfirm(wxTreeItemId item);
     void RemoveTagWithConfirm(wxTreeItemId item);
     //构造文件夹路径字符串
