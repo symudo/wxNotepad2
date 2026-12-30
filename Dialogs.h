@@ -97,7 +97,7 @@ public:
 
 private:
     std::vector<QuickSwitchEntry> m_entries;
-    std::vector<QuickSwitchCandidate> m_candidates;
+    QuickSwitchMatcher::PreparedIndex m_preparedIndex;
     std::vector<size_t> m_filteredIndices;
     wxTextCtrl* m_searchCtrl = nullptr;
     QuickSwitchListBox* m_listBox = nullptr;
