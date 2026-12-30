@@ -26,6 +26,7 @@ set(SOURCE_FILES
     MyTreeCtrl.cpp
     Tray.cpp
     Dialogs.cpp
+    ExportImport.cpp
     SettingDialog.cpp 
  "MongooseServer.cpp")
 

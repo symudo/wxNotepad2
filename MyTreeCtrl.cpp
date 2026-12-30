@@ -5,9 +5,11 @@
 #include "mainFrame.h"
 #include "MyCardViewPanel.h"
 #include "MyTreeCtrl.h"
+#include "Dialogs.h"
 #include "Helper.h"
 #include "SVG_ICON.h"
 #include <commctrl.h>
+#include <functional>
 #include <memory>
 #include <wx/weakref.h>
 
@@ -2154,36 +2156,203 @@ wxString MyTreeCtrl::GetWebNoteUrl(sqlite3* db, wxTreeItemId& item){
     return url;
 }
 
-void MyTreeCtrl::ExportNode(const wxString& currentBaseDir, const wxTreeItemId& item){
-    sqlite3* db = GetMyAppInstance()->db;
-    std::vector<uint32_t> styleData;
-    wxString content = GetNoteContent(db, item, styleData);
-    auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
-    if (!itemData) return;
-    wxString safeName = SanitizeAndGetUniqueName(currentBaseDir, itemData->GetName(), false);
-    // 构建完整的文件路径
-    wxFileName fileName(currentBaseDir, safeName, _T("txt"));
-    wxString fullFilePath = fileName.GetFullPath();
-
-    //写入文件
+static bool WriteUtf8ToFile(const wxString& fullFilePath, const std::string& utf8Data){
     wxFile outFile;
     if (!outFile.Open(fullFilePath, wxFile::write)){
         _wxLogError("无法打开文件进行写入：%s", fullFilePath);
-        return;
+        return false;
     }
-    if (!content.IsEmpty()){
-        // 转换为 UTF-8 字节序列
-        wxCharBuffer utf8_buffer = content.ToUTF8();
-        const char* data = utf8_buffer.data();
-        size_t len = (data != nullptr) ? strlen(data) : 0;
-
-        if (len > 0){
-            if (outFile.Write(data, len) != len){
-                _wxLogError("文件内容写入失败：%s", fullFilePath);
-            }
+    if (!utf8Data.empty()){
+        if (outFile.Write(utf8Data.data(), utf8Data.size()) != utf8Data.size()){
+            _wxLogError("文件内容写入失败：%s", fullFilePath);
+            outFile.Close();
+            return false;
         }
     }
     outFile.Close();
+    return true;
+}
+
+static bool ReadRawUtf8File(const wxString& filePath, std::string& outUtf8){
+    outUtf8.clear();
+    wxFile file;
+    if (!file.Open(filePath, wxFile::read)){
+        return false;
+    }
+    const wxFileOffset len = file.Length();
+    if (len < 0){
+        return false;
+    }
+    if (len == 0){
+        return true;
+    }
+    outUtf8.resize(static_cast<size_t>(len));
+    if (file.Read(outUtf8.data(), static_cast<size_t>(len)) != static_cast<ssize_t>(len)){
+        outUtf8.clear();
+        return false;
+    }
+    return true;
+}
+
+wxnp::NoteData MyTreeCtrl::LoadNoteExportData(sqlite3* db, const wxTreeItemId& item){
+    wxnp::NoteData data;
+    auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
+    if (!itemData || !db){
+        return data;
+    }
+    {
+        wxScopedCharBuffer nameUtf8 = itemData->GetName().ToUTF8();
+        if (nameUtf8.data()){
+            data.title.assign(nameUtf8.data(), nameUtf8.length());
+        }
+    }
+
+    if (itemData->GetNoteID() != -1){
+        sqlite3_stmt* stmt = nullptr;
+        const char* sql = "SELECT CONTENT, STYLEDATA, URL, CREATE_TIME, MODIFY_TIME, ACCESS_TIME FROM NOTES WHERE ID = ?;";
+        if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK){
+            sqlite3_bind_int(stmt, 1, itemData->GetNoteID());
+            if (sqlite3_step(stmt) == SQLITE_ROW){
+                if (const unsigned char* col = sqlite3_column_text(stmt, 0)){
+                    data.content.assign(reinterpret_cast<const char*>(col), static_cast<size_t>(sqlite3_column_bytes(stmt, 0)));
+                }
+                const void* blobData = sqlite3_column_blob(stmt, 1);
+                int totalBytes = sqlite3_column_bytes(stmt, 1);
+                data.styleData = wxnp::DecodeStyleBlob(blobData, totalBytes);
+                if (const unsigned char* col = sqlite3_column_text(stmt, 2)){
+                    data.url.assign(reinterpret_cast<const char*>(col), static_cast<size_t>(sqlite3_column_bytes(stmt, 2)));
+                }
+                if (const unsigned char* col = sqlite3_column_text(stmt, 3)){
+                    data.created.assign(reinterpret_cast<const char*>(col), static_cast<size_t>(sqlite3_column_bytes(stmt, 3)));
+                }
+                if (const unsigned char* col = sqlite3_column_text(stmt, 4)){
+                    data.modified.assign(reinterpret_cast<const char*>(col), static_cast<size_t>(sqlite3_column_bytes(stmt, 4)));
+                }
+                if (const unsigned char* col = sqlite3_column_text(stmt, 5)){
+                    data.accessed.assign(reinterpret_cast<const char*>(col), static_cast<size_t>(sqlite3_column_bytes(stmt, 5)));
+                }
+            }
+            sqlite3_finalize(stmt);
+        }
+    }
+
+    // Load tags in deterministic order
+    sqlite3_stmt* tagStmt = nullptr;
+    const char* tagSql =
+        "SELECT T.TAG_NAME FROM PATHS_TAGS PT "
+        "JOIN TAGS T ON PT.TAG_ID = T.ID "
+        "WHERE PT.PATH_ID = ? ORDER BY T.ID;";
+    if (sqlite3_prepare_v2(db, tagSql, -1, &tagStmt, nullptr) == SQLITE_OK){
+        sqlite3_bind_int(tagStmt, 1, itemData->GetID());
+        while (sqlite3_step(tagStmt) == SQLITE_ROW){
+            if (const unsigned char* col = sqlite3_column_text(tagStmt, 0)){
+                data.tags.emplace_back(reinterpret_cast<const char*>(col), static_cast<size_t>(sqlite3_column_bytes(tagStmt, 0)));
+            }
+        }
+        sqlite3_finalize(tagStmt);
+    }
+
+    return data;
+}
+
+wxnp::ArchiveNode MyTreeCtrl::BuildArchiveNode(sqlite3* db, const wxTreeItemId& item){
+    wxnp::ArchiveNode node;
+    auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
+    if (!itemData){
+        return node;
+    }
+    wxScopedCharBuffer nameUtf8 = itemData->GetName().ToUTF8();
+    if (nameUtf8.data()){
+        node.name.assign(nameUtf8.data(), nameUtf8.length());
+    }
+    node.isFolder = itemData->IsFolder();
+    node.nodeOrder = itemData->GetNodeOrder();
+    node.stateIcon = itemData->GetStateIcon();
+
+    if (node.isFolder){
+        if (HasChildren(item)){
+            wxTreeItemIdValue cookie;
+            wxTreeItemId child = GetFirstChild(item, cookie);
+            int childOrder = 0;
+            while (child.IsOk()){
+                wxnp::ArchiveNode childNode = BuildArchiveNode(db, child);
+                childNode.nodeOrder = childOrder++;
+                node.children.push_back(std::move(childNode));
+                child = GetNextChild(item, cookie);
+            }
+        }
+    } else{
+        node.note = LoadNoteExportData(db, item);
+    }
+    return node;
+}
+
+bool MyTreeCtrl::ExportArchiveToFile(const wxString& archiveFilePath, const wxTreeItemId& item){
+    if (!item.IsOk()) return false;
+    sqlite3* db = GetMyAppInstance()->db;
+    if (!db) return false;
+
+    wxnp::ArchiveNode root = BuildArchiveNode(db, item);
+    wxDateTime nowUtc = wxDateTime::Now().ToUTC();
+    wxString nowStr = nowUtc.Format(L"%Y-%m-%d %H:%M:%S");
+    wxScopedCharBuffer nowUtf8 = nowStr.ToUTF8();
+    std::string exportedAt = nowUtf8.data() ? std::string(nowUtf8.data(), nowUtf8.length()) : std::string();
+
+    std::string json = wxnp::SerializeArchiveToJson(root, exportedAt);
+    return WriteUtf8ToFile(archiveFilePath, json);
+}
+
+bool MyTreeCtrl::ExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, wxnp::ExportFormat format, const std::string& backLinkHref, std::string* outFileNameUtf8){
+    sqlite3* db = GetMyAppInstance()->db;
+    auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
+    if (!itemData || !db) return false;
+
+    if (format == wxnp::ExportFormat::PlainText){
+        std::vector<uint32_t> styleData;
+        wxString content = GetNoteContent(db, item, styleData);
+        wxString safeName = SanitizeAndGetUniqueName(currentBaseDir, itemData->GetName(), false, L"txt");
+        wxFileName fileName(currentBaseDir, safeName, _T("txt"));
+        wxString fullFilePath = fileName.GetFullPath();
+        std::string utf8Content;
+        if (!content.IsEmpty()){
+            wxScopedCharBuffer utf8_buffer = content.ToUTF8();
+            if (utf8_buffer.data()){
+                utf8Content.assign(utf8_buffer.data(), utf8_buffer.length());
+            }
+        }
+        return WriteUtf8ToFile(fullFilePath, utf8Content);
+    }
+
+    wxnp::NoteData noteData = LoadNoteExportData(db, item);
+    if (format == wxnp::ExportFormat::Markdown){
+        wxString safeName = SanitizeAndGetUniqueName(currentBaseDir, itemData->GetName(), false, L"md");
+        wxFileName fileName(currentBaseDir, safeName, _T("md"));
+        std::string md = wxnp::ExportNoteToMarkdown(noteData);
+        return WriteUtf8ToFile(fileName.GetFullPath(), md);
+    }
+
+    if (format == wxnp::ExportFormat::Html){
+        wxString candidateName = itemData->GetName();
+        wxString safeName = SanitizeAndGetUniqueName(currentBaseDir, candidateName, false, L"html");
+        if (!backLinkHref.empty() && safeName.Lower() == L"index"){
+            safeName = SanitizeAndGetUniqueName(currentBaseDir, candidateName + L"_note", false, L"html");
+        }
+        wxFileName fileName(currentBaseDir, safeName, _T("html"));
+        std::string html = wxnp::ExportNoteToHtml(noteData, backLinkHref);
+        if (!WriteUtf8ToFile(fileName.GetFullPath(), html)){
+            return false;
+        }
+        if (outFileNameUtf8){
+            wxString fullName = safeName + L".html";
+            wxScopedCharBuffer fnUtf8 = fullName.ToUTF8();
+            if (fnUtf8.data()){
+                outFileNameUtf8->assign(fnUtf8.data(), fnUtf8.length());
+            }
+        }
+        return true;
+    }
+
+    return false;
 }
 
 void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
@@ -2573,13 +2742,18 @@ void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
         clickedItemData = static_cast<MyTreeItemData*>(GetItemData(clickedItem));
     }
 
-    // 弹出文件选择对话框 (支持多选 TXT / MD)
+    // 弹出文件选择对话框 (支持多选 TXT / MD / HTML / 无损归档)
     wxFileDialog openFileDialog(
         this,
-        L"选择要导入的笔记文件",
+        L"选择要导入的笔记或归档文件",
         wxEmptyString,
         wxEmptyString,
-        L"文本与 Markdown 文件 (*.txt;*.md)|*.txt;*.md|TXT 文件 (*.txt)|*.txt|Markdown 文件 (*.md)|*.md|所有文件 (*.*)|*.*",
+        L"所有支持格式 (*.txt;*.md;*.html;*.htm;*.wxnp.json)|*.txt;*.md;*.html;*.htm;*.wxnp.json|"
+        L"纯文本 (*.txt)|*.txt|"
+        L"Markdown (*.md)|*.md|"
+        L"HTML 网页 (*.html;*.htm)|*.html;*.htm|"
+        L"无损归档 (*.wxnp.json)|*.wxnp.json|"
+        L"所有文件 (*.*)|*.*",
         wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE
     );
 
@@ -2590,45 +2764,64 @@ void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
     openFileDialog.GetPaths(paths);
     sqlite3* db = GetMyAppInstance()->db;
     Freeze();
-    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+    bool txStarted = (sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr) == SQLITE_OK);
     // 遍历并导入每个文件
-    bool allSuccess = true;
-    std::vector<int> createdIds;
+    bool allSuccess = txStarted;
+    ImportRollbackState rollback;
+    wxString errorMsg;
+    if (!txStarted){
+        errorMsg = L"无法开启数据库事务。";
+    }
     for (const wxString& path : paths){
-        if (!ImportSingleNote(clickedItem, path, &createdIds)){
+        if (!allSuccess) break;
+        if (!ImportSingleNote(clickedItem, path, &rollback, &errorMsg)){
             allSuccess = false; // 标记失败
             break;
         }
     }
     if (allSuccess && sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK){
+        Thaw();
+        Expand(clickedItem);
+        PostEventToCardViewPanel(clickedItem);
     } else{
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        SetEvtHandlerEnabled(false);
-        for (auto it = createdIds.rbegin(); it != createdIds.rend(); ++it){
-            auto itemIt = m_idToItem.find(*it);
-            if (itemIt != m_idToItem.end() && itemIt->second.IsOk()){
-                Delete(itemIt->second);
-            }
-            m_idToItem.erase(*it);
-            m_idToData.erase(*it);
+        if (txStarted){
+            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
         }
-        SetEvtHandlerEnabled(true);
+        RollbackImportedItems(rollback);
+        Thaw();
         _wxLogMessage(L"导入中断，已回滚更改。");
+        if (errorMsg.IsEmpty()){
+            errorMsg = L"导入过程中发生错误，所有更改已回滚。";
+        }
+        wxMessageBox(errorMsg, L"导入失败", wxOK | wxICON_ERROR, this);
     }
-    Thaw();
-    Expand(clickedItem);
-    PostEventToCardViewPanel(clickedItem);
 }
 
 void MyTreeCtrl::OnExportItem(wxCommandEvent& event){
     auto item = GetSelection();
     auto type = GetTreeItemType(item);
     if (type != FolderItemID && type != FolderRootID && type != WebCollectionItemID && type != WebCollectionRootID)return;
-    wxDirDialog dirDialog(this, L"导出");
-    if (dirDialog.ShowModal() != wxID_OK) return;
+    auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
+    if (!itemData) return;
 
-    wxString base_dir = dirDialog.GetPath();
-    RecursiveExportNode(base_dir, item);
+    ExportDialog dlg(this, itemData->GetName(), itemData->IsFolder());
+    if (dlg.ShowModal() != wxID_OK) return;
+
+    wxnp::ExportFormat format = dlg.GetFormat();
+    wxString outputPath = dlg.GetOutputPath();
+    bool ok = false;
+    if (format == wxnp::ExportFormat::JsonArchive){
+        ok = ExportArchiveToFile(outputPath, item);
+    } else{
+        if (!wxFileName::DirExists(outputPath)){
+            wxFileName::Mkdir(outputPath, 0777, wxPATH_MKDIR_FULL);
+        }
+        ok = RecursiveExportNode(outputPath, item, format);
+    }
+
+    if (!ok){
+        wxMessageBox(L"导出过程中发生错误，请检查目标路径是否可写。", L"导出失败", wxOK | wxICON_ERROR, this);
+    }
 }
 
 void MyTreeCtrl::OnImportFolder(wxCommandEvent& event){
@@ -2814,46 +3007,108 @@ void MyTreeCtrl::OnChangeIconColor(wxCommandEvent& event){
     SetItemImage(item, GetIconIndex(itemData->GetStateIcon()));
     UpdateStateIcon(db, item);
 }
-void MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item){
-    if (!item.IsOk()) return;
+bool MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, wxnp::ExportFormat format, wxnp::HtmlIndexEntry* outIndexEntry, const std::string& parentIndexHref){
+    if (!item.IsOk()) return false;
 
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
-    if (!itemData) return;
+    if (!itemData) return false;
 
-    // A. 文件夹处理（重点修改）
+    // A. 文件夹处理
     if (itemData->IsFolder()){
-
-        // **1. 获取唯一的文件夹名称**
         wxString uniqueDirName = SanitizeAndGetUniqueName(
             currentBaseDir,
             itemData->GetName(),
-            true // 目标是文件夹
+            true
         );
 
-        // 2. 构建当前节点的完整绝对路径
         wxFileName current_path_obj(currentBaseDir, wxEmptyString);
-        current_path_obj.AppendDir(uniqueDirName); // 使用唯一名称作为目录
+        current_path_obj.AppendDir(uniqueDirName);
         wxString current_full_path = current_path_obj.GetFullPath();
 
-        // 3. 创建目录
         if (!wxFileName::DirExists(current_full_path)){
-            wxFileName::Mkdir(current_full_path, 0777, wxPATH_MKDIR_FULL);
+            if (!wxFileName::Mkdir(current_full_path, 0777, wxPATH_MKDIR_FULL)){
+                return false;
+            }
         }
 
-        // 4. 遍历子节点并递归调用
+        std::string dirNameUtf8;
+        {
+            wxScopedCharBuffer buf = uniqueDirName.ToUTF8();
+            if (buf.data()) dirNameUtf8.assign(buf.data(), buf.length());
+        }
+        std::string folderTitleUtf8;
+        {
+            wxScopedCharBuffer buf = itemData->GetName().ToUTF8();
+            if (buf.data()) folderTitleUtf8.assign(buf.data(), buf.length());
+        }
+
+        std::vector<wxnp::HtmlIndexEntry> childIndexEntries;
+        bool allOk = true;
         if (HasChildren(item)){
             wxTreeItemIdValue cookie;
             wxTreeItemId child = GetFirstChild(item, cookie);
             while (child.IsOk()){
-                // 递归调用，将当前创建的唯一路径作为子节点的 BaseDir
-                RecursiveExportNode(current_full_path, child);
+                wxnp::HtmlIndexEntry childEntry;
+                bool childOk = RecursiveExportNode(
+                    current_full_path,
+                    child,
+                    format,
+                    format == wxnp::ExportFormat::Html ? &childEntry : nullptr,
+                    format == wxnp::ExportFormat::Html ? "../index.html" : ""
+                );
+                if (!childOk){
+                    allOk = false;
+                } else if (format == wxnp::ExportFormat::Html && !childEntry.relativeHref.empty()){
+                    childIndexEntries.push_back(std::move(childEntry));
+                }
                 child = GetNextChild(item, cookie);
             }
         }
+
+        if (format == wxnp::ExportFormat::Html){
+            std::string indexHtml = wxnp::ExportFolderIndexToHtml(folderTitleUtf8, childIndexEntries, parentIndexHref);
+            wxFileName indexFile(current_full_path, L"index.html");
+            if (!WriteUtf8ToFile(indexFile.GetFullPath(), indexHtml)){
+                allOk = false;
+            }
+            if (outIndexEntry){
+                outIndexEntry->title = folderTitleUtf8;
+                outIndexEntry->isFolder = true;
+                std::string encodedDir = wxnp::UrlEncodePathSegment(dirNameUtf8);
+                outIndexEntry->relativeHref = encodedDir + "/index.html";
+                // Prefix nested children hrefs for parent-level tree view
+                std::function<void(std::vector<wxnp::HtmlIndexEntry>&, const std::string&)> prefixHrefs =
+                    [&](std::vector<wxnp::HtmlIndexEntry>& list, const std::string& prefix){
+                        for (auto& e : list){
+                            e.relativeHref = prefix + "/" + e.relativeHref;
+                            prefixHrefs(e.children, prefix);
+                        }
+                    };
+                outIndexEntry->children = childIndexEntries;
+                prefixHrefs(outIndexEntry->children, encodedDir);
+            }
+        }
+        return allOk;
     }
-    // B. 笔记处理（将路径拼接交给 ExportNodeContent）
+    // B. 笔记处理
     else{
-        ExportNode(currentBaseDir, item);
+        std::string exportedFileUtf8;
+        bool ok = ExportNode(
+            currentBaseDir,
+            item,
+            format,
+            (format == wxnp::ExportFormat::Html && outIndexEntry != nullptr) ? "index.html" : "",
+            format == wxnp::ExportFormat::Html ? &exportedFileUtf8 : nullptr
+        );
+        if (ok && format == wxnp::ExportFormat::Html && outIndexEntry != nullptr){
+            wxScopedCharBuffer titleBuf = itemData->GetName().ToUTF8();
+            if (titleBuf.data()){
+                outIndexEntry->title.assign(titleBuf.data(), titleBuf.length());
+            }
+            outIndexEntry->isFolder = false;
+            outIndexEntry->relativeHref = wxnp::UrlEncodePathSegment(exportedFileUtf8);
+        }
+        return ok;
     }
 }
 
@@ -2926,63 +3181,288 @@ inline static wxString ReadFileContentWithEncoding(const wxString& filePath, boo
     return content;
 }
 
-bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& filepath, std::vector<int>* createdIds){
-    if (!root.IsOk()) return false;
-    auto rootData = static_cast<MyTreeItemData*>(GetItemData(root));
-    if (!rootData) return false;
+void MyTreeCtrl::RollbackImportedItems(const ImportRollbackState& rollback){
+    SetEvtHandlerEnabled(false);
+    for (auto it = rollback.createdPathIds.rbegin(); it != rollback.createdPathIds.rend(); ++it){
+        auto itemIt = m_idToItem.find(*it);
+        if (itemIt != m_idToItem.end() && itemIt->second.IsOk()){
+            Delete(itemIt->second);
+        }
+        m_idToItem.erase(*it);
+        m_idToData.erase(*it);
+    }
+    for (auto it = rollback.createdTags.rbegin(); it != rollback.createdTags.rend(); ++it){
+        if (it->second.IsOk()){
+            Delete(it->second);
+        }
+        m_TagsList.erase(it->first);
+    }
+    SetEvtHandlerEnabled(true);
+}
 
-    bool readOk = false;
-    wxString noteString = ReadFileContentWithEncoding(filepath, readOk);
-    if (!readOk){
-        _wxLogError(L"无法读取要导入的文件：%s", filepath);
+bool MyTreeCtrl::InsertImportedNote(const wxTreeItemId& parentItem, const wxnp::NoteData& note, int stateIcon, int order, ImportRollbackState* rollback, wxString& outError){
+    if (!parentItem.IsOk()){
+        outError = L"导入目标父节点无效。";
+        return false;
+    }
+    auto parentData = static_cast<MyTreeItemData*>(GetItemData(parentItem));
+    if (!parentData){
+        outError = L"导入目标父节点数据无效。";
+        return false;
+    }
+    sqlite3* db = GetMyAppInstance()->db;
+    if (!db){
+        outError = L"数据库连接不可用。";
+        return false;
+    }
+
+    wxString name = wxString::FromUTF8(note.title.c_str(), note.title.size());
+    if (name.IsEmpty()){
+        name = L"未命名";
+    }
+    int parentID = parentData->GetID();
+    int effectiveIcon = (stateIcon >= 0) ? stateIcon : TreeIcon::ICON_NOTE;
+
+    auto newItemID = AppendNewRecordToPaths(db, name, parentID, 0, order, effectiveIcon, -1, 0);
+    if (newItemID == -1){
+        outError = wxString::Format(L"无法在数据库 PATHS 中创建笔记：%s", name);
+        return false;
+    }
+
+    // Insert into NOTES with CONTENT, STYLEDATA, URL, and optional timestamps
+    sqlite3_stmt* noteStmt = nullptr;
+    const char* noteSql =
+        "INSERT INTO NOTES (PATH_ID, CONTENT, STYLEDATA, URL, CREATE_TIME, MODIFY_TIME, ACCESS_TIME) "
+        "VALUES (?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP));";
+    if (sqlite3_prepare_v2(db, noteSql, -1, &noteStmt, nullptr) != SQLITE_OK){
+        outError = wxString::Format(L"数据库准备插入 NOTES 失败：%s", wxString::FromUTF8(sqlite3_errmsg(db)));
+        return false;
+    }
+
+    std::vector<unsigned char> styleBlob = wxnp::EncodeStyleBlobV2(note.styleData);
+    sqlite3_bind_int(noteStmt, 1, static_cast<int>(newItemID));
+    sqlite3_bind_text(noteStmt, 2, note.content.c_str(), static_cast<int>(note.content.size()), SQLITE_TRANSIENT);
+    if (styleBlob.empty()){
+        sqlite3_bind_null(noteStmt, 3);
+    } else{
+        sqlite3_bind_blob(noteStmt, 3, styleBlob.data(), static_cast<int>(styleBlob.size()), SQLITE_TRANSIENT);
+    }
+    sqlite3_bind_text(noteStmt, 4, note.url.c_str(), static_cast<int>(note.url.size()), SQLITE_TRANSIENT);
+    auto bindOptTs = [&](int idx, const std::string& ts){
+        if (ts.empty()){
+            sqlite3_bind_null(noteStmt, idx);
+        } else{
+            sqlite3_bind_text(noteStmt, idx, ts.c_str(), static_cast<int>(ts.size()), SQLITE_TRANSIENT);
+        }
+    };
+    bindOptTs(5, note.created);
+    bindOptTs(6, note.modified);
+    bindOptTs(7, note.accessed);
+
+    int rc = sqlite3_step(noteStmt);
+    sqlite3_finalize(noteStmt);
+    if (rc != SQLITE_DONE){
+        outError = wxString::Format(L"数据库写入笔记内容失败：%s", wxString::FromUTF8(sqlite3_errmsg(db)));
+        return false;
+    }
+    long long noteID = sqlite3_last_insert_rowid(db);
+
+    // Update PATHS.NOTE_ID
+    sqlite3_stmt* updStmt = nullptr;
+    const char* updSql = "UPDATE PATHS SET NOTE_ID = ? WHERE ID = ?;";
+    rc = sqlite3_prepare_v2(db, updSql, -1, &updStmt, nullptr);
+    if (rc == SQLITE_OK){
+        sqlite3_bind_int(updStmt, 1, static_cast<int>(noteID));
+        sqlite3_bind_int(updStmt, 2, static_cast<int>(newItemID));
+        rc = sqlite3_step(updStmt);
+        sqlite3_finalize(updStmt);
+    }
+    if (rc != SQLITE_DONE){
+        outError = wxString::Format(L"更新 PATHS.NOTE_ID 失败：%s", wxString::FromUTF8(sqlite3_errmsg(db)));
+        return false;
+    }
+
+    // Attach tags
+    for (const std::string& tagUtf8 : note.tags){
+        wxString tagName = wxString::FromUTF8(tagUtf8.c_str(), tagUtf8.size()).Trim(true).Trim(false);
+        if (tagName.IsEmpty()) continue;
+        int tagID = CheckTagExits(tagName);
+        if (tagID == -1){
+            tagID = AddNewTag(db, tagName);
+            if (tagID <= 0){
+                outError = wxString::Format(L"创建标签失败：%s", tagName);
+                return false;
+            }
+            m_TagsList[tagID] = tagName;
+            wxTreeItemId tagTreeItem;
+            if (m_idToItem.count(TagsRootID) && m_idToItem[TagsRootID].IsOk()){
+                auto tagOrder = GetChildrenCount(m_idToItem[TagsRootID], false);
+                MyTreeItemData* newTagData = new MyTreeItemData(tagID, TagsRootID, tagName, tagOrder, TreeIcon::ICON_TAG, -1, false, false, false);
+                tagTreeItem = AppendItem(m_idToItem[TagsRootID], tagName, TreeIcon::ICON_TAG, -1, newTagData);
+            }
+            if (rollback){
+                rollback->createdTags.emplace_back(tagID, tagTreeItem);
+            }
+        }
+        sqlite3_stmt* linkStmt = nullptr;
+        const char* linkSql = "INSERT OR IGNORE INTO PATHS_TAGS (PATH_ID, TAG_ID) VALUES (?, ?);";
+        if (sqlite3_prepare_v2(db, linkSql, -1, &linkStmt, nullptr) != SQLITE_OK){
+            outError = wxString::Format(L"关联标签失败：%s", wxString::FromUTF8(sqlite3_errmsg(db)));
+            return false;
+        }
+        sqlite3_bind_int(linkStmt, 1, static_cast<int>(newItemID));
+        sqlite3_bind_int(linkStmt, 2, tagID);
+        rc = sqlite3_step(linkStmt);
+        sqlite3_finalize(linkStmt);
+        if (rc != SQLITE_DONE){
+            outError = wxString::Format(L"写入笔记标签关联失败：%s", wxString::FromUTF8(sqlite3_errmsg(db)));
+            return false;
+        }
+    }
+
+    auto noteData = new MyTreeItemData(static_cast<int>(newItemID), parentID, name, order, effectiveIcon, static_cast<int>(noteID), false, false, false);
+    auto noteItem = AppendItem(parentItem, name, GetIconIndex(effectiveIcon), -1, noteData);
+    if (!noteItem.IsOk()){
+        delete noteData;
+        outError = wxString::Format(L"无法创建树节点：%s", name);
+        return false;
+    }
+    m_idToItem[static_cast<int>(newItemID)] = noteItem;
+    m_idToData[static_cast<int>(newItemID)] = noteData;
+    if (rollback){
+        rollback->createdPathIds.push_back(static_cast<int>(newItemID));
+    }
+    return true;
+}
+
+bool MyTreeCtrl::ImportArchiveNodeRecursive(const wxTreeItemId& parentItem, const wxnp::ArchiveNode& node, int order, ImportRollbackState* rollback, wxString& outError){
+    if (!node.isFolder){
+        return InsertImportedNote(parentItem, node.note, node.stateIcon, order, rollback, outError);
+    }
+
+    auto parentData = static_cast<MyTreeItemData*>(GetItemData(parentItem));
+    if (!parentData){
+        outError = L"导入归档目标父节点无效。";
+        return false;
+    }
+    sqlite3* db = GetMyAppInstance()->db;
+    wxString folderName = wxString::FromUTF8(node.name.c_str(), node.name.size());
+    if (folderName.IsEmpty()){
+        folderName = L"未命名文件夹";
+    }
+    int effectiveIcon = (node.stateIcon > 0) ? node.stateIcon : TreeIcon::ICON_DEFAULT_FOLDER;
+    auto newFolderID = AppendNewRecordToPaths(db, folderName, parentData->GetID(), 1, order, effectiveIcon, -1, 0);
+    if (newFolderID == -1){
+        outError = wxString::Format(L"无法在数据库中创建归档文件夹：%s", folderName);
+        return false;
+    }
+    auto folderData = new MyTreeItemData(static_cast<int>(newFolderID), parentData->GetID(), folderName, order, effectiveIcon, -1, true, false, false);
+    auto folderItem = AppendItem(parentItem, folderName, GetIconIndex(effectiveIcon), -1, folderData);
+    if (!folderItem.IsOk()){
+        delete folderData;
+        outError = wxString::Format(L"无法创建归档文件夹树节点：%s", folderName);
+        return false;
+    }
+    m_idToItem[static_cast<int>(newFolderID)] = folderItem;
+    m_idToData[static_cast<int>(newFolderID)] = folderData;
+    if (rollback){
+        rollback->createdPathIds.push_back(static_cast<int>(newFolderID));
+    }
+
+    // Preserve archived child order
+    std::vector<size_t> indices(node.children.size());
+    for (size_t i = 0; i < indices.size(); ++i) indices[i] = i;
+    std::stable_sort(indices.begin(), indices.end(), [&](size_t a, size_t b){
+        return node.children[a].nodeOrder < node.children[b].nodeOrder;
+    });
+
+    int childOrder = 0;
+    for (size_t idx : indices){
+        if (!ImportArchiveNodeRecursive(folderItem, node.children[idx], childOrder++, rollback, outError)){
+            return false;
+        }
+    }
+    return true;
+}
+
+bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& filepath, ImportRollbackState* rollback, wxString* outError){
+    auto setErr = [&](const wxString& msg){
+        if (outError) *outError = msg;
+        _wxLogError("%s", msg);
+    };
+    if (!root.IsOk()){
+        setErr(L"导入目标节点无效。");
+        return false;
+    }
+    auto rootData = static_cast<MyTreeItemData*>(GetItemData(root));
+    if (!rootData){
+        setErr(L"导入目标节点数据无效。");
         return false;
     }
 
     int order = GetChildrenCount(root, false);
-    int parentID = rootData->GetID();
     wxFileName file{ filepath };
-    auto name = file.GetName();
-    if (name.IsEmpty()){
-        name = file.GetFullName();
-    }
-    sqlite3* db = GetMyAppInstance()->db;
-
-    auto newItemID = AppendNewRecordToPaths(db, name, parentID, TreeIcon::ICON_NOTE, order, TreeIcon::ICON_NOTE, -1);
-    if (newItemID == -1){
-        _wxLogError(L"无法在数据库PATHS中创建新笔记。");
-        return false;
-    }
-    auto noteID = AppendNewRecordToNotes(db, noteString, newItemID);
-    if (noteID == -1){
-        _wxLogError(L"无法在数据库NOTES中创建新笔记。");
-        return false;
-    }
-    // 更新PATHS表中的NOTE_ID字段
-    sqlite3_stmt* stmt = nullptr;
-    const char* sql = "UPDATE PATHS SET NOTE_ID = ? WHERE ID = ?;";
-    int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-    if (rc == SQLITE_OK){
-        sqlite3_bind_int(stmt, 1, noteID);
-        sqlite3_bind_int(stmt, 2, newItemID);
-        rc = sqlite3_step(stmt);
-        sqlite3_finalize(stmt); // 确保只在这里释放
-    }
-    if (rc != SQLITE_DONE){
-        _wxLogError("SQL error updating NOTE_ID: %s", sqlite3_errmsg(db));
-        return false;
+    wxString lowerPath = filepath.Lower();
+    wxString ext = file.GetExt().Lower();
+    wxString fallbackName = file.GetName();
+    if (fallbackName.IsEmpty()){
+        fallbackName = file.GetFullName();
     }
 
-    auto noteData = new MyTreeItemData(newItemID, parentID, name, order, TreeIcon::ICON_NOTE, noteID, false, false, false);
-    auto noteItem = AppendItem(root, name, TreeIcon::ICON_NOTE, -1, noteData);
-    if (!noteItem.IsOk()){
-        _wxLogError(L"无法创建树节点。");
-        delete noteData;
+    // 1. Lossless JSON Subtree Archive (.wxnp.json)
+    if (lowerPath.EndsWith(L".wxnp.json")){
+        std::string rawJson;
+        if (!ReadRawUtf8File(filepath, rawJson)){
+            setErr(wxString::Format(L"无法读取归档文件：%s", filepath));
+            return false;
+        }
+        wxnp::ArchiveNode archiveRoot;
+        std::string parseErr;
+        if (!wxnp::DeserializeArchiveFromJson(rawJson, archiveRoot, parseErr)){
+            setErr(wxString::Format(L"归档文件解析失败（%s）：%s", file.GetFullName(), wxString::FromUTF8(parseErr)));
+            return false;
+        }
+        wxString err;
+        if (!ImportArchiveNodeRecursive(root, archiveRoot, order, rollback, err)){
+            setErr(err);
+            return false;
+        }
+        return true;
+    }
+
+    // 2. Text / Markdown / HTML note
+    bool readOk = false;
+    wxString noteString = ReadFileContentWithEncoding(filepath, readOk);
+    if (!readOk){
+        setErr(wxString::Format(L"无法读取要导入的文件：%s", filepath));
         return false;
     }
-    m_idToItem[newItemID] = noteItem;
-    m_idToData[newItemID] = noteData;
-    if (createdIds){
-        createdIds->push_back(static_cast<int>(newItemID));
+
+    std::string rawUtf8;
+    {
+        wxScopedCharBuffer buf = noteString.ToUTF8();
+        if (buf.data()) rawUtf8.assign(buf.data(), buf.length());
+    }
+    std::string fallbackTitleUtf8;
+    {
+        wxScopedCharBuffer buf = fallbackName.ToUTF8();
+        if (buf.data()) fallbackTitleUtf8.assign(buf.data(), buf.length());
+    }
+
+    wxnp::NoteData noteData;
+    if (ext == L"md"){
+        noteData = wxnp::ImportNoteFromMarkdown(rawUtf8, fallbackTitleUtf8);
+    } else if (ext == L"html" || ext == L"htm"){
+        noteData = wxnp::ImportNoteFromHtml(rawUtf8, fallbackTitleUtf8);
+    } else{
+        noteData.title = fallbackTitleUtf8;
+        noteData.content = rawUtf8;
+    }
+
+    wxString err;
+    if (!InsertImportedNote(root, noteData, TreeIcon::ICON_NOTE, order, rollback, err)){
+        setErr(err);
+        return false;
     }
     return true;
 }
@@ -3009,13 +3489,19 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
 
     sqlite3* db = GetMyAppInstance()->db;
     Freeze();
-    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
-    bool shouldRollback = false;
-    std::vector<int> createdIds;
+    bool txStarted = (sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr) == SQLITE_OK);
+    bool shouldRollback = !txStarted;
+    ImportRollbackState rollback;
+    wxString errorMsg;
+    if (!txStarted){
+        errorMsg = L"无法开启数据库事务。";
+    }
     for (auto& currentPath : Paths){
+        if (shouldRollback) break;
         int parentIndex = currentPath.depth - 1;
         if (parentIndex < 0 || parentIndex >= static_cast<int>(folderIndex.size())){
             shouldRollback = true;
+            errorMsg = L"目录层级计算异常，已取消导入。";
             break;
         }
         auto parentID = folderIndex[parentIndex];
@@ -3027,6 +3513,7 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
             auto newItemID = AppendNewRecordToPaths(db, name, parentID, TreeIcon::ICON_DEFAULT_FOLDER, order, TreeIcon::ICON_DEFAULT_FOLDER, -1);
             if (newItemID == -1){
                 shouldRollback = true;
+                errorMsg = wxString::Format(L"无法在数据库中创建文件夹：%s", name);
                 _wxLogError(L"无法在数据库中创建新文件夹。");
                 break;
             }
@@ -3035,13 +3522,14 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
             if (!folderItem.IsOk()){
                 _wxLogError(L"无法创建树节点。");
                 shouldRollback = true;
+                errorMsg = wxString::Format(L"无法创建文件夹树节点：%s", name);
                 delete folderData;
                 break;
             }
 
             m_idToItem[newItemID] = folderItem;
             m_idToData[newItemID] = folderData;
-            createdIds.push_back(static_cast<int>(newItemID));
+            rollback.createdPathIds.push_back(static_cast<int>(newItemID));
             folderIndex[currentPath.depth] = newItemID;
         } else{
             wxString pathAfterCorrection = currentPath.fullpath;
@@ -3052,25 +3540,24 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
 
             wxString fullFilePath = baseDirWithSep + pathAfterCorrection;
 
-            if (!ImportSingleNote(parentItem, fullFilePath, &createdIds)){
+            if (!ImportSingleNote(parentItem, fullFilePath, &rollback, &errorMsg)){
                 shouldRollback = true;
                 break;
             }
         }
     }
     if (shouldRollback || sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK){
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        SetEvtHandlerEnabled(false);
-        for (auto it = createdIds.rbegin(); it != createdIds.rend(); ++it){
-            auto itemIt = m_idToItem.find(*it);
-            if (itemIt != m_idToItem.end() && itemIt->second.IsOk()){
-                Delete(itemIt->second);
-            }
-            m_idToItem.erase(*it);
-            m_idToData.erase(*it);
+        if (txStarted){
+            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
         }
-        SetEvtHandlerEnabled(true);
+        RollbackImportedItems(rollback);
+        Thaw();
         _wxLogMessage(L"导入文件夹中断，已回滚更改。");
+        if (errorMsg.IsEmpty()){
+            errorMsg = L"导入文件夹过程中发生错误，所有更改已回滚。";
+        }
+        wxMessageBox(errorMsg, L"导入失败", wxOK | wxICON_ERROR, this);
+        return;
     }
     Thaw();
     Expand(root);

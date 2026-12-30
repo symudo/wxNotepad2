@@ -445,7 +445,7 @@ inline wxString SanitizeName(wxString str) {
     return result;
 }
 
-inline wxString SanitizeAndGetUniqueName(const wxString& basePath, const wxString& originalName, bool isFolder) {
+inline wxString SanitizeAndGetUniqueName(const wxString& basePath, const wxString& originalName, bool isFolder, const wxString& extension = "txt") {
     // 1. 清理文件名中的控制字符与 Windows 非法字符：\ / : * ? " < > |
     wxString cleanedName;
     cleanedName.reserve(originalName.length());
@@ -497,15 +497,18 @@ inline wxString SanitizeAndGetUniqueName(const wxString& basePath, const wxStrin
     int counter = 1;
     bool exists = true;
 
-    // 假设导出文件后缀名为 ".txt"
     while (exists) {
         // 构建完整的待检查路径
-        // 注意：wxFileName 构造函数可以处理目录和文件名
-        wxFileName checkFile(basePath, finalName, isFolder ? "" : "txt");
+        wxString checkFullPath;
         if (isFolder) {
-            exists = wxFileName::DirExists(checkFile.GetFullPath()) || wxFileName::FileExists(checkFile.GetFullPath());
+            wxFileName checkDir(basePath, finalName);
+            checkFullPath = checkDir.GetFullPath();
+            exists = wxFileName::DirExists(checkFullPath) || wxFileName::FileExists(checkFullPath);
         } else {
-            exists = wxFileName::FileExists(checkFile.GetFullPath()) || wxFileName::DirExists(checkFile.GetFullPath());
+            wxString fileNameWithExt = extension.IsEmpty() ? finalName : (finalName + L"." + extension);
+            wxFileName checkFile(basePath, fileNameWithExt);
+            checkFullPath = checkFile.GetFullPath();
+            exists = wxFileName::FileExists(checkFullPath) || wxFileName::DirExists(checkFullPath);
         }
 
         if (exists) {
@@ -558,6 +561,9 @@ inline std::set<PathInfo> GetTextFilesAndDirs(const wxString& path, int& maxDept
     wxArrayString allFiles;
     dir.GetAllFiles(path, &allFiles, "*.txt", wxDIR_DEFAULT);
     dir.GetAllFiles(path, &allFiles, "*.md", wxDIR_DEFAULT);
+    dir.GetAllFiles(path, &allFiles, "*.html", wxDIR_DEFAULT);
+    dir.GetAllFiles(path, &allFiles, "*.htm", wxDIR_DEFAULT);
+    dir.GetAllFiles(path, &allFiles, "*.wxnp.json", wxDIR_DEFAULT);
 
     for (const wxString& fullFilePath : allFiles) {
         wxFileName file(fullFilePath);

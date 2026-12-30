@@ -6,6 +6,7 @@
 #include <unordered_set>
 #include <vector>
 #include "wx/fdrepdlg.h"
+#include "ExportImport.h"
 
 struct sqlite3;
 class MainFrame;
@@ -208,9 +209,20 @@ private:
     wxString GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<uint32_t>& styleData);
     wxString GetWebNoteUrl(sqlite3* db, wxTreeItemId& item);
 
-    void ExportNode(const wxString& path, const wxTreeItemId& item);
-    void RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item);
-    bool ImportSingleNote(const wxTreeItemId& root, const wxString& filepath, std::vector<int>* createdIds = nullptr);
+    struct ImportRollbackState {
+        std::vector<int> createdPathIds;
+        std::vector<std::pair<int, wxTreeItemId>> createdTags;
+    };
+
+    wxnp::NoteData LoadNoteExportData(sqlite3* db, const wxTreeItemId& item);
+    wxnp::ArchiveNode BuildArchiveNode(sqlite3* db, const wxTreeItemId& item);
+    bool ExportNode(const wxString& path, const wxTreeItemId& item, wxnp::ExportFormat format = wxnp::ExportFormat::PlainText, const std::string& backLinkHref = "", std::string* outFileNameUtf8 = nullptr);
+    bool RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, wxnp::ExportFormat format = wxnp::ExportFormat::PlainText, wxnp::HtmlIndexEntry* outIndexEntry = nullptr, const std::string& parentIndexHref = "");
+    bool ExportArchiveToFile(const wxString& archiveFilePath, const wxTreeItemId& item);
+    bool InsertImportedNote(const wxTreeItemId& parentItem, const wxnp::NoteData& note, int stateIcon, int order, ImportRollbackState* rollback, wxString& outError);
+    bool ImportArchiveNodeRecursive(const wxTreeItemId& parentItem, const wxnp::ArchiveNode& node, int order, ImportRollbackState* rollback, wxString& outError);
+    void RollbackImportedItems(const ImportRollbackState& rollback);
+    bool ImportSingleNote(const wxTreeItemId& root, const wxString& filepath, ImportRollbackState* rollback = nullptr, wxString* outError = nullptr);
     void RecursiveImportFolder(const wxTreeItemId& parentTreeItem, const wxString& currentFolderPath);
     //递归复制节点，并处理data，不涉及数据库
     wxTreeItemId CopyItemRecursivelyAndMoveData(const wxTreeItemId& itemToCopy, const wxTreeItemId& targetParent, std::unordered_map<int, wxTreeItemId>& mapToUpdate);
