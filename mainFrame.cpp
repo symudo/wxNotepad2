@@ -935,6 +935,8 @@ void MainFrame::InitBind() {
     //工具栏控件事件
     if (m_Choice) {
         m_Choice->Bind(wxEVT_ENTER_WINDOW, &MainFrame::OnFocusChoice, this);
+        m_Choice->Bind(wxEVT_SET_FOCUS, &MainFrame::OnChoiceSetFocus, this);
+        m_Choice->Bind(wxEVT_LEFT_DOWN, &MainFrame::OnFocusChoice, this);
         m_Choice->Bind(wxEVT_CHOICE, &MainFrame::OnOutlineSelect, this);
     }
     Bind(wxEVT_TOOL, &MainFrame::OnToolbarStyleButtonClicked, this, TOOLBAR_SET_STYLE);
@@ -1523,19 +1525,30 @@ void MainFrame::OnCharHook(wxKeyEvent& event) {
     event.Skip();
 }
 
-void MainFrame::OnFocusChoice(wxMouseEvent& event) {
-    if (!m_Choice)return;
-    _wxLogMessage(L"OnMouseEnterChoice");
-    if (!m_outlineNeedUpdate)return;
+void MainFrame::RefreshOutlineChoice() {
+    if (!m_Choice) return;
+    if (!m_outlineNeedUpdate) return;
     m_Choice->Clear();
-    if (m_simplebook->GetSelection() != ID_ScintillaPage) {
+    if (!m_simplebook || m_simplebook->GetSelection() != ID_ScintillaPage) {
         m_outlineList.clear();
         return;
     }
+    if (!m_scintilla) return;
     m_scintilla->GetOutlineStyle(m_outlineList);
     for (const auto& item : m_outlineList) {
         m_Choice->Append(item.text, reinterpret_cast<void*>(static_cast<intptr_t>(item.position)));
     }
+}
+
+void MainFrame::OnFocusChoice(wxMouseEvent& event) {
+    _wxLogMessage(L"OnMouseEnterChoice");
+    RefreshOutlineChoice();
+    event.Skip();
+}
+
+void MainFrame::OnChoiceSetFocus(wxFocusEvent& event) {
+    RefreshOutlineChoice();
+    event.Skip();
 }
 
 void MainFrame::OnOutlineSelect(wxCommandEvent& event) {
@@ -1665,6 +1678,10 @@ void MainFrame::ApplyTheme(bool isDark, bool isStartup) {
         m_statusBar->SetBackgroundColour(isDark ? ThemeColours::DarkBgSecondary : ThemeColours::LightBgSecondary);
         m_statusBar->SetForegroundColour(isDark ? ThemeColours::DarkTextPrimary : ThemeColours::LightTextPrimary);
         m_statusBar->Refresh();
+    }
+
+    if (m_stylePopup) {
+        m_stylePopup->ApplyTheme(isDark);
     }
 
     // 8. 顶层窗口刷新（启动期尚处于隐藏状态，由 ShowPreRendered 统一绘制首帧）
@@ -2096,7 +2113,7 @@ void MainFrame::OnShowNoteContent(wxTreeEvent& event) {
         }
     }
     m_outlineNeedUpdate = true;
-    if (m_Choice)m_Choice->Clear();
+    RefreshOutlineChoice();
     //m_scintilla->SetFocus();
     delete styleData;
     event.Skip();
@@ -2256,44 +2273,121 @@ void MainFrame::OnCheckUpdateResponse(wxWebRequestEvent& evt) {
     }
 }
 
+wxBitmapBundle FontStylePanel::BuildStyleBundle(int index, bool isDark) const {
+    const char* tileBg = isDark ? "#252526" : "#ffffff";
+    std::string svg;
+    switch (index) {
+    case 0:
+        svg = ChangeSVGColor(icon_font_style_default, "#ffffff", tileBg);
+        if (isDark) svg = ChangeSVGColor(svg.c_str(), "#000000", "#e0e0e0");
+        break;
+    case 1:
+        svg = ChangeSVGColor(icon_font_style_bold, "#ffffff", tileBg);
+        if (isDark) svg = ChangeSVGColor(svg.c_str(), "#1f1f1f", "#e0e0e0");
+        break;
+    case 2:
+        svg = ChangeSVGColor(icon_font_style_italic, "#ffffff", tileBg);
+        if (isDark) svg = ChangeSVGColor(svg.c_str(), "#c0c0c0", "#a0a0a0");
+        break;
+    case 3:
+        svg = ChangeSVGColor(icon_font_style_default, "#ffffff", tileBg);
+        svg = ChangeSVGColor(svg.c_str(), "#000000", isDark ? "#ff5555" : "#ff0000");
+        break;
+    case 4:
+        svg = ChangeSVGColor(icon_font_style_default, "#ffffff", tileBg);
+        svg = ChangeSVGColor(svg.c_str(), "#000000", isDark ? "#5ca4ff" : "#0000ff");
+        break;
+    case 5:
+        svg = ChangeSVGColor(icon_font_style_default, "#ffffff", "#ffff00");
+        break;
+    case 6:
+        svg = ChangeSVGColor(icon_font_style_default, "#ffffff", "#ff00ff");
+        break;
+    case 7:
+        svg = ChangeSVGColor(icon_font_style_default, "#ffffff", "#00ffff");
+        break;
+    case 8:
+        svg = ChangeSVGColor(icon_font_style_title, "#ffffff", tileBg);
+        if (isDark) svg = ChangeSVGColor(svg.c_str(), "#1f1f1f", "#e0e0e0");
+        break;
+    case 9:
+        svg = ChangeSVGColor(icon_font_style_level1, "#ffffff", tileBg);
+        if (isDark) svg = ChangeSVGColor(svg.c_str(), "#1f1f1f", "#e0e0e0");
+        break;
+    case 10:
+        svg = ChangeSVGColor(icon_font_style_level2, "#ffffff", tileBg);
+        if (isDark) svg = ChangeSVGColor(svg.c_str(), "#1f1f1f", "#e0e0e0");
+        break;
+    default:
+        svg = ChangeSVGColor(icon_font_style_default, "#ffffff", tileBg);
+        break;
+    }
+    return wxBitmapBundle::FromSVG(svg.c_str(), m_svgSize);
+}
+
+void FontStylePanel::ApplyTheme(bool isDark, bool updateBitmaps) {
+    wxColour panelBg = isDark ? ThemeColours::DarkBgSecondary : ThemeColours::LightBgSecondary;
+    wxColour btnFg = isDark ? ThemeColours::DarkTextPrimary : ThemeColours::LightTextPrimary;
+    const wchar_t* themeName = isDark ? L"DarkMode_Explorer" : L"Explorer";
+
+    SetBackgroundColour(panelBg);
+    if (HWND hwndPopup = (HWND)GetHWND()) {
+        ::SetWindowTheme(hwndPopup, themeName, NULL);
+        ::SendMessageW(hwndPopup, WM_THEMECHANGED, 0, 0);
+    }
+
+    if (m_mainPanel) {
+        if (HWND hwndPanel = (HWND)m_mainPanel->GetHWND()) {
+            ::SetWindowTheme(hwndPanel, themeName, NULL);
+            ::SendMessageW(hwndPanel, WM_THEMECHANGED, 0, 0);
+        }
+        m_mainPanel->SetBackgroundColour(panelBg);
+        m_mainPanel->SetForegroundColour(btnFg);
+    }
+
+    for (int i = 0; i < 11; i++) {
+        if (!m_buttons[i]) continue;
+        if (updateBitmaps) {
+            m_buttons[i]->SetBitmap(BuildStyleBundle(i, isDark));
+        }
+        if (HWND hwndBtn = (HWND)m_buttons[i]->GetHWND()) {
+            ::SetWindowTheme(hwndBtn, themeName, NULL);
+            ::SendMessageW(hwndBtn, WM_THEMECHANGED, 0, 0);
+        }
+        m_buttons[i]->SetBackgroundColour(panelBg);
+        m_buttons[i]->SetForegroundColour(btnFg);
+        m_buttons[i]->Refresh();
+    }
+
+    if (m_mainPanel) {
+        m_mainPanel->Refresh();
+    }
+    Refresh();
+}
+
 FontStylePanel::FontStylePanel(MainFrame* parent, wxSize size) :wxPopupTransientWindow((wxWindow*)parent), m_parent(parent), iconSize(size) {
     bool isDark = GetMyAppInstance()->GetDarkMode();
-    wxPanel* mainPanel = new wxPanel(this);
-    if (isDark) {
-        mainPanel->SetBackgroundColour(ThemeColours::DarkBgSecondary);
-    }
+    m_mainPanel = new wxPanel(this);
     wxGridSizer* sizer = new wxGridSizer(3, 4, 2, 2);
     wxConfigBase* config = wxConfigBase::Get();
     auto ToolbariconSize = config->ReadLong("Toolbar/IconSize", 32);
     if (ToolbariconSize < 16 || ToolbariconSize>256)ToolbariconSize = 32;
-    wxSize svgSize = wxSize(ToolbariconSize, ToolbariconSize);
-
-    char buff[1024];
-    wxBitmapBundle bundle[11];
-    bundle[0] = wxBitmapBundle::FromSVG(icon_font_style_default, svgSize);
-    bundle[1] = wxBitmapBundle::FromSVG(icon_font_style_bold, svgSize);
-    bundle[2] = wxBitmapBundle::FromSVG(icon_font_style_italic, svgSize);
-    bundle[3] = wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_font_style_default, "ff0000", 119), svgSize);
-    bundle[4] = wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_font_style_default, "0000ff", 119), svgSize);
-    bundle[5] = wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_font_style_default, "ffff00", 96), svgSize);
-    bundle[6] = wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_font_style_default, "ff00ff", 96), svgSize);
-    bundle[7] = wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_font_style_default, "00ffff", 96), svgSize);
-    bundle[8] = wxBitmapBundle::FromSVG(icon_font_style_bold, svgSize);
-    bundle[9] = wxBitmapBundle::FromSVG(icon_font_style_bold, svgSize);
-    bundle[10] = wxBitmapBundle::FromSVG(icon_font_style_bold, svgSize);
+    m_svgSize = wxSize(ToolbariconSize, ToolbariconSize);
 
     wxString toolTips[11] = { L"清除格式",L"粗体",L"不醒目标记",L"红色",L"蓝色",L"黄色背景",L"洋红色背景",L"浅蓝色背景",L"标题",L"大纲级别一",L"大纲级别二" };
 
     for (int i = 0; i < 11; i++) {
-        wxBitmapButton* btn = new wxBitmapButton(mainPanel, MainFrame::MENU_SET_STYLE_DEFAULT + i,
-            bundle[i], wxDefaultPosition, iconSize);
-        btn->SetToolTip(toolTips[i]);
-        sizer->Add(btn, 0, wxALL, 1);
+        m_buttons[i] = new wxBitmapButton(m_mainPanel, MainFrame::MENU_SET_STYLE_DEFAULT + i,
+            BuildStyleBundle(i, isDark), wxDefaultPosition, iconSize);
+        m_buttons[i]->SetToolTip(toolTips[i]);
+        sizer->Add(m_buttons[i], 0, wxALL, 1);
     }
 
-    mainPanel->SetSizer(sizer);
-    sizer->Fit(mainPanel);
-    SetClientSize(mainPanel->GetSize());
+    ApplyTheme(isDark, false);
+
+    m_mainPanel->SetSizer(sizer);
+    sizer->Fit(m_mainPanel);
+    SetClientSize(m_mainPanel->GetSize());
     Bind(wxEVT_BUTTON, [this](wxCommandEvent& event) {
         if (m_parent) {
             event.SetEventType(wxEVT_MENU);

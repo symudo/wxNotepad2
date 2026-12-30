@@ -277,7 +277,9 @@ private:
     void OnSearchAndReplace(wxCommandEvent& event);
     void OnFindSql(wxCommandEvent& event);
     void OnCharHook(wxKeyEvent& event);
+    void RefreshOutlineChoice();
     void OnFocusChoice(wxMouseEvent& event);
+    void OnChoiceSetFocus(wxFocusEvent& event);
     void OnOutlineSelect(wxCommandEvent& event);
     void OnSysColorChange2(wxSysColourChangedEvent& event);//解决黑暗模式时主题切换时toolbar恢复白色背景的bug
     void OnHttpRequest(wxThreadEvent& event);
@@ -287,9 +289,14 @@ private:
 class FontStylePanel : public wxPopupTransientWindow {
 public:
     FontStylePanel(MainFrame* parent, wxSize size);
+    void ApplyTheme(bool isDark, bool updateBitmaps = true);
 private:
+    wxBitmapBundle BuildStyleBundle(int index, bool isDark) const;
     wxSize iconSize;
+    wxSize m_svgSize;
     MainFrame* m_parent;
+    wxPanel* m_mainPanel = nullptr;
+    wxBitmapButton* m_buttons[11] = { nullptr };
 };
 #endif 
 
