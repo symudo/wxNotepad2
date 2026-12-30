@@ -6,6 +6,7 @@
 #include "MyCardViewPanel.h"
 #include "MyTreeCtrl.h"
 #include "Helper.h"
+#include "NoteExportHelper.h"
 #include "SVG_ICON.h"
 #include <commctrl.h>
 #include <memory>
@@ -2206,33 +2207,37 @@ wxString MyTreeCtrl::GetWebNoteUrl(sqlite3* db, wxTreeItemId& item){
     return url;
 }
 
-void MyTreeCtrl::ExportNode(const wxString& currentBaseDir, const wxTreeItemId& item){
-    sqlite3* db = GetMyAppInstance()->db;
-    std::vector<uint32_t> styleData;
-    wxString content = GetNoteContent(db, item, styleData);
+void MyTreeCtrl::ExportNode(
+    const wxString& currentBaseDir,
+    const wxTreeItemId& item,
+    NoteExportSession& session,
+    std::unordered_set<std::wstring>& usedNames)
+{
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
     if (!itemData) return;
-    wxString safeName = SanitizeAndGetUniqueName(currentBaseDir, itemData->GetName(), false);
+
+    std::string errMsg;
+    auto contentView = session.FetchNoteContent(itemData->GetNoteID(), &errMsg);
+    if (contentView.Status() == NoteExportSession::FetchStatus::BindFailed){
+        _wxLogError("SQL bind failed: %s", errMsg.c_str());
+    } else if (contentView.Status() == NoteExportSession::FetchStatus::QueryFailed){
+        _wxLogError("No note content found or query failed: %s", errMsg.c_str());
+    }
+
+    wxString safeName = SanitizeAndGetUniqueName(currentBaseDir, itemData->GetName(), false, usedNames);
     // 构建完整的文件路径
     wxFileName fileName(currentBaseDir, safeName, _T("txt"));
     wxString fullFilePath = fileName.GetFullPath();
 
-    //写入文件
+    // 写入文件
     wxFile outFile;
     if (!outFile.Open(fullFilePath, wxFile::write)){
         _wxLogError("无法打开文件进行写入：%s", fullFilePath);
         return;
     }
-    if (!content.IsEmpty()){
-        // 转换为 UTF-8 字节序列
-        wxCharBuffer utf8_buffer = content.ToUTF8();
-        const char* data = utf8_buffer.data();
-        size_t len = (data != nullptr) ? strlen(data) : 0;
-
-        if (len > 0){
-            if (outFile.Write(data, len) != len){
-                _wxLogError("文件内容写入失败：%s", fullFilePath);
-            }
+    if (contentView.Data() != nullptr && contentView.Size() > 0){
+        if (outFile.Write(contentView.Data(), contentView.Size()) != contentView.Size()){
+            _wxLogError("文件内容写入失败：%s", fullFilePath);
         }
     }
     outFile.Close();
@@ -2799,18 +2804,45 @@ void MyTreeCtrl::OnChangeIconColor(wxCommandEvent& event){
 }
 void MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item){
     if (!item.IsOk()) return;
+    sqlite3* db = GetMyAppInstance()->db;
+    if (!db) return;
+
+    NoteExportSession session;
+    std::string errMsg;
+    const auto initStatus = session.Begin(db, &errMsg);
+    if (initStatus == NoteExportSession::InitStatus::BeginTransactionFailed){
+        _wxLogError("SQL begin error: %s", errMsg.c_str());
+        return;
+    }
+    if (initStatus == NoteExportSession::InitStatus::PrepareFailed){
+        _wxLogError("SQL prepare failed: %s", errMsg.c_str());
+        return;
+    }
+
+    std::unordered_set<std::wstring> rootUsedNames;
+    RecursiveExportNode(currentBaseDir, item, session, rootUsedNames);
+}
+
+void MyTreeCtrl::RecursiveExportNode(
+    const wxString& currentBaseDir,
+    const wxTreeItemId& item,
+    NoteExportSession& session,
+    std::unordered_set<std::wstring>& usedNames)
+{
+    if (!item.IsOk()) return;
 
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
     if (!itemData) return;
 
-    // A. 文件夹处理（重点修改）
+    // A. 文件夹处理
     if (itemData->IsFolder()){
 
-        // **1. 获取唯一的文件夹名称**
+        // 1. 获取唯一的文件夹名称
         wxString uniqueDirName = SanitizeAndGetUniqueName(
             currentBaseDir,
             itemData->GetName(),
-            true // 目标是文件夹
+            true, // 目标是文件夹
+            usedNames
         );
 
         // 2. 构建当前节点的完整绝对路径
@@ -2825,18 +2857,19 @@ void MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTre
 
         // 4. 遍历子节点并递归调用
         if (HasChildren(item)){
+            std::unordered_set<std::wstring> childUsedNames;
             wxTreeItemIdValue cookie;
             wxTreeItemId child = GetFirstChild(item, cookie);
             while (child.IsOk()){
                 // 递归调用，将当前创建的唯一路径作为子节点的 BaseDir
-                RecursiveExportNode(current_full_path, child);
+                RecursiveExportNode(current_full_path, child, session, childUsedNames);
                 child = GetNextChild(item, cookie);
             }
         }
     }
-    // B. 笔记处理（将路径拼接交给 ExportNodeContent）
+    // B. 笔记处理
     else{
-        ExportNode(currentBaseDir, item);
+        ExportNode(currentBaseDir, item, session, usedNames);
     }
 }
 
