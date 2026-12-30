@@ -2,6 +2,7 @@
   "dependencies": [
     "oniguruma",
     "wxwidgets",
+    "md4c",
     "tinyexpr",
     "picojson",
     "mongoose",

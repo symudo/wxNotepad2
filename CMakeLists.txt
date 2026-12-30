@@ -10,7 +10,8 @@ set(CMAKE_C_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(wxWidgets_USE_STATIC ON)
-find_package(wxWidgets CONFIG REQUIRED COMPONENTS core base stc adv net)
+find_package(wxWidgets CONFIG REQUIRED COMPONENTS core base stc adv net html webview)
+find_package(md4c CONFIG REQUIRED)
 find_package(oniguruma CONFIG REQUIRED)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 find_package(unofficial-tinyexpr CONFIG REQUIRED)
@@ -26,7 +27,9 @@ set(SOURCE_FILES
     MyTreeCtrl.cpp
     Tray.cpp
     Dialogs.cpp
-    SettingDialog.cpp 
+    SettingDialog.cpp
+    MarkdownRenderer.cpp
+    MarkdownPreviewPane.cpp
  "MongooseServer.cpp")
 
 set(RESOURCE_FILES
@@ -35,6 +38,7 @@ set(RESOURCE_FILES
    )
 add_executable(wxNotepad2 ${SOURCE_FILES} ${RESOURCE_FILES} )
 target_precompile_headers(wxNotepad2 PRIVATE  "pch.h")
+set_source_files_properties(MarkdownRenderer.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 target_include_directories(wxNotepad2 PRIVATE ${PICOJSON_INCLUDE_DIRS})
 
 if(WIN32)
@@ -44,7 +48,8 @@ if(WIN32)
 endif()
 
 target_link_libraries(wxNotepad2 PRIVATE
-    wx::core wx::base wx::stc wx::adv wx::net
+    wx::core wx::base wx::stc wx::adv wx::net wx::html wx::webview
+    md4c::md4c-html
     oniguruma::onig
     unofficial::sqlite3::sqlite3
     unofficial::tinyexpr::tinyexpr

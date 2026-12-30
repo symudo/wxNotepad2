@@ -82,6 +82,10 @@ public:
     void ChangeEditorFont(const wxFont& rawFont);
     void UpdateLineNumberMarginWidth(bool force = false);
     void ApplyTheme(bool isDark);
+    void SetMarkdownMode(bool enable);
+    bool IsMarkdownMode() const { return m_markdownMode; }
+    bool HasCustomStyle() const { return m_hasCustomStyle; }
+    void ApplyMarkdownStyles(bool isDark);
 
     void SetPreviewPicLength(int length) { m_imagePreview->m_maxsize = length; }
     enum STYLE_TYPE {
@@ -126,7 +130,9 @@ private:
     bool m_hasCustomFolding = false;
     bool m_isInitializing = true;
     bool m_hasCustomStyle = false;
+    bool m_markdownMode = false;
     bool m_updateUiBound = false;
+    std::vector<uint32_t> m_savedManualStyles;
     int m_lastLineDigits = 0;
     wxTimer* m_updatingTimer;
     //int m_currentType = 0;

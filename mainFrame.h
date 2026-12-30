@@ -18,6 +18,7 @@ class MyTrayIcon;
 class TagDialog;
 class FontStylePanel;
 class FindReplaceBar;
+class MarkdownPreviewPane;
 class wxWebRequestEvent;
 //class MyStatBar;
 struct OutlineItem {
@@ -145,6 +146,13 @@ public:
         MENU_SET_STYLE_LEVEL1,
         MENU_SET_STYLE_LEVEL2,
 
+        // 视图 / Markdown 预览
+        MENU_MD_MODE,
+        MENU_VIEW_SOURCE,
+        MENU_VIEW_SPLIT,
+        MENU_VIEW_READING,
+        MENU_VIEW_CYCLE_PREVIEW,
+
         //笔记、文件夹、标签
         MENU_RENAME_ITEM,
         //MENU_PROPERTIES,
@@ -202,6 +210,13 @@ public:
         ID_ScintillaPage,
     };
 
+    enum class MarkdownViewMode {
+        SourceOnly = 0,
+        SplitPreview = 1,
+        ReadingView = 2,
+    };
+
+    void OnEditorContentDebounced();
     void ApplyTheme(bool isDark, bool isStartup = false);
     void ApplyToolBarTheme(bool isDark);
     void UpdateToolBarIcons();
@@ -211,6 +226,11 @@ private:
     wxSplitterWindow* m_splitter;
     wxSimplebook* m_simplebook;
     wxPanel* m_editorPage = nullptr;
+    wxSplitterWindow* m_editorSplitter = nullptr;
+    MarkdownPreviewPane* m_previewPane = nullptr;
+    MarkdownViewMode m_viewMode = MarkdownViewMode::SourceOnly;
+    int m_savedPreviewSashPos = 0;
+    std::unordered_map<int, bool> m_noteMarkdownOverride;
     FindReplaceBar* m_findBar = nullptr;
     MyTrayIcon* m_trayIcon = nullptr;
     wxArrayString* m_ClipboardBlackList = nullptr;
@@ -270,6 +290,7 @@ private:
     void OnCheckUpdateResponse(wxWebRequestEvent& evt);
 
     void OnUpdateEditorMenu(wxUpdateUIEvent& event);//编辑器菜单
+    void OnUpdateViewMenu(wxUpdateUIEvent& event);//视图与Markdown预览菜单
     void OnUpdateQuickSwitchMenu(wxUpdateUIEvent& event);//特殊：快速切换菜单
     void OnUpdateItemMenu(wxUpdateUIEvent& event);//未分类的菜单项
     void OnUpdateBoolMenu(wxUpdateUIEvent& event);//由bool值确定的，且其他方法会更改bool值的
@@ -282,6 +303,11 @@ private:
     void OnSysColorChange2(wxSysColourChangedEvent& event);//解决黑暗模式时主题切换时toolbar恢复白色背景的bug
     void OnHttpRequest(wxThreadEvent& event);
     void OnRepairEncoding(wxCommandEvent& event);
+    void SetMarkdownViewMode(MarkdownViewMode mode);
+    void CycleMarkdownViewMode();
+    void ToggleMarkdownMode();
+    void RefreshMarkdownPreview(bool forceRender = false);
+    void UpdatePreviewToolbarState();
 };
 
 class FontStylePanel : public wxPopupTransientWindow {

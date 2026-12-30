@@ -10,6 +10,8 @@
 #include "SettingDialog.h"
 #include "Helper.h"
 #include "SVG_ICON.h"
+#include "MarkdownPreviewPane.h"
+#include "MarkdownRenderer.h"
 #include <picojson/picojson.h>
 #include "MongooseServer.h"
 #include "resource.h"
@@ -567,6 +569,16 @@ void MainFrame::CreatMenuBar() {
     navMenu->AppendSeparator();
     navMenu->Append(MENU_EMPTY_RECYCLE_BIN, L"清空回收站(&M)");
 
+    // 视图菜单
+    wxMenu* viewMenu = new wxMenu;
+    viewMenu->Append(MENU_MD_MODE, L"Markdown 语法高亮(&M)", L"为当前笔记启用或关闭 Markdown 语法高亮", wxITEM_CHECK);
+    viewMenu->AppendSeparator();
+    viewMenu->Append(MENU_VIEW_SOURCE, L"源码模式(&S)", L"仅显示源码编辑器", wxITEM_RADIO);
+    viewMenu->Append(MENU_VIEW_SPLIT, L"分屏预览(&P)", L"左右分屏同时显示源码和渲染预览", wxITEM_RADIO);
+    viewMenu->Append(MENU_VIEW_READING, L"阅读视图(&R)", L"全宽显示渲染后的 Markdown 文档", wxITEM_RADIO);
+    viewMenu->AppendSeparator();
+    viewMenu->Append(MENU_VIEW_CYCLE_PREVIEW, L"切换预览模式(&E)\tCtrl-E", L"在源码、分屏预览和阅读视图间循环切换");
+
     // 选项菜单
     wxMenu* toolsMenu = new wxMenu;
     toolsMenu->Append(MENU_AUTO_LINEBREAK, L"自动换行(&A)", "", wxITEM_CHECK)->Check(m_autoLineBreak);
@@ -599,6 +611,7 @@ void MainFrame::CreatMenuBar() {
     menuBar->Append(fileMenu, L"文件(&F)");
     menuBar->Append(editMenu, L"编辑(&E)");
     menuBar->Append(navMenu, L"导航(&N)");
+    menuBar->Append(viewMenu, L"视图(&V)");
     menuBar->Append(toolsMenu, L"设置(&S)");
     menuBar->Append(helpMenu, L"帮助(&H)");
 
@@ -652,6 +665,11 @@ void MainFrame::CreateMyToolBar() {
     toolBar->AddTool(MENU_COPY_ALL, L"复制全文", bundle, L"一键复制当前笔记全文 (Ctrl+Shift+C)");
     bundle = wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_replace_paste, color, 73), Size_i);
     toolBar->AddTool(MENU_REPLACE_PASTE, L"覆盖粘贴", bundle, L"清空当前笔记并替换为剪贴板内容 (Ctrl+Shift+V)");
+    toolBar->AddSeparator();
+    bundle = wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_split_preview, color, 73), Size_i);
+    toolBar->AddTool(MENU_VIEW_SPLIT, L"分屏预览", bundle, L"切换 Markdown 分屏预览 (Ctrl+E 循环视图)", wxITEM_CHECK);
+    bundle = wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_reading_view, color, 73), Size_i);
+    toolBar->AddTool(MENU_VIEW_READING, L"阅读视图", bundle, L"切换 Markdown 阅读视图 (Ctrl+E 循环视图)", wxITEM_CHECK);
 
 
     bool hideNavbar = config->ReadBool("Toolbar/HideNavbar", false);
@@ -890,12 +908,20 @@ void MainFrame::InitUI() {
     // 右侧：Simplebook
     m_simplebook = new wxSimplebook(m_splitter, ID_Notebook);
     m_editorPage = new wxPanel(m_simplebook, wxID_ANY);
-    m_scintilla = new MySTC(m_editorPage, this, ID_Scintilla);
+    m_editorSplitter = new wxSplitterWindow(m_editorPage, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE);
+    m_editorSplitter->SetMinimumPaneSize(FromDIP(120));
+    m_editorSplitter->SetSashGravity(0.5);
+
+    m_scintilla = new MySTC(m_editorSplitter, this, ID_Scintilla);
+    m_previewPane = new MarkdownPreviewPane(m_editorSplitter, wxID_ANY);
+    m_previewPane->Hide();
+    m_editorSplitter->Initialize(m_scintilla);
+
     m_findBar = new FindReplaceBar(m_editorPage, m_scintilla);
     m_findBar->Hide();
     wxBoxSizer* editorSizer = new wxBoxSizer(wxVERTICAL);
     editorSizer->Add(m_findBar, 0, wxEXPAND);
-    editorSizer->Add(m_scintilla, 1, wxEXPAND);
+    editorSizer->Add(m_editorSplitter, 1, wxEXPAND);
     m_editorPage->SetSizer(editorSizer);
 
     m_cardViewPanel = new MyCardViewPanel(m_simplebook, ID_CardViewPanel);
@@ -1017,6 +1043,25 @@ void MainFrame::InitBind() {
     Bind(wxEVT_MENU, [this](wxCommandEvent& event) {if (m_showRecent) { m_tree->OnHideRecent(event); } else { m_tree->OnShowRecent(event); }}, MENU_SHOW_RECENT);
     Bind(wxEVT_MENU, &MyTreeCtrl::OnEmptyRecycleBin, m_tree, MENU_EMPTY_RECYCLE_BIN);
 
+    // 视图 / Markdown 预览菜单
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { ToggleMarkdownMode(); }, MENU_MD_MODE);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { SetMarkdownViewMode(MarkdownViewMode::SourceOnly); }, MENU_VIEW_SOURCE);
+    Bind(wxEVT_MENU, [this](wxCommandEvent& event) {
+        if (m_viewMode == MarkdownViewMode::SplitPreview && !event.IsChecked()) {
+            SetMarkdownViewMode(MarkdownViewMode::SourceOnly);
+        } else {
+            SetMarkdownViewMode(MarkdownViewMode::SplitPreview);
+        }
+    }, MENU_VIEW_SPLIT);
+    Bind(wxEVT_MENU, [this](wxCommandEvent& event) {
+        if (m_viewMode == MarkdownViewMode::ReadingView && !event.IsChecked()) {
+            SetMarkdownViewMode(MarkdownViewMode::SourceOnly);
+        } else {
+            SetMarkdownViewMode(MarkdownViewMode::ReadingView);
+        }
+    }, MENU_VIEW_READING);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { CycleMarkdownViewMode(); }, MENU_VIEW_CYCLE_PREVIEW);
+
     //工具菜单
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {SetWindowStyleFlag(GetWindowStyleFlag() ^ wxSTAY_ON_TOP); m_PinToTop = !m_PinToTop; }, MENU_ALWAYS_TOP);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->SetWrapMode(2 * !m_autoLineBreak); m_autoLineBreak = !m_autoLineBreak; }, MENU_AUTO_LINEBREAK);
@@ -1046,6 +1091,7 @@ void MainFrame::InitBind() {
     //UpdateUI事件
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateQuickSwitchMenu, this, MENU_QUICK_SWITCH_BASE, MENU_ASSIGN_HOTKEY_BASE + 50);
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEditorMenu, this, MENU_UNDO, MENU_SET_STYLE_LEVEL2);//仅笔记节点（不包括回收站的），编辑菜单和sci显示设置
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateViewMenu, this, MENU_MD_MODE, MENU_VIEW_CYCLE_PREVIEW);
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateItemMenu, this, MENU_RENAME_ITEM, MENU_EXPORT_ITEM);//笔记和文件夹（不包括回收站的）
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateBoolMenu, this, MENU_SHOW_TAGS, MENU_TOGGLE_TREE);
     //快捷键
@@ -1389,8 +1435,34 @@ void MainFrame::OnUpdateEditorMenu(wxUpdateUIEvent& event) {
     } else if (id == MENU_APPEND_CLIPBOARD) {
         event.Enable(true);
         event.Check(m_EnableClipboardToSTC);
+    } else if (id >= MENU_SET_STYLE && id <= MENU_SET_STYLE_LEVEL2) {
+        event.Enable(!m_scintilla->IsMarkdownMode());
     } else {
         event.Enable(true);
+    }
+}
+
+void MainFrame::OnUpdateViewMenu(wxUpdateUIEvent& event) {
+    bool isScintillaPage = (m_simplebook && m_scintilla && m_simplebook->GetSelection() == ID_ScintillaPage);
+    event.Enable(isScintillaPage);
+    if (!isScintillaPage) {
+        return;
+    }
+    switch (event.GetId()) {
+    case MENU_MD_MODE:
+        event.Check(m_scintilla->IsMarkdownMode());
+        break;
+    case MENU_VIEW_SOURCE:
+        event.Check(m_viewMode == MarkdownViewMode::SourceOnly);
+        break;
+    case MENU_VIEW_SPLIT:
+        event.Check(m_viewMode == MarkdownViewMode::SplitPreview);
+        break;
+    case MENU_VIEW_READING:
+        event.Check(m_viewMode == MarkdownViewMode::ReadingView);
+        break;
+    default:
+        break;
     }
 }
 
@@ -1520,6 +1592,12 @@ void MainFrame::OnCharHook(wxKeyEvent& event) {
         m_findBar->CloseBar();
         return;
     }
+    if (event.ControlDown() && !event.AltDown() && !event.ShiftDown() && (key == 'E' || key == 'e')) {
+        if (m_simplebook && m_simplebook->GetSelection() == ID_ScintillaPage) {
+            CycleMarkdownViewMode();
+            return;
+        }
+    }
     event.Skip();
 }
 
@@ -1546,7 +1624,9 @@ void MainFrame::OnOutlineSelect(wxCommandEvent& event) {
     void* clientData = m_Choice->GetClientData(selection);
     int position = static_cast<int>(reinterpret_cast<intptr_t>(clientData));
     m_scintilla->GotoPos(position);
-    m_scintilla->SetFocus();
+    if (m_viewMode != MarkdownViewMode::ReadingView) {
+        m_scintilla->SetFocus();
+    }
 }
 
 void MainFrame::OnSysColorChange2(wxSysColourChangedEvent& event) {
@@ -1606,6 +1686,8 @@ void MainFrame::UpdateToolBarIcons() {
     toolBar->SetToolNormalBitmap(MENU_ALWAYS_TOP, wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_pin, color, 73), Size_i));
     toolBar->SetToolNormalBitmap(MENU_SEARCH_REPLACE, wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_search, color, 73), Size_i));
     toolBar->SetToolNormalBitmap(MENU_FIND_SQL, wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_database_search, color, 73), Size_i));
+    toolBar->SetToolNormalBitmap(MENU_VIEW_SPLIT, wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_split_preview, color, 73), Size_i));
+    toolBar->SetToolNormalBitmap(MENU_VIEW_READING, wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_reading_view, color, 73), Size_i));
 
     ApplyToolBarTheme(GetMyAppInstance()->GetDarkMode());
     toolBar->Realize();
@@ -1638,11 +1720,18 @@ void MainFrame::ApplyTheme(bool isDark, bool isStartup) {
         m_editorPage->SetBackgroundColour(isDark ? ThemeColours::DarkBgBase : ThemeColours::LightBgBase);
         m_editorPage->Refresh();
     }
+    if (m_editorSplitter) {
+        m_editorSplitter->SetBackgroundColour(isDark ? ThemeColours::DarkBgSecondary : ThemeColours::LightBgSecondary);
+        m_editorSplitter->Refresh();
+    }
     if (m_findBar) {
         m_findBar->ApplyTheme(isDark);
     }
     if (m_scintilla && !isStartup) {
         m_scintilla->ApplyTheme(isDark);
+    }
+    if (m_previewPane && !isStartup) {
+        m_previewPane->ApplyTheme(isDark);
     }
 
     // 5. 卡片视图刷新（启动时不空载光栅化卡片图标）
@@ -2078,6 +2167,7 @@ void MainFrame::OnShowNoteContent(wxTreeEvent& event) {
     wxString content = event.GetString();
     int i = event.GetInt();
     auto styleData = static_cast<std::vector<uint32_t>*>(event.GetClientData());
+    const bool hasManualStyles = (styleData && !styleData->empty());
     ResetAutoSaveSession();
     if (styleData) {
         m_scintilla->LoadContent(content, i, *styleData);
@@ -2085,6 +2175,7 @@ void MainFrame::OnShowNoteContent(wxTreeEvent& event) {
         std::vector<uint32_t> emptyStyles;
         m_scintilla->LoadContent(content, i, emptyStyles);
     }
+    wxString noteName;
     wxTreeItemId item = event.GetItem();
     if (item.IsOk() && m_tree) {
         int type = m_tree->GetTreeItemType(item);
@@ -2092,14 +2183,162 @@ void MainFrame::OnShowNoteContent(wxTreeEvent& event) {
         if (itemData && !itemData->IsFolder() && itemData->GetNoteID() != -1 &&
             (type == MyTreeCtrl::FolderItemID || type == MyTreeCtrl::WebCollectionItemID)) {
             m_currentNoteID = itemData->GetNoteID();
+            noteName = itemData->GetName();
             TouchNoteAccessTime(m_currentNoteID);
+        } else {
+            noteName = m_tree->GetItemText(item);
         }
     }
+
+    bool enableMarkdown = false;
+    auto overrideIt = (m_currentNoteID != -1) ? m_noteMarkdownOverride.find(m_currentNoteID) : m_noteMarkdownOverride.end();
+    if (overrideIt != m_noteMarkdownOverride.end()) {
+        enableMarkdown = overrideIt->second;
+    } else if (!hasManualStyles) {
+        wxScopedCharBuffer nameUtf8Buf = noteName.ToUTF8();
+        std::string nameUtf8(nameUtf8Buf.data() ? nameUtf8Buf.data() : "", nameUtf8Buf.length());
+        wxScopedCharBuffer contentUtf8Buf = content.ToUTF8();
+        std::string contentUtf8(contentUtf8Buf.data() ? contentUtf8Buf.data() : "", contentUtf8Buf.length());
+        enableMarkdown = MarkdownRenderer::IsMarkdownFileName(nameUtf8) ||
+                         MarkdownRenderer::LooksLikeMarkdown(contentUtf8);
+    }
+    m_scintilla->SetMarkdownMode(enableMarkdown);
+
     m_outlineNeedUpdate = true;
     if (m_Choice)m_Choice->Clear();
+    if (m_viewMode != MarkdownViewMode::SourceOnly) {
+        RefreshMarkdownPreview(true);
+    }
     //m_scintilla->SetFocus();
     delete styleData;
     event.Skip();
+}
+
+void MainFrame::OnEditorContentDebounced() {
+    if (m_exiting || IsBeingDeleted()) return;
+    if (m_viewMode != MarkdownViewMode::SourceOnly) {
+        RefreshMarkdownPreview(false);
+    }
+}
+
+void MainFrame::RefreshMarkdownPreview(bool forceRender) {
+    if (!m_previewPane || !m_scintilla) return;
+    m_previewPane->SetMarkdownContent(m_scintilla->GetText(), forceRender);
+}
+
+void MainFrame::UpdatePreviewToolbarState() {
+    if (wxToolBar* tb = GetToolBar()) {
+        tb->ToggleTool(MENU_VIEW_SPLIT, m_viewMode == MarkdownViewMode::SplitPreview);
+        tb->ToggleTool(MENU_VIEW_READING, m_viewMode == MarkdownViewMode::ReadingView);
+    }
+}
+
+void MainFrame::ToggleMarkdownMode() {
+    if (!m_scintilla) return;
+    bool nextState = !m_scintilla->IsMarkdownMode();
+    m_scintilla->SetMarkdownMode(nextState);
+    if (m_currentNoteID != -1) {
+        m_noteMarkdownOverride[m_currentNoteID] = nextState;
+    }
+    if (m_Choice) {
+        m_Choice->Clear();
+    }
+    m_outlineNeedUpdate = true;
+    SetStatusText(nextState ? L"已启用 Markdown 语法高亮" : L"已关闭 Markdown 语法高亮", 0);
+}
+
+void MainFrame::SetMarkdownViewMode(MarkdownViewMode mode) {
+    if (!m_editorSplitter || !m_scintilla || !m_previewPane) return;
+
+    if (m_editorSplitter->IsSplit()) {
+        int currentSash = m_editorSplitter->GetSashPosition();
+        if (currentSash >= FromDIP(120)) {
+            m_savedPreviewSashPos = currentSash;
+        }
+    }
+
+    m_viewMode = mode;
+
+    // Preserve legacy manual styles: only auto-enable Markdown highlighting when no manual STYLE_TYPE data exists.
+    if (mode != MarkdownViewMode::SourceOnly && !m_scintilla->IsMarkdownMode() && !m_scintilla->HasCustomStyle()) {
+        m_scintilla->SetMarkdownMode(true);
+    }
+
+    m_editorPage->Freeze();
+    switch (mode) {
+    case MarkdownViewMode::SourceOnly:
+        if (m_editorSplitter->IsSplit()) {
+            m_editorSplitter->Unsplit(m_previewPane);
+        }
+        if (m_editorSplitter->GetWindow1() != m_scintilla) {
+            m_previewPane->Hide();
+            m_scintilla->Show();
+            m_editorSplitter->Initialize(m_scintilla);
+        }
+        break;
+    case MarkdownViewMode::SplitPreview: {
+        int totalW = m_editorSplitter->GetClientSize().GetWidth();
+        int minPane = FromDIP(120);
+        int sashPos = m_savedPreviewSashPos;
+        if (sashPos < minPane || (totalW > minPane * 2 && sashPos > totalW - minPane)) {
+            sashPos = (totalW > minPane * 2) ? (totalW / 2) : 0;
+        }
+        m_scintilla->Show();
+        m_previewPane->Show();
+        if (!m_editorSplitter->IsSplit()) {
+            if (m_editorSplitter->GetWindow1() == m_previewPane) {
+                m_editorSplitter->Initialize(m_scintilla);
+            }
+            m_editorSplitter->SplitVertically(m_scintilla, m_previewPane, sashPos);
+        }
+        RefreshMarkdownPreview(true);
+        break;
+    }
+    case MarkdownViewMode::ReadingView:
+        if (m_editorSplitter->IsSplit()) {
+            m_editorSplitter->Unsplit(m_scintilla);
+        }
+        if (m_editorSplitter->GetWindow1() != m_previewPane) {
+            m_scintilla->Hide();
+            m_previewPane->Show();
+            m_editorSplitter->Initialize(m_previewPane);
+        }
+        RefreshMarkdownPreview(true);
+        break;
+    }
+    m_editorPage->Layout();
+    m_editorPage->Thaw();
+
+    UpdatePreviewToolbarState();
+    if (mode != MarkdownViewMode::ReadingView && m_simplebook && m_simplebook->GetSelection() == ID_ScintillaPage) {
+        m_scintilla->SetFocus();
+    }
+
+    switch (mode) {
+    case MarkdownViewMode::SourceOnly:
+        SetStatusText(L"视图模式：源码模式", 0);
+        break;
+    case MarkdownViewMode::SplitPreview:
+        SetStatusText(L"视图模式：分屏预览", 0);
+        break;
+    case MarkdownViewMode::ReadingView:
+        SetStatusText(L"视图模式：阅读视图", 0);
+        break;
+    }
+}
+
+void MainFrame::CycleMarkdownViewMode() {
+    switch (m_viewMode) {
+    case MarkdownViewMode::SourceOnly:
+        SetMarkdownViewMode(MarkdownViewMode::SplitPreview);
+        break;
+    case MarkdownViewMode::SplitPreview:
+        SetMarkdownViewMode(MarkdownViewMode::ReadingView);
+        break;
+    case MarkdownViewMode::ReadingView:
+        SetMarkdownViewMode(MarkdownViewMode::SourceOnly);
+        break;
+    }
 }
 
 void MainFrame::OnEditTags(wxCommandEvent& event) {

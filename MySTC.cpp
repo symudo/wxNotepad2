@@ -5,6 +5,7 @@
 #include "App.h"
 #include "Helper.h"
 #include "SVG_ICON.h"
+#include "MarkdownRenderer.h"
 #include <algorithm>
 #include <thread>
 MySTC::MySTC(wxWindow* parent, MainFrame* mainFrame, wxWindowID id) : wxStyledTextCtrl(parent, id), m_mainFrame(mainFrame) {
@@ -715,6 +716,9 @@ void MySTC::UpdateRegionIndicators() {
 
 void MySTC::GetStyleData(std::vector<uint32_t>& styles) {
     styles.clear();
+    if (m_markdownMode) {
+        return;
+    }
     int endPos = GetTextLength();
     if (!m_hasCustomStyle || endPos <= 0) {
         return;
@@ -991,6 +995,9 @@ void MySTC::OnUpdatingTimer(wxTimerEvent& event) {
     m_updatingIndicators = true;
     m_updatingCustomFolding = true;
     UpdateRegionIndicators();
+    if (m_mainFrame) {
+        m_mainFrame->OnEditorContentDebounced();
+    }
 }
 
 void MySTC::RemoveEmptyLines() {
@@ -1260,6 +1267,29 @@ void MySTC::InsertSerials(wxArrayString& serials) {
 }
 
 void MySTC::GetOutlineStyle(std::vector<OutlineItem>& items) {
+    items.clear();
+    if (m_markdownMode) {
+        wxScopedCharBuffer utf8 = GetText().ToUTF8();
+        std::string mdUtf8(utf8.data() ? utf8.data() : "", utf8.length());
+        auto headings = MarkdownRenderer::ExtractHeadings(mdUtf8);
+        constexpr size_t MAX_OUTLINE_LENGTH = 80;
+        for (const auto& h : headings) {
+            wxString title = wxString::FromUTF8(h.title.data(), h.title.size());
+            if (title.length() > MAX_OUTLINE_LENGTH) {
+                title = title.Left(MAX_OUTLINE_LENGTH) + L"...";
+            }
+            wxString indent((h.level > 1) ? static_cast<size_t>((h.level - 1) * 2) : 0, L' ');
+            OutlineItem item;
+            item.text = indent + title;
+            item.position = h.byteOffset;
+            items.push_back(std::move(item));
+        }
+        if (m_mainFrame) {
+            m_mainFrame->m_outlineNeedUpdate = false;
+        }
+        return;
+    }
+
     // 1. 查找大纲样式范围
     std::vector<OutlineRange> ranges;
     FindOutlineRanges(ranges);
@@ -1270,7 +1300,7 @@ void MySTC::GetOutlineStyle(std::vector<OutlineItem>& items) {
 }
 
 void MySTC::SetStyleForSelected(wxCommandEvent& event) {
-    if (GetReadOnly()) return;
+    if (GetReadOnly() || m_markdownMode) return;
     int styleId = event.GetId() - m_mainFrame->MENU_SET_STYLE_DEFAULT - 1 + STYLE_BOLD;
     int startPos = GetSelectionStart();
     int endPos = GetSelectionEnd();
@@ -1334,6 +1364,9 @@ void MySTC::ChangeEditorFont(const wxFont& rawFont) {
     }
     ChangeAllStyleFont(fontPointSize, targetFaceName);
     UpdateSubStylesFont(cleanFont, targetFaceName);
+    if (m_markdownMode) {
+        ApplyMarkdownStyles(GetMyAppInstance() ? GetMyAppInstance()->GetDarkMode() : false);
+    }
     UpdateLineNumberMarginWidth(true);
 }
 
@@ -1448,6 +1481,14 @@ void MySTC::ApplyTheme(bool isDark) {
     wxFont contentFont = ReadFontFromConfig();
     ChangeEditorFont(contentFont);
 
+    // 9b. 若处于 Markdown 模式，配置词法分析器与 Markdown 语法高亮样式
+    if (m_markdownMode) {
+        SetLexer(wxSTC_LEX_MARKDOWN);
+        ApplyMarkdownStyles(isDark);
+    } else {
+        SetLexer(wxSTC_LEX_NULL);
+    }
+
     // 10. 计算行号宽度
     UpdateLineNumberMarginWidth(true);
 
@@ -1459,6 +1500,177 @@ void MySTC::ApplyTheme(bool isDark) {
 
     Refresh();
     Update();
+}
+
+void MySTC::ApplyMarkdownStyles(bool isDark) {
+    wxColour bgColor = isDark ? ThemeColours::DarkBgBase : ThemeColours::LightBgBase;
+    wxColour fgColor = isDark ? ThemeColours::DarkTextPrimary : ThemeColours::LightTextPrimary;
+    int baseSize = StyleGetSize(0);
+    if (baseSize <= 0) baseSize = 11;
+    wxString baseFace = StyleGetFaceName(0);
+
+    const int mdStyles[] = {
+        wxSTC_MARKDOWN_DEFAULT,
+        wxSTC_MARKDOWN_LINE_BEGIN,
+        wxSTC_MARKDOWN_STRONG1,
+        wxSTC_MARKDOWN_STRONG2,
+        wxSTC_MARKDOWN_EM1,
+        wxSTC_MARKDOWN_EM2,
+        wxSTC_MARKDOWN_HEADER1,
+        wxSTC_MARKDOWN_HEADER2,
+        wxSTC_MARKDOWN_HEADER3,
+        wxSTC_MARKDOWN_HEADER4,
+        wxSTC_MARKDOWN_HEADER5,
+        wxSTC_MARKDOWN_HEADER6,
+        wxSTC_MARKDOWN_PRECHAR,
+        wxSTC_MARKDOWN_ULIST_ITEM,
+        wxSTC_MARKDOWN_OLIST_ITEM,
+        wxSTC_MARKDOWN_BLOCKQUOTE,
+        wxSTC_MARKDOWN_STRIKEOUT,
+        wxSTC_MARKDOWN_HRULE,
+        wxSTC_MARKDOWN_LINK,
+        wxSTC_MARKDOWN_CODE,
+        wxSTC_MARKDOWN_CODE2,
+        wxSTC_MARKDOWN_CODEBK,
+    };
+
+    for (int st : mdStyles) {
+        StyleSetBackground(st, bgColor);
+        StyleSetForeground(st, fgColor);
+        if (!baseFace.IsEmpty()) {
+            StyleSetFaceName(st, baseFace);
+        }
+        StyleSetSize(st, baseSize);
+        StyleSetBold(st, false);
+        StyleSetItalic(st, false);
+        StyleSetUnderline(st, false);
+        StyleSetEOLFilled(st, false);
+    }
+
+    // Headings (H1..H6)
+    wxColour h1Color = isDark ? wxColour(0x56, 0x9C, 0xD6) : wxColour(0x05, 0x50, 0xAE);
+    wxColour h2Color = isDark ? wxColour(0x4E, 0xC9, 0xB0) : wxColour(0x09, 0x69, 0xDA);
+    wxColour h3Color = isDark ? wxColour(0x9C, 0xDC, 0xFE) : wxColour(0x1F, 0x6F, 0xEB);
+    wxColour hSubColor = isDark ? wxColour(0x7C, 0xC4, 0xFA) : wxColour(0x21, 0x5A, 0x9C);
+
+    StyleSetForeground(wxSTC_MARKDOWN_HEADER1, h1Color);
+    StyleSetBold(wxSTC_MARKDOWN_HEADER1, true);
+    StyleSetSize(wxSTC_MARKDOWN_HEADER1, baseSize + 3);
+
+    StyleSetForeground(wxSTC_MARKDOWN_HEADER2, h2Color);
+    StyleSetBold(wxSTC_MARKDOWN_HEADER2, true);
+    StyleSetSize(wxSTC_MARKDOWN_HEADER2, baseSize + 2);
+
+    StyleSetForeground(wxSTC_MARKDOWN_HEADER3, h3Color);
+    StyleSetBold(wxSTC_MARKDOWN_HEADER3, true);
+    StyleSetSize(wxSTC_MARKDOWN_HEADER3, baseSize + 1);
+
+    for (int st : { wxSTC_MARKDOWN_HEADER4, wxSTC_MARKDOWN_HEADER5, wxSTC_MARKDOWN_HEADER6 }) {
+        StyleSetForeground(st, hSubColor);
+        StyleSetBold(st, true);
+    }
+
+    // Bold (**strong** / __strong__)
+    wxColour strongColor = isDark ? wxColour(0xDC, 0xDC, 0xAA) : wxColour(0x95, 0x38, 0x00);
+    for (int st : { wxSTC_MARKDOWN_STRONG1, wxSTC_MARKDOWN_STRONG2 }) {
+        StyleSetForeground(st, strongColor);
+        StyleSetBold(st, true);
+    }
+
+    // Italic (*em* / _em_)
+    wxColour emColor = isDark ? wxColour(0xC5, 0x86, 0xC0) : wxColour(0x82, 0x50, 0xDF);
+    for (int st : { wxSTC_MARKDOWN_EM1, wxSTC_MARKDOWN_EM2 }) {
+        StyleSetForeground(st, emColor);
+        StyleSetItalic(st, true);
+    }
+
+    // Strikethrough (~~strike~~)
+    wxColour strikeColor = isDark ? wxColour(0x80, 0x80, 0x80) : wxColour(0x6E, 0x77, 0x81);
+    StyleSetForeground(wxSTC_MARKDOWN_STRIKEOUT, strikeColor);
+    StyleSetItalic(wxSTC_MARKDOWN_STRIKEOUT, true);
+
+    // Blockquotes (> quote)
+    wxColour quoteColor = isDark ? wxColour(0x6A, 0x99, 0x55) : wxColour(0x11, 0x63, 0x29);
+    StyleSetForeground(wxSTC_MARKDOWN_BLOCKQUOTE, quoteColor);
+    StyleSetItalic(wxSTC_MARKDOWN_BLOCKQUOTE, true);
+
+    // Unordered & ordered list markers
+    wxColour listColor = isDark ? wxColour(0xD7, 0xBA, 0x7D) : wxColour(0x9A, 0x67, 0x00);
+    for (int st : { wxSTC_MARKDOWN_ULIST_ITEM, wxSTC_MARKDOWN_OLIST_ITEM }) {
+        StyleSetForeground(st, listColor);
+        StyleSetBold(st, true);
+    }
+
+    // Links ([text](url))
+    wxColour linkColor = isDark ? wxColour(0x37, 0x94, 0xFF) : wxColour(0x09, 0x69, 0xDA);
+    StyleSetForeground(wxSTC_MARKDOWN_LINK, linkColor);
+    StyleSetUnderline(wxSTC_MARKDOWN_LINK, true);
+
+    // Horizontal rule (---)
+    wxColour hrColor = isDark ? wxColour(0x6A, 0x6A, 0x6A) : wxColour(0x8C, 0x95, 0x9F);
+    StyleSetForeground(wxSTC_MARKDOWN_HRULE, hrColor);
+    StyleSetBold(wxSTC_MARKDOWN_HRULE, true);
+
+    // Inline code & fenced code blocks
+    wxColour inlineCodeFg = isDark ? wxColour(0xCE, 0x91, 0x78) : wxColour(0xCF, 0x22, 0x2E);
+    wxColour codeBg = isDark ? wxColour(0x25, 0x25, 0x26) : wxColour(0xF6, 0xF8, 0xFA);
+    wxColour codeBlockFg = isDark ? wxColour(0xD4, 0xD4, 0xD4) : wxColour(0x24, 0x29, 0x2F);
+    const wxString monoFace = L"Consolas";
+
+    for (int st : { wxSTC_MARKDOWN_CODE, wxSTC_MARKDOWN_CODE2 }) {
+        StyleSetForeground(st, inlineCodeFg);
+        StyleSetBackground(st, codeBg);
+        StyleSetFaceName(st, monoFace);
+    }
+
+    StyleSetForeground(wxSTC_MARKDOWN_CODEBK, codeBlockFg);
+    StyleSetBackground(wxSTC_MARKDOWN_CODEBK, codeBg);
+    StyleSetFaceName(wxSTC_MARKDOWN_CODEBK, monoFace);
+    StyleSetEOLFilled(wxSTC_MARKDOWN_CODEBK, true);
+}
+
+void MySTC::SetMarkdownMode(bool enable) {
+    if (m_markdownMode == enable) {
+        if (enable && GetLexer() != wxSTC_LEX_MARKDOWN) {
+            SetLexer(wxSTC_LEX_MARKDOWN);
+            ApplyMarkdownStyles(GetMyAppInstance() ? GetMyAppInstance()->GetDarkMode() : false);
+            if (GetTextLength() > 0) Colourise(0, -1);
+        }
+        return;
+    }
+
+    bool prevInit = m_isInitializing;
+    m_isInitializing = true;
+
+    if (enable) {
+        if (m_hasCustomStyle && m_savedManualStyles.empty()) {
+            GetStyleData(m_savedManualStyles);
+        }
+        m_markdownMode = true;
+        SetLexer(wxSTC_LEX_MARKDOWN);
+        ApplyMarkdownStyles(GetMyAppInstance() ? GetMyAppInstance()->GetDarkMode() : false);
+        if (GetTextLength() > 0) {
+            Colourise(0, -1);
+        }
+    } else {
+        m_markdownMode = false;
+        SetLexer(wxSTC_LEX_NULL);
+        int docLen = GetTextLength();
+        if (docLen > 0) {
+            StartStyling(0);
+            SetStyling(docLen, 0);
+        }
+        if (!m_savedManualStyles.empty()) {
+            SetStyleData(m_savedManualStyles);
+            m_savedManualStyles.clear();
+        }
+    }
+
+    m_isInitializing = prevInit;
+    if (m_mainFrame) {
+        m_mainFrame->m_outlineNeedUpdate = true;
+    }
+    Refresh();
 }
 
 MySTC::~MySTC() {
@@ -1484,6 +1696,9 @@ void MySTC::LoadContent(wxString& content, int state, std::vector<uint32_t>& sty
     SetInitializingState(true);
     //m_currentType = stateIcon;
     ClearAll();
+    m_markdownMode = false;
+    m_savedManualStyles.clear();
+    SetLexer(wxSTC_LEX_NULL);
     m_hasCustomStyle = false;
     m_hasCustomFolding = false;
     SetText(content);
