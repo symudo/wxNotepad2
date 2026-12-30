@@ -13,6 +13,7 @@
 #include <picojson/picojson.h>
 #include "MongooseServer.h"
 #include "FindMatchCache.h"
+#include "HttpAppendGuard.h"
 #include "resource.h"
 
 class FindReplaceBar : public wxPanel {
@@ -1834,13 +1835,25 @@ void MainFrame::OnHttpRequest(wxThreadEvent& event) {
             m_server->SendResponse(task.requestId, responseJson);
         }
     } else if (task.action == L"append_to_note") {
-        if (m_tree) {
-            m_tree->SwitchToWebCollectionNote();
+        const int targetNoteID = m_tree ? m_tree->SwitchToWebCollectionNote() : -1;
+        if (!HttpAppendGuard::CanScheduleAppend(m_tree != nullptr, targetNoteID)) {
+            if (m_server) {
+                m_server->SendResponse(task.requestId, "{\"status\":\"error\",\"message\":\"target note unavailable\"}");
+            }
+            return;
         }
-        //用CallAfter异步执行，按值捕获 task 并校验窗口与编辑页有效状态
-        CallAfter([this, task]() {
-            if (!m_exiting && !IsBeingDeleted() && m_scintilla && m_simplebook &&
-                m_simplebook->GetSelection() == ID_ScintillaPage && !m_scintilla->GetReadOnly()) {
+        //用CallAfter异步执行，按值捕获 task 和 targetNoteID 并校验窗口、编辑页及目标笔记状态
+        CallAfter([this, task, targetNoteID]() {
+            const HttpAppendGuard::AppendEligibilityState state{
+                m_exiting,
+                IsBeingDeleted(),
+                m_scintilla != nullptr,
+                m_simplebook != nullptr && m_simplebook->GetSelection() == ID_ScintillaPage,
+                m_scintilla != nullptr && m_scintilla->GetReadOnly(),
+                targetNoteID,
+                m_currentNoteID,
+            };
+            if (HttpAppendGuard::CanAppendToActiveNote(state)) {
                 m_scintilla->AppendText("\n----------------------------------------\n"
                     + task.title + "\n" + task.content
                 );
@@ -1848,7 +1861,10 @@ void MainFrame::OnHttpRequest(wxThreadEvent& event) {
                     m_server->SendResponse(task.requestId, "{\"status\":\"success\"}");
                 }
             } else if (m_server) {
-                m_server->SendResponse(task.requestId, "{\"status\":\"error\",\"message\":\"editor unavailable\"}");
+                const char* errorMsg = (m_currentNoteID != targetNoteID)
+                    ? "{\"status\":\"error\",\"message\":\"target note mismatch\"}"
+                    : "{\"status\":\"error\",\"message\":\"editor unavailable\"}";
+                m_server->SendResponse(task.requestId, errorMsg);
             }
             });
     } else {
