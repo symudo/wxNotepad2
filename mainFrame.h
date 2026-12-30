@@ -75,6 +75,7 @@ public:
         MENU_EXPAND_ALL,
         MENU_COLLAPSE_ALL,
         MENU_EMPTY_RECYCLE_BIN,
+        MENU_FUZZY_QUICK_SWITCH,
         MENU_QUICK_SWITCH,
         MENU_DELETE_HOTKEY,
         // 工具菜单
@@ -276,6 +277,7 @@ private:
     void OnToolbarStyleButtonClicked(wxCommandEvent& event);
     void OnSearchAndReplace(wxCommandEvent& event);
     void OnFindSql(wxCommandEvent& event);
+    void OnFuzzyQuickSwitch(wxCommandEvent& event);
     void OnCharHook(wxKeyEvent& event);
     void OnFocusChoice(wxMouseEvent& event);
     void OnOutlineSelect(wxCommandEvent& event);

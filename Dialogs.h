@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include <wx/dialog.h>
 #include <wx/arrstr.h>
 #include <wx/textctrl.h>
@@ -11,8 +11,10 @@
 #include <wx/statline.h>
 #include "Helper.h"
 #include "SVG_ICON.h"
+#include "QuickSwitchMatcher.h"
 
 class MainFrame;
+class QuickSwitchListBox;
 
 class TagDialog : public wxDialog {
 public:
@@ -85,6 +87,29 @@ public:
 
 private:
     wxTextCtrl* m_searchCtrl = nullptr;
+};
+
+class QuickSwitchDialog : public wxDialog {
+public:
+    QuickSwitchDialog(wxWindow* parent, std::vector<QuickSwitchEntry> entries);
+
+    int GetSelectedPathId() const { return m_selectedPathId; }
+
+private:
+    std::vector<QuickSwitchEntry> m_entries;
+    std::vector<QuickSwitchCandidate> m_candidates;
+    std::vector<size_t> m_filteredIndices;
+    wxTextCtrl* m_searchCtrl = nullptr;
+    QuickSwitchListBox* m_listBox = nullptr;
+    wxStaticText* m_statusLabel = nullptr;
+    int m_selectedPathId = -1;
+
+    void ApplyFilter(const wxString& query);
+    void MoveSelection(int delta);
+    void ConfirmSelection();
+    void OnSearchText(wxCommandEvent& event);
+    void OnCharHook(wxKeyEvent& event);
+    void OnListDoubleClick(wxCommandEvent& event);
 };
 
 class AboutDialog : public wxDialog {

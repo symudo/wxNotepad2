@@ -1,5 +1,8 @@
-﻿#include "pch.h"
+#include "pch.h"
 #include <algorithm>
+#include <wx/control.h>
+#include <wx/dc.h>
+#include <wx/vlbox.h>
 #include "Dialogs.h"
 #include "mainFrame.h"
 #include "MyTreeCtrl.h"
@@ -294,5 +297,293 @@ void TagDialog::OnOK(wxCommandEvent& event) {
 void TagDialog::OnCancel(wxCommandEvent& event) {
     // 退出对话框
     EndModal(wxID_CANCEL);
+}
+
+// ----------------------------------------------------------------------
+// QuickSwitchListBox & QuickSwitchDialog 实现
+// ----------------------------------------------------------------------
+namespace {
+
+std::string WxToUtf8StdString(const wxString& text) {
+    wxScopedCharBuffer buf = text.ToUTF8();
+    if (!buf.data() || buf.length() == 0) {
+        return {};
+    }
+    return std::string(buf.data(), buf.length());
+}
+
+} // namespace
+
+class QuickSwitchListBox : public wxVListBox {
+public:
+    QuickSwitchListBox(
+        wxWindow* parent,
+        const std::vector<QuickSwitchEntry>* entries,
+        const std::vector<size_t>* filteredIndices,
+        bool isDark)
+        : wxVListBox(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_THEME),
+          m_entries(entries),
+          m_filteredIndices(filteredIndices),
+          m_isDark(isDark) {
+        m_titleFont = GetFont().Bold();
+        m_pathFont = GetFont();
+        int lineH = std::max(GetCharHeight(), FromDIP(16));
+        m_rowHeight = std::max(FromDIP(46), lineH * 2 + FromDIP(14));
+        SetBackgroundColour(m_isDark ? ThemeColours::DarkBgBase : ThemeColours::LightBgBase);
+        SetForegroundColour(m_isDark ? ThemeColours::DarkTextPrimary : ThemeColours::LightTextPrimary);
+    }
+
+    void EnsureRowVisible(int row) {
+        if (row < 0 || static_cast<size_t>(row) >= GetItemCount()) {
+            return;
+        }
+        size_t r = static_cast<size_t>(row);
+        size_t first = GetVisibleRowsBegin();
+        size_t last = GetVisibleRowsEnd();
+        if (r < first) {
+            ScrollToRow(r);
+        } else if (r >= last) {
+            size_t visibleCount = (last > first) ? (last - first) : 1;
+            size_t target = (r + 1 > visibleCount) ? (r + 1 - visibleCount) : 0;
+            ScrollToRow(target);
+        }
+    }
+
+    int GetPageStep() const {
+        size_t first = GetVisibleRowsBegin();
+        size_t last = GetVisibleRowsEnd();
+        if (last > first + 1) {
+            return static_cast<int>(last - first - 1);
+        }
+        return 8;
+    }
+
+protected:
+    wxCoord OnMeasureItem(size_t) const override {
+        return m_rowHeight;
+    }
+
+    void OnDrawBackground(wxDC& dc, const wxRect& rect, size_t n) const override {
+        wxColour bg;
+        if (IsSelected(n)) {
+            bg = m_isDark ? ThemeColours::DarkSelection : ThemeColours::LightSelection;
+        } else {
+            bg = m_isDark ? ThemeColours::DarkBgBase : ThemeColours::LightBgBase;
+        }
+        dc.SetBrush(wxBrush(bg));
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.DrawRectangle(rect);
+
+        wxColour sep = m_isDark ? wxColour(0x2D, 0x2D, 0x30) : wxColour(0xEC, 0xEC, 0xEC);
+        dc.SetPen(wxPen(sep, 1));
+        dc.DrawLine(rect.GetLeft(), rect.GetBottom(), rect.GetRight(), rect.GetBottom());
+    }
+
+    void OnDrawItem(wxDC& dc, const wxRect& rect, size_t n) const override {
+        if (!m_entries || !m_filteredIndices || n >= m_filteredIndices->size()) {
+            return;
+        }
+        size_t entryIdx = (*m_filteredIndices)[n];
+        if (entryIdx >= m_entries->size()) {
+            return;
+        }
+        const QuickSwitchEntry& entry = (*m_entries)[entryIdx];
+        wxDCClipper clipper(dc, rect);
+
+        const int padX = FromDIP(10);
+        const int padY = FromDIP(5);
+        const int availW = std::max(0, rect.width - padX * 2);
+        const bool selected = IsSelected(n);
+
+        wxColour titleFg = (selected && m_isDark)
+            ? *wxWHITE
+            : (m_isDark ? ThemeColours::DarkTextPrimary : ThemeColours::LightTextPrimary);
+        wxColour pathFg = (selected && m_isDark)
+            ? wxColour(0xC8, 0xDC, 0xF0)
+            : (m_isDark ? ThemeColours::DarkTextSecondary : ThemeColours::LightTextSecondary);
+
+        dc.SetFont(m_titleFont);
+        dc.SetTextForeground(titleFg);
+        wxString titleText = wxControl::Ellipsize(entry.title, dc, wxELLIPSIZE_END, availW);
+        int titleH = dc.GetCharHeight();
+
+        if (entry.breadcrumb.IsEmpty()) {
+            int y = rect.y + std::max(0, (rect.height - titleH) / 2);
+            dc.DrawText(titleText, rect.x + padX, y);
+        } else {
+            dc.DrawText(titleText, rect.x + padX, rect.y + padY);
+            dc.SetFont(m_pathFont);
+            dc.SetTextForeground(pathFg);
+            wxString pathText = wxControl::Ellipsize(entry.breadcrumb, dc, wxELLIPSIZE_START, availW);
+            dc.DrawText(pathText, rect.x + padX, rect.y + padY + titleH + FromDIP(3));
+        }
+    }
+
+private:
+    const std::vector<QuickSwitchEntry>* m_entries = nullptr;
+    const std::vector<size_t>* m_filteredIndices = nullptr;
+    bool m_isDark = false;
+    wxFont m_titleFont;
+    wxFont m_pathFont;
+    int m_rowHeight = 46;
+};
+
+QuickSwitchDialog::QuickSwitchDialog(wxWindow* parent, std::vector<QuickSwitchEntry> entries)
+    : wxDialog(parent, wxID_ANY, L"快速跳转笔记", wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
+      m_entries(std::move(entries)) {
+    const bool isDark = GetMyAppInstance()->GetDarkMode();
+
+    m_candidates.reserve(m_entries.size());
+    for (const auto& entry : m_entries) {
+        QuickSwitchCandidate cand;
+        cand.pathId = entry.pathId;
+        cand.title = WxToUtf8StdString(entry.title);
+        cand.breadcrumb = WxToUtf8StdString(entry.breadcrumb);
+        cand.recentRank = entry.recentRank;
+        m_candidates.push_back(std::move(cand));
+    }
+
+    wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
+
+    m_searchCtrl = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER);
+    m_searchCtrl->SetHint(L"输入笔记标题或路径关键词进行模糊匹配...");
+    mainSizer->Add(m_searchCtrl, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+
+    m_listBox = new QuickSwitchListBox(this, &m_entries, &m_filteredIndices, isDark);
+    mainSizer->Add(m_listBox, 1, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+
+    m_statusLabel = new wxStaticText(this, wxID_ANY, wxEmptyString);
+    mainSizer->Add(m_statusLabel, 0, wxEXPAND | wxALL, FromDIP(10));
+
+    SetSizer(mainSizer);
+    SetMinSize(FromDIP(wxSize(420, 320)));
+    SetSize(FromDIP(wxSize(560, 440)));
+
+    ApplyDialogTheme(this, isDark);
+    m_statusLabel->SetForegroundColour(isDark ? ThemeColours::DarkTextSecondary : ThemeColours::LightTextSecondary);
+    CenterOnParent();
+
+    m_searchCtrl->Bind(wxEVT_TEXT, &QuickSwitchDialog::OnSearchText, this);
+    m_searchCtrl->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent&) { ConfirmSelection(); });
+    m_listBox->Bind(wxEVT_LISTBOX_DCLICK, &QuickSwitchDialog::OnListDoubleClick, this);
+    Bind(wxEVT_CHAR_HOOK, &QuickSwitchDialog::OnCharHook, this);
+
+    ApplyFilter(wxEmptyString);
+    m_searchCtrl->SetFocus();
+}
+
+void QuickSwitchDialog::ApplyFilter(const wxString& query) {
+    std::string queryUtf8 = WxToUtf8StdString(query);
+    auto matches = QuickSwitchMatcher::FilterQuickSwitchCandidates(m_candidates, queryUtf8);
+
+    m_filteredIndices.clear();
+    m_filteredIndices.reserve(matches.size());
+    for (const auto& match : matches) {
+        m_filteredIndices.push_back(match.index);
+    }
+
+    if (m_listBox) {
+        m_listBox->SetItemCount(m_filteredIndices.size());
+        if (!m_filteredIndices.empty()) {
+            m_listBox->SetSelection(0);
+            m_listBox->ScrollToRow(0);
+        } else {
+            m_listBox->SetSelection(wxNOT_FOUND);
+        }
+        m_listBox->RefreshAll();
+    }
+
+    if (m_statusLabel) {
+        if (m_entries.empty()) {
+            m_statusLabel->SetLabel(L"当前没有可跳转的笔记  |  Esc 关闭");
+        } else if (m_filteredIndices.empty()) {
+            m_statusLabel->SetLabel(L"未找到匹配的笔记  |  Esc 关闭");
+        } else {
+            wxString trimmed = query;
+            trimmed.Trim(true).Trim(false);
+            if (trimmed.IsEmpty()) {
+                m_statusLabel->SetLabel(wxString::Format(
+                    L"最近访问优先，共 %zu 篇笔记  |  ↑↓ 选择  Enter 打开  Esc 取消",
+                    m_filteredIndices.size()));
+            } else {
+                m_statusLabel->SetLabel(wxString::Format(
+                    L"匹配 %zu / %zu 篇笔记  |  ↑↓ 选择  Enter 打开  Esc 取消",
+                    m_filteredIndices.size(),
+                    m_entries.size()));
+            }
+        }
+    }
+}
+
+void QuickSwitchDialog::MoveSelection(int delta) {
+    if (!m_listBox || m_filteredIndices.empty()) {
+        return;
+    }
+    const int count = static_cast<int>(m_filteredIndices.size());
+    int current = m_listBox->GetSelection();
+    if (current == wxNOT_FOUND) {
+        current = (delta >= 0) ? 0 : (count - 1);
+    } else {
+        current = std::clamp(current + delta, 0, count - 1);
+    }
+    m_listBox->SetSelection(current);
+    m_listBox->EnsureRowVisible(current);
+}
+
+void QuickSwitchDialog::ConfirmSelection() {
+    if (!m_listBox || m_filteredIndices.empty()) {
+        return;
+    }
+    int sel = m_listBox->GetSelection();
+    if (sel < 0 || static_cast<size_t>(sel) >= m_filteredIndices.size()) {
+        sel = 0;
+    }
+    size_t entryIdx = m_filteredIndices[static_cast<size_t>(sel)];
+    if (entryIdx >= m_entries.size()) {
+        return;
+    }
+    m_selectedPathId = m_entries[entryIdx].pathId;
+    if (IsModal()) {
+        EndModal(wxID_OK);
+    }
+}
+
+void QuickSwitchDialog::OnSearchText(wxCommandEvent& event) {
+    ApplyFilter(event.GetString());
+}
+
+void QuickSwitchDialog::OnListDoubleClick(wxCommandEvent&) {
+    ConfirmSelection();
+}
+
+void QuickSwitchDialog::OnCharHook(wxKeyEvent& event) {
+    if (event.GetModifiers() == wxMOD_NONE) {
+        switch (event.GetKeyCode()) {
+        case WXK_UP:
+            MoveSelection(-1);
+            return;
+        case WXK_DOWN:
+            MoveSelection(1);
+            return;
+        case WXK_PAGEUP:
+            MoveSelection(-(m_listBox ? m_listBox->GetPageStep() : 8));
+            return;
+        case WXK_PAGEDOWN:
+            MoveSelection(m_listBox ? m_listBox->GetPageStep() : 8);
+            return;
+        case WXK_RETURN:
+        case WXK_NUMPAD_ENTER:
+            ConfirmSelection();
+            return;
+        case WXK_ESCAPE:
+            if (IsModal()) {
+                EndModal(wxID_CANCEL);
+            }
+            return;
+        default:
+            break;
+        }
+    }
+    event.Skip();
 }
 
