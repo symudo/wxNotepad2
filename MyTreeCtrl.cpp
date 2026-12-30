@@ -2266,7 +2266,7 @@ void MyTreeCtrl::ExportNode(const wxString& currentBaseDir, const wxTreeItemId& 
     const std::string utf8Content = toUtf8String(content);
     const std::string serialized = SerializeNote(utf8Content, styleData, options, metadata);
 
-    const wxString ext = wxString::FromASCII(ExportFormatExtension(options.format));
+    const wxString ext = wxString::FromUTF8(ExportFormatExtension(options.format));
     wxString safeName = SanitizeAndGetUniqueName(currentBaseDir, itemData->GetName(), false, ext);
     // 构建完整的文件路径
     wxFileName fileName(currentBaseDir, safeName, ext);
