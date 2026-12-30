@@ -13,9 +13,10 @@
         pre { margin: 0; padding: 15px; background: #272822; color: #f8f8f2; overflow-x: auto; font-size: 13px; font-family: Consolas, monospace; display: none; white-space: pre-wrap; word-break: break-all; }
         pre.visible { display: block; }
         .btn { padding: 8px 15px; border-radius: 4px; cursor: pointer; border: none; font-size: 13px; font-weight: bold; }
-        .btn-copy { background: #4caf50; color: white; }
+        .btn-copy { background: #2e7d32; color: white; }
         .btn-toggle { background: #757575; color: white; }
-        .status-msg { font-size: 0.8em; margin-left: 10px; transition: opacity 0.3s; opacity: 0; }
+        .btn:focus-visible, .token-input:focus-visible, .link-card:focus-visible, pre:focus-visible { outline: 2px solid #0277bd; outline-offset: 2px; }
+        .status-msg { font-size: 0.8em; margin-left: 10px; transition: opacity 0.3s; opacity: 0; color: #1b5e20; font-weight: bold; }
         .footer-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 10px; }
         .link-card { display: flex; align-items: center; justify-content: center; background: #fff; border: 1px solid #ddd; padding: 12px; border-radius: 6px; text-decoration: none; color: #333; transition: all 0.2s; }
         .link-card:hover { border-color: #03a9f4; background: #f1faff; transform: translateY(-2px); }
@@ -29,7 +30,7 @@
     </style>
 </head>
 <body>
-
+    <main>
     <h1>wxNotepad2 浏览器服务配置</h1>
 
     <div class="card notice">
@@ -48,12 +49,12 @@
             <div class="code-header">
                 <span>wxNotepad2_Assistant.user.js</span>
                 <div>
-                    <button class="btn btn-copy" onclick="copyScript()">复制全文</button>
-                    <button id="toggle-btn" class="btn btn-toggle" onclick="toggleCode()">显示代码</button>
-                    <span id="script-status" class="status-msg" style="color: green;">已复制!</span>
+                    <button type="button" class="btn btn-copy" onclick="copyScript()">复制全文</button>
+                    <button type="button" id="toggle-btn" class="btn btn-toggle" aria-expanded="false" aria-controls="script-display" onclick="toggleCode()">显示代码</button>
+                    <span id="script-status" class="status-msg" role="status" aria-live="polite"></span>
                 </div>
             </div>
-           <pre id="script-display">// ==UserScript==
+           <pre id="script-display" tabindex="0">// ==UserScript==
 // @name wxNotepad2 网页助手
 // @namespace http://tampermonkey.net/
 // @version 1.7
@@ -90,50 +91,71 @@
         const shadow = container.attachShadow({mode: 'closed'});
         document.body.appendChild(container);
         const style = document.createElement('style');
-        style.textContent = '#ball { position: fixed; right: 20px; top: 150px; width: 44px; height: 44px; background: #03a9f4; color: #fff; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: move; z-index: 2147483647; box-shadow: 0 4px 12px rgba(0,0,0,0.3); font-size: 13px; user-select: none; font-family: sans-serif; } #ball:hover #ball-close { display: flex; } #ball-close { position: absolute; top: -5px; right: -5px; width: 18px; height: 18px; background: #ff5252; color: white; border-radius: 50%; display: none; align-items: center; justify-content: center; font-size: 12px; cursor: pointer; border: 1px solid white; box-shadow: 0 2px 4px rgba(0,0,0,0.2); } #panel { position: fixed; right: 20px; top: 20px; width: 340px; background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 15px; z-index: 2147483647; box-shadow: 0 8px 24px rgba(0,0,0,0.2); display: none; font-family: sans-serif; color: #333; } .row { margin-bottom: 10px; } input, textarea { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 13px; outline: none; } textarea { height: 150px; resize: vertical; min-height: 50px; } .btns { display: flex; gap: 8px; } button { flex: 1; padding: 8px; cursor: pointer; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; font-size: 12px; transition: background 0.2s; } button:hover { background: #e0e0e0; } #status { margin-top: 10px; font-size: 12px; color: #666; text-align: center; min-height: 1.2em; } .p-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-weight: bold; border-bottom: 1px solid #eee; padding-bottom: 5px; }';
+        style.textContent = '#ball-wrap { position: fixed; right: 20px; top: 150px; width: 44px; height: 44px; z-index: 2147483647; } #ball { width: 44px; height: 44px; padding: 0; border: none; background: #0277bd; color: #fff; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: move; box-shadow: 0 4px 12px rgba(0,0,0,0.3); font-size: 13px; user-select: none; font-family: sans-serif; } #ball-wrap:hover #ball-close, #ball-wrap:focus-within #ball-close { display: flex; } #ball-close { position: absolute; top: -8px; right: -8px; width: 24px; height: 24px; padding: 0; background: #c62828; color: #fff; border-radius: 50%; display: none; align-items: center; justify-content: center; font-size: 14px; line-height: 1; cursor: pointer; border: 1px solid #fff; box-shadow: 0 2px 4px rgba(0,0,0,0.2); } #panel { position: fixed; right: 20px; top: 20px; width: 340px; background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 15px; z-index: 2147483647; box-shadow: 0 8px 24px rgba(0,0,0,0.2); display: none; font-family: sans-serif; color: #333; } .row { margin-bottom: 10px; } label { display: block; font-size: 12px; font-weight: bold; margin-bottom: 4px; color: #333; } input, textarea { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 13px; color: #333; background: #fff; } textarea { height: 150px; resize: vertical; min-height: 50px; } .btns { display: flex; gap: 8px; } .btns button { flex: 1; padding: 8px; cursor: pointer; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; color: #333; font-size: 12px; transition: background 0.2s; } .btns button:hover { background: #e0e0e0; } #p-close { background: none; border: none; cursor: pointer; font-size: 20px; line-height: 1; color: #595959; min-width: 28px; min-height: 28px; padding: 2px 6px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; } #p-close:hover { background: #f0f0f0; color: #333; } input:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid #0277bd; outline-offset: 2px; } #status { margin-top: 10px; font-size: 12px; color: #666; text-align: center; min-height: 1.2em; } .p-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-weight: bold; border-bottom: 1px solid #eee; padding-bottom: 5px; }';
         shadow.appendChild(style);
-        const ball = document.createElement('div');
-        ball.id = 'ball'; ball.innerHTML = '笔记&lt;div id="ball-close"&gt;×&lt;/div&gt;';
+        const ballWrap = document.createElement('div');
+        ballWrap.id = 'ball-wrap';
+        ballWrap.innerHTML = '&lt;button type="button" id="ball" aria-label="笔记 - 打开 wxNotepad2 助手"&gt;笔记&lt;/button&gt;&lt;button type="button" id="ball-close" aria-label="关闭悬浮球"&gt;×&lt;/button&gt;';
        
         const panel = document.createElement('div');
         panel.id = 'panel';
-        panel.innerHTML = '&lt;div class="p-header"&gt;&lt;span&gt;wxNotepad2 助手&lt;/span&gt;&lt;span id="p-close" style="cursor:pointer; font-size: 20px; color: #999;"&gt;×&lt;/span&gt;&lt;/div&gt;' +
-            '&lt;div class="row"&gt;&lt;input type="text" id="t" placeholder="标题"&gt;&lt;/div&gt;' +
-            '&lt;div class="row"&gt;&lt;textarea id="n" placeholder="内容..."&gt;&lt;/textarea&gt;&lt;/div&gt;' +
-            '&lt;div class="btns"&gt;&lt;button id="save"&gt;💾 存新&lt;/button&gt;&lt;button id="app"&gt;➕ 追加&lt;/button&gt;&lt;button id="get" style="background:#e3f2fd; border-color:#90caf9"&gt;🔍 获取&lt;/button&gt;&lt;/div&gt;' +
-            '&lt;div id="status"&gt;&lt;/div&gt;';
+        panel.setAttribute('role', 'dialog');
+        panel.setAttribute('aria-label', 'wxNotepad2 助手');
+        panel.innerHTML = '&lt;div class="p-header"&gt;&lt;span&gt;wxNotepad2 助手&lt;/span&gt;&lt;button type="button" id="p-close" aria-label="关闭面板"&gt;×&lt;/button&gt;&lt;/div&gt;' +
+            '&lt;div class="row"&gt;&lt;label for="t"&gt;标题&lt;/label&gt;&lt;input type="text" id="t" placeholder="标题"&gt;&lt;/div&gt;' +
+            '&lt;div class="row"&gt;&lt;label for="n"&gt;内容&lt;/label&gt;&lt;textarea id="n" placeholder="内容..."&gt;&lt;/textarea&gt;&lt;/div&gt;' +
+            '&lt;div class="btns"&gt;&lt;button type="button" id="save"&gt;💾 存新&lt;/button&gt;&lt;button type="button" id="app"&gt;➕ 追加&lt;/button&gt;&lt;button type="button" id="get" style="background:#e3f2fd; border-color:#90caf9; color:#333"&gt;🔍 获取&lt;/button&gt;&lt;/div&gt;' +
+            '&lt;div id="status" role="status" aria-live="polite"&gt;&lt;/div&gt;';
        
-        shadow.appendChild(ball); shadow.appendChild(panel);
+        shadow.appendChild(ballWrap); shadow.appendChild(panel);
+        const ball = ballWrap.querySelector('#ball');
+        const bClose = ballWrap.querySelector('#ball-close');
         const tEl = panel.querySelector('#t'), nEl = panel.querySelector('#n'), sEl = panel.querySelector('#status');
-        const bClose = ball.querySelector('#ball-close');
         let isMoving = false, startX, startY;
         ball.addEventListener('mousedown', e => {
-            if(e.target === bClose) return;
             isMoving = false; startX = e.clientX; startY = e.clientY;
-            const initX = ball.offsetLeft, initY = ball.offsetTop;
+            const initX = ballWrap.offsetLeft, initY = ballWrap.offsetTop;
             const moveHandler = (ev) => {
                 const dx = ev.clientX - startX, dy = ev.clientY - startY;
                 if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
                     isMoving = true;
-                    ball.style.left = (initX + dx) + 'px';
-                    ball.style.top = (initY + dy) + 'px';
-                    ball.style.right = 'auto';
+                    ballWrap.style.left = (initX + dx) + 'px';
+                    ballWrap.style.top = (initY + dy) + 'px';
+                    ballWrap.style.right = 'auto';
                 }
             };
             const upHandler = () => {
                 document.removeEventListener('mousemove', moveHandler);
                 document.removeEventListener('mouseup', upHandler);
+                setTimeout(() => { isMoving = false; }, 0);
             };
             document.addEventListener('mousemove', moveHandler);
             document.addEventListener('mouseup', upHandler);
         });
+        const closePanel = () => {
+            panel.style.display = 'none';
+            ballWrap.style.display = 'block';
+            ball.focus();
+        };
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape' && panel.style.display === 'block') {
+                e.stopPropagation();
+                closePanel();
+            }
+        };
+        document.addEventListener('keydown', onKeyDown);
         ball.addEventListener('click', (e) => {
-            if (isMoving) return;
-            panel.style.display = 'block'; ball.style.display = 'none';
+            if (e.detail !== 0 && isMoving) { isMoving = false; return; }
+            panel.style.display = 'block'; ballWrap.style.display = 'none';
             tEl.value = document.title; nEl.value = window.getSelection().toString();
+            tEl.focus();
         });
-        bClose.addEventListener('click', (e) => { e.stopPropagation(); container.remove(); });
-        panel.querySelector('#p-close').onclick = () => { panel.style.display = 'none'; ball.style.display = 'flex'; };
+        bClose.addEventListener('click', (e) => {
+            e.stopPropagation();
+            document.removeEventListener('keydown', onKeyDown);
+            container.remove();
+        });
+        panel.querySelector('#p-close').onclick = closePanel;
         const api = async (action) => {
             sEl.innerText = '正在通信...';
             const query = new URLSearchParams({ action, url: location.href, title: tEl.value });
@@ -162,12 +184,14 @@
             <a href="https://codeberg.org/ibulis/wxNotepad2/issues" target="_blank" class="link-card">🐛 反馈</a>
         </div>
     </div>
+    </main>
 
     <script>
         const TOKEN_PLACEHOLDER = 'PASTE_TOKEN_FROM_WXNOTEPAD2_SETTINGS';
         const TOKEN_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
         const scriptDisplayEl = document.getElementById('script-display');
         const scriptTemplate = scriptDisplayEl.textContent;
+        let statusTimer;
 
         function applyUserToken() {
             const raw = document.getElementById('token-input').value.trim();
@@ -201,6 +225,7 @@
             const scriptDisplay = document.getElementById('script-display');
             const btn = document.getElementById('toggle-btn');
             const isVisible = scriptDisplay.classList.toggle('visible');
+            btn.setAttribute('aria-expanded', String(isVisible));
             btn.innerText = isVisible ? '折叠代码' : '显示代码';
         }
 
@@ -208,8 +233,13 @@
             const code = document.getElementById('script-display').textContent;
             navigator.clipboard.writeText(code).then(() => {
                 const status = document.getElementById('script-status');
+                clearTimeout(statusTimer);
+                status.textContent = '已复制!';
                 status.style.opacity = 1;
-                setTimeout(() => status.style.opacity = 0, 2000);
+                statusTimer = setTimeout(() => {
+                    status.style.opacity = 0;
+                    status.textContent = '';
+                }, 2000);
             });
         }
     </script>
