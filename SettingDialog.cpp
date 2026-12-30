@@ -108,6 +108,12 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
         wxFNTP_FONTDESC_AS_LABEL | wxFNTP_USEFONT_FOR_LABEL);
     flex_grid_sizer2->Add(m_stcFont, wxSizerFlags().Border(wxALL));
 
+    auto staticTextCustomColor = new wxStaticText(page2, wxID_ANY, wxT("自定义笔记颜色"));
+    flex_grid_sizer2->Add(staticTextCustomColor, wxSizerFlags().CenterVertical().Border(wxALL));
+
+    m_useCustomEditorColors = new wxCheckBox(page2, wxID_ANY, wxT("启用自定义字体和背景颜色"));
+    flex_grid_sizer2->Add(m_useCustomEditorColors, wxSizerFlags().CenterVertical().Border(wxALL));
+
     auto staticText8 = new wxStaticText(page2, wxID_ANY, wxT("笔记字体颜色"));
     flex_grid_sizer2->Add(staticText8, wxSizerFlags().CenterVertical().Border(wxALL));
 
@@ -265,6 +271,9 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     Bind(wxEVT_BUTTON, &SettingDialog::OnOK, this, wxID_OK);
     m_hotkey->Bind(wxEVT_KEY_DOWN, &SettingDialog::OnHotkeyPressed, this);
 
+    m_stcFGcolor->Bind(wxEVT_COLOURPICKER_CHANGED, &SettingDialog::OnEditorColorChanged, this);
+    m_stcBGcolor->Bind(wxEVT_COLOURPICKER_CHANGED, &SettingDialog::OnEditorColorChanged, this);
+
     m_netApply->Bind(wxEVT_BUTTON, &SettingDialog::OnNetApply, this);
     return true;
 }
@@ -295,14 +304,10 @@ void SettingDialog::LoadConfig() {
     if (!originData.dm_DarkModeThemeColor.Set(tempColor)) {
         originData.dm_DarkModeThemeColor = wxColour(0xB0, 0xB0, 0xB0);
     }
-    config.Read("Scintilla/Colours/Foreground", &tempColor, "#000000");
-    if (!originData.dm_stcFGcolor.Set(tempColor)) {
-        originData.dm_stcFGcolor = wxColour(*wxBLACK);
-    }
-    config.Read("Scintilla/Colours/Background", &tempColor, "#FFFFFF");
-    if (!originData.dm_stcBGcolor.Set(tempColor)) {
-        originData.dm_stcBGcolor = wxColour(*wxWHITE);
-    }
+    const EditorColorConfig editorColors = ReadEditorColorsFromConfig(originData.dm_darkmode);
+    originData.dm_useCustomEditorColors = editorColors.useCustom;
+    originData.dm_stcFGcolor = editorColors.foreground;
+    originData.dm_stcBGcolor = editorColors.background;
     originData.dm_toolbarIconSize = config.ReadLong("Toolbar/IconSize", 32);
     if (originData.dm_toolbarIconSize < 16 || originData.dm_toolbarIconSize>256)originData.dm_toolbarIconSize = 32;
     originData.dm_treeIconSize = config.ReadLong("Tree/IconSize", 64);
@@ -348,6 +353,7 @@ void SettingDialog::SaveConfig() const {
     config.Write("Toolbar/HideNavbar", changedData.dm_hideNavbar);
     config.Write("MainWindow/DefaultThemeColor", changedData.dm_DefaultThemeColor.GetAsString(wxC2S_HTML_SYNTAX));
     config.Write("MainWindow/DarkModeThemeColor", changedData.dm_DarkModeThemeColor.GetAsString(wxC2S_HTML_SYNTAX));
+    config.Write("Scintilla/Colours/UseCustom", changedData.dm_useCustomEditorColors);
     config.Write("Scintilla/Colours/Foreground", changedData.dm_stcFGcolor.GetAsString(wxC2S_HTML_SYNTAX));
     config.Write("Scintilla/Colours/Background", changedData.dm_stcBGcolor.GetAsString(wxC2S_HTML_SYNTAX));
     config.Write("Toolbar/IconSize", changedData.dm_toolbarIconSize);
@@ -380,6 +386,7 @@ void SettingDialog::SetControlState() {
     m_hideNavbar->SetValue(originData.dm_hideNavbar);
     m_DefaultThemeColor->SetColour(originData.dm_DefaultThemeColor);
     m_DarkModeThemeColor->SetColour(originData.dm_DarkModeThemeColor);
+    m_useCustomEditorColors->SetValue(originData.dm_useCustomEditorColors);
     m_stcBGcolor->SetColour(originData.dm_stcBGcolor);
     m_stcFGcolor->SetColour(originData.dm_stcFGcolor);
     m_stcFont->SetSelectedFont(originData.dm_stcFont);
@@ -412,6 +419,7 @@ void SettingDialog::GetControlState() {
     changedData.dm_hideNavbar = m_hideNavbar->GetValue();
     changedData.dm_DefaultThemeColor = m_DefaultThemeColor->GetColour();
     changedData.dm_DarkModeThemeColor = m_DarkModeThemeColor->GetColour();
+    changedData.dm_useCustomEditorColors = m_useCustomEditorColors->GetValue();
     changedData.dm_stcBGcolor = m_stcBGcolor->GetColour();
     changedData.dm_stcFGcolor = m_stcFGcolor->GetColour();
     changedData.dm_stcFont = m_stcFont->GetSelectedFont();
@@ -536,4 +544,11 @@ void SettingDialog::OnNetApply(wxCommandEvent& event) {
 
     wxLaunchDefaultBrowser(wxString::Format("http://localhost:%d", changedData.dm_port));
     event.Skip(false);
+}
+
+void SettingDialog::OnEditorColorChanged(wxColourPickerEvent& event) {
+    if (m_useCustomEditorColors && !m_useCustomEditorColors->GetValue()) {
+        m_useCustomEditorColors->SetValue(true);
+    }
+    event.Skip();
 }

@@ -2163,17 +2163,11 @@ void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
 
         m_scintilla->InitHotLinks();
 
-        if (settingsDialog.originData.dm_stcBGcolor != settingsDialog.changedData.dm_stcBGcolor) {
-            m_scintilla->StyleSetBackground(0, settingsDialog.changedData.dm_stcBGcolor);
-            m_scintilla->StyleSetBackground(wxSTC_STYLE_DEFAULT, settingsDialog.changedData.dm_stcBGcolor);
-            m_scintilla->ChangeAllStyleBackground(settingsDialog.changedData.dm_stcBGcolor);
-            m_scintilla->SetCaretForeground(GetInvertedColour(settingsDialog.changedData.dm_stcBGcolor));
-        };
-
-        if (settingsDialog.originData.dm_stcFGcolor != settingsDialog.changedData.dm_stcFGcolor) {
-            m_scintilla->StyleSetForeground(0, settingsDialog.changedData.dm_stcFGcolor);
-            m_scintilla->ChangeAllStyleForeground(settingsDialog.changedData.dm_stcFGcolor);
-        };
+        if (settingsDialog.originData.dm_useCustomEditorColors != settingsDialog.changedData.dm_useCustomEditorColors ||
+            settingsDialog.originData.dm_stcBGcolor != settingsDialog.changedData.dm_stcBGcolor ||
+            settingsDialog.originData.dm_stcFGcolor != settingsDialog.changedData.dm_stcFGcolor) {
+            m_scintilla->ApplyTheme(GetMyAppInstance()->GetDarkMode());
+        }
 
         if (settingsDialog.originData.dm_stcFont != settingsDialog.changedData.dm_stcFont) {
             m_scintilla->ChangeEditorFont(settingsDialog.changedData.dm_stcFont);
