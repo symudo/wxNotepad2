@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <wx/checkbox.h>
 #include <wx/choice.h>
@@ -47,6 +47,10 @@ public:
         int dm_ImagePreviewMaxSize;
         int dm_RecentItemMaxValue;
         int dm_autoSaveDelayMs;
+        int dm_snapshotIntervalMinutes;
+        int dm_revisionRetentionDays;
+        int dm_maxRevisionsPerNote;
+        int dm_maxBackupCount;
         wxString dm_hotkey;
 
         bool operator==(const SettingsData& other) const {
@@ -84,6 +88,10 @@ public:
                 dm_ImagePreviewMaxSize == other.dm_ImagePreviewMaxSize &&
                 dm_RecentItemMaxValue == other.dm_RecentItemMaxValue &&
                 dm_autoSaveDelayMs == other.dm_autoSaveDelayMs &&
+                dm_snapshotIntervalMinutes == other.dm_snapshotIntervalMinutes &&
+                dm_revisionRetentionDays == other.dm_revisionRetentionDays &&
+                dm_maxRevisionsPerNote == other.dm_maxRevisionsPerNote &&
+                dm_maxBackupCount == other.dm_maxBackupCount &&
                 dm_hotkey == other.dm_hotkey;
         }
         bool operator!=(const SettingsData& other) {
@@ -125,6 +133,10 @@ private:
     wxSlider* m_toolbarIconSize;
     wxSlider* m_treeIconSize;
     wxSpinCtrl* m_AutoSaveDelaySpin;
+    wxSpinCtrl* m_SnapshotIntervalSpin;
+    wxSpinCtrl* m_RevisionRetentionDaysSpin;
+    wxSpinCtrl* m_MaxRevisionsPerNoteSpin;
+    wxSpinCtrl* m_MaxBackupCountSpin;
     wxSpinCtrl* m_portSpin;
     wxTextCtrl* m_ClipboardBlackList;
     wxTextCtrl* m_ImagePreviewMaxSize;

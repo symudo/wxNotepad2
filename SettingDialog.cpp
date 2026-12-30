@@ -1,10 +1,12 @@
-﻿#include "pch.h"
+#include "pch.h"
 
 #include "App.h"
 #include "SettingDialog.h"
 #include "Helper.h"
 #include "wx/spinctrl.h"
 #include "mainFrame.h"
+#include "NoteHistoryManager.h"
+#include "DatabaseBackupManager.h"
 
 bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& title,
     const wxPoint& pos, const wxSize& size, long style, const wxString& name) {
@@ -50,6 +52,38 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
         ConvertDialogToPixels(wxSize(60, -1)), wxSP_ARROW_KEYS, 0, 60000, 1000);
     autoSaveSizer->Add(m_AutoSaveDelaySpin, wxSizerFlags().CenterVertical());
     page_sizer_1->Add(autoSaveSizer, wxSizerFlags().Border(wxALL));
+
+    page_sizer_1->AddSpacer(12);
+
+    auto historyBackupBox = new wxStaticBoxSizer(wxVERTICAL, page1, wxT("历史版本与自动备份"));
+    auto hbGrid = new wxFlexGridSizer(2, 6, 10);
+
+    hbGrid->Add(new wxStaticText(historyBackupBox->GetStaticBox(), wxID_ANY, wxT("笔记快照间隔 (分钟，0=禁用)：")),
+        wxSizerFlags().CenterVertical());
+    m_SnapshotIntervalSpin = new wxSpinCtrl(historyBackupBox->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition,
+        ConvertDialogToPixels(wxSize(60, -1)), wxSP_ARROW_KEYS, 0, 1440, 5);
+    hbGrid->Add(m_SnapshotIntervalSpin, wxSizerFlags().CenterVertical());
+
+    hbGrid->Add(new wxStaticText(historyBackupBox->GetStaticBox(), wxID_ANY, wxT("历史版本保留天数 (0=不限)：")),
+        wxSizerFlags().CenterVertical());
+    m_RevisionRetentionDaysSpin = new wxSpinCtrl(historyBackupBox->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition,
+        ConvertDialogToPixels(wxSize(60, -1)), wxSP_ARROW_KEYS, 0, 3650, 30);
+    hbGrid->Add(m_RevisionRetentionDaysSpin, wxSizerFlags().CenterVertical());
+
+    hbGrid->Add(new wxStaticText(historyBackupBox->GetStaticBox(), wxID_ANY, wxT("单篇笔记最大历史版本数：")),
+        wxSizerFlags().CenterVertical());
+    m_MaxRevisionsPerNoteSpin = new wxSpinCtrl(historyBackupBox->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition,
+        ConvertDialogToPixels(wxSize(60, -1)), wxSP_ARROW_KEYS, 1, 500, 50);
+    hbGrid->Add(m_MaxRevisionsPerNoteSpin, wxSizerFlags().CenterVertical());
+
+    hbGrid->Add(new wxStaticText(historyBackupBox->GetStaticBox(), wxID_ANY, wxT("数据库滚动备份保留份数 (0=禁用)：")),
+        wxSizerFlags().CenterVertical());
+    m_MaxBackupCountSpin = new wxSpinCtrl(historyBackupBox->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition,
+        ConvertDialogToPixels(wxSize(60, -1)), wxSP_ARROW_KEYS, 0, 100, 10);
+    hbGrid->Add(m_MaxBackupCountSpin, wxSizerFlags().CenterVertical());
+
+    historyBackupBox->Add(hbGrid, wxSizerFlags().Expand().Border(wxALL, 8));
+    page_sizer_1->Add(historyBackupBox, wxSizerFlags().Expand().Border(wxALL));
 
     page1->SetSizerAndFit(page_sizer_1);
     //page 2
@@ -373,6 +407,10 @@ void SettingDialog::LoadConfig() {
     originData.dm_RecentItemMaxValue = config.ReadLong("Tree/RecentMaxCount", 10);
     if (originData.dm_RecentItemMaxValue < 5)originData.dm_RecentItemMaxValue = 5;
     originData.dm_autoSaveDelayMs = NormalizeAutoSaveDelayMs(config.ReadLong("Scintilla/AutoSaveDelayMs", 1000));
+    originData.dm_snapshotIntervalMinutes = NormalizeSnapshotIntervalMinutes(config.ReadLong("History/SnapshotIntervalMinutes", 5));
+    originData.dm_revisionRetentionDays = NormalizeRevisionRetentionDays(config.ReadLong("History/RetentionDays", 30));
+    originData.dm_maxRevisionsPerNote = NormalizeMaxRevisionsPerNote(config.ReadLong("History/MaxRevisionsPerNote", 50));
+    originData.dm_maxBackupCount = NormalizeMaxBackupCount(config.ReadLong("Backup/MaxBackupCount", 10));
     config.Read("Scintilla/ClipboardBlackList", &originData.dm_ClipboardBlackList);
     config.Read("MainWindow/GlobalHotkey", &originData.dm_hotkey, L"Ctrl+Shift+F1");
     if (originData.dm_hotkey.IsEmpty() || originData.dm_hotkey.CmpNoCase(L"None") == 0) {
@@ -433,6 +471,10 @@ void SettingDialog::SaveConfig() const {
     config.Write("Scintilla/ImagePreviewMaxSize", changedData.dm_ImagePreviewMaxSize);
     config.Write("Tree/RecentMaxCount", changedData.dm_RecentItemMaxValue);
     config.Write("Scintilla/AutoSaveDelayMs", changedData.dm_autoSaveDelayMs);
+    config.Write("History/SnapshotIntervalMinutes", changedData.dm_snapshotIntervalMinutes);
+    config.Write("History/RetentionDays", changedData.dm_revisionRetentionDays);
+    config.Write("History/MaxRevisionsPerNote", changedData.dm_maxRevisionsPerNote);
+    config.Write("Backup/MaxBackupCount", changedData.dm_maxBackupCount);
     config.Write("Scintilla/ClipboardBlackList", changedData.dm_ClipboardBlackList);
     config.Write("MainWindow/GlobalHotkey", changedData.dm_hotkey);
     config.Write("Scintilla/Font/PointSize", changedData.dm_stcFont.GetPointSize());
@@ -470,6 +512,10 @@ void SettingDialog::SetControlState() {
     ImagePreviewMaxSize = originData.dm_ImagePreviewMaxSize;
     RecentItemMaxValue = originData.dm_RecentItemMaxValue;
     m_AutoSaveDelaySpin->SetValue(originData.dm_autoSaveDelayMs);
+    m_SnapshotIntervalSpin->SetValue(originData.dm_snapshotIntervalMinutes);
+    m_RevisionRetentionDaysSpin->SetValue(originData.dm_revisionRetentionDays);
+    m_MaxRevisionsPerNoteSpin->SetValue(originData.dm_maxRevisionsPerNote);
+    m_MaxBackupCountSpin->SetValue(originData.dm_maxBackupCount);
     m_hotkey->SetValue(originData.dm_hotkey);
     m_link1Content->SetValue(originData.dm_linkContent[0]);
     m_link1name->SetValue(originData.dm_linkName[0]);
@@ -513,6 +559,10 @@ void SettingDialog::GetControlState() {
     changedData.dm_ImagePreviewMaxSize = ImagePreviewMaxSize;
     changedData.dm_RecentItemMaxValue = RecentItemMaxValue;
     changedData.dm_autoSaveDelayMs = NormalizeAutoSaveDelayMs(m_AutoSaveDelaySpin->GetValue());
+    changedData.dm_snapshotIntervalMinutes = NormalizeSnapshotIntervalMinutes(m_SnapshotIntervalSpin->GetValue());
+    changedData.dm_revisionRetentionDays = NormalizeRevisionRetentionDays(m_RevisionRetentionDaysSpin->GetValue());
+    changedData.dm_maxRevisionsPerNote = NormalizeMaxRevisionsPerNote(m_MaxRevisionsPerNoteSpin->GetValue());
+    changedData.dm_maxBackupCount = NormalizeMaxBackupCount(m_MaxBackupCountSpin->GetValue());
     changedData.dm_hotkey = m_hotkey->GetValue();
     changedData.dm_linkContent[0] = m_link1Content->GetValue();
     changedData.dm_linkName[0] = m_link1name->GetValue();

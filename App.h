@@ -34,7 +34,13 @@ public:
 #endif
     }
     wxString GetConfigFilePath() const { return ConfigFilePath; }
-    //wxString GetDBFilePath() const{ return DBFilePath; }
+    wxString GetDBFilePath() const { return DBFilePath; }
+    wxString GetBackupDirPath() const;
+    wxString ConsumeStartupBackupError() {
+        wxString err = m_startupBackupError;
+        m_startupBackupError.Clear();
+        return err;
+    }
     ThemeMode GetThemeMode() const { return m_themeMode; }
     void SetThemeMode(ThemeMode mode) { m_themeMode = mode; }
     bool GetDarkMode() const { return m_DarkMode; }
@@ -68,6 +74,7 @@ private:
     unsigned long m_waitParentPid = 0; // 重启时等待退出的旧进程 PID
     wxString DBFilePath; // 当前数据库文件路径
     wxString ConfigFilePath; // 配置文件路径
+    wxString m_startupBackupError; // 启动时备份失败的错误信息
     wxString PortableImagesFold = wxEmptyString;
     wxString g_apiToken;
     mutable std::mutex m_tokenMutex;

@@ -1,4 +1,4 @@
-﻿#include "pch.h"
+#include "pch.h"
 #include <algorithm>
 #include "Dialogs.h"
 #include "mainFrame.h"
@@ -295,4 +295,134 @@ void TagDialog::OnCancel(wxCommandEvent& event) {
     // 退出对话框
     EndModal(wxID_CANCEL);
 }
+
+namespace {
+
+wxString FormatRevisionTimestampLocal(const std::string& utcStr) {
+    wxDateTime dt;
+    wxString raw = wxString::FromUTF8(utcStr.c_str(), utcStr.size());
+    if (dt.ParseISOCombined(raw, ' ')) {
+        dt.MakeFromTimezone(wxDateTime::UTC);
+        return dt.Format("%Y-%m-%d %H:%M:%S");
+    }
+    return raw;
+}
+
+} // namespace
+
+NoteHistoryDialog::NoteHistoryDialog(wxWindow* parent, const wxString& noteTitle, std::vector<NoteRevision> revisions)
+    : wxDialog(
+          parent,
+          wxID_ANY,
+          noteTitle.IsEmpty() ? wxString(L"笔记历史版本") : (wxString(L"笔记历史版本 - ") + noteTitle),
+          wxDefaultPosition,
+          wxDefaultSize,
+          wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
+      m_revisions(std::move(revisions)) {
+    SetSize(wxSize(FromDIP(780), FromDIP(520)));
+    SetMinSize(wxSize(FromDIP(560), FromDIP(380)));
+
+    wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
+
+    wxString headerText = m_revisions.empty()
+        ? wxString(L"当前笔记暂无历史版本。编辑笔记并达到快照间隔后会自动保存历史快照。")
+        : wxString::Format(L"共 %zu 个历史版本（恢复前将自动把当前内容保存为安全快照）：", m_revisions.size());
+    mainSizer->Add(new wxStaticText(this, wxID_ANY, headerText), 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+
+    wxBoxSizer* contentSizer = new wxBoxSizer(wxHORIZONTAL);
+
+    // 左侧：历史版本时间列表
+    wxBoxSizer* leftSizer = new wxBoxSizer(wxVERTICAL);
+    leftSizer->Add(new wxStaticText(this, wxID_ANY, L"快照列表："), 0, wxBOTTOM, FromDIP(4));
+    m_revisionList = new wxListBox(this, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(240), -1));
+    for (const auto& rev : m_revisions) {
+        wxString contentWx = wxString::FromUTF8(rev.content.c_str(), rev.content.size());
+        wxString label = wxString::Format(L"%s  (%zu 字)", FormatRevisionTimestampLocal(rev.createdAt), contentWx.length());
+        m_revisionList->Append(label);
+    }
+    leftSizer->Add(m_revisionList, 1, wxEXPAND);
+    contentSizer->Add(leftSizer, 0, wxEXPAND | wxRIGHT, FromDIP(10));
+
+    // 右侧：只读预览区
+    wxBoxSizer* rightSizer = new wxBoxSizer(wxVERTICAL);
+    m_metaLabel = new wxStaticText(this, wxID_ANY, L"版本预览：");
+    rightSizer->Add(m_metaLabel, 0, wxBOTTOM, FromDIP(4));
+    m_previewCtrl = new wxTextCtrl(
+        this,
+        wxID_ANY,
+        wxEmptyString,
+        wxDefaultPosition,
+        wxDefaultSize,
+        wxTE_MULTILINE | wxTE_READONLY | wxTE_WORDWRAP);
+    rightSizer->Add(m_previewCtrl, 1, wxEXPAND);
+    contentSizer->Add(rightSizer, 1, wxEXPAND);
+
+    mainSizer->Add(contentSizer, 1, wxEXPAND | wxALL, FromDIP(12));
+
+    // 底部操作按钮
+    wxBoxSizer* btnSizer = new wxBoxSizer(wxHORIZONTAL);
+    btnSizer->AddStretchSpacer();
+    m_restoreBtn = new wxButton(this, wxID_OK, L"恢复此版本");
+    wxButton* closeBtn = new wxButton(this, wxID_CANCEL, L"关闭");
+    btnSizer->Add(m_restoreBtn, 0, wxRIGHT, FromDIP(8));
+    btnSizer->Add(closeBtn, 0);
+    mainSizer->Add(btnSizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
+
+    SetSizer(mainSizer);
+    ApplyDialogTheme(this, GetMyAppInstance()->GetDarkMode());
+    Layout();
+    CenterOnParent();
+
+    m_revisionList->Bind(wxEVT_LISTBOX, &NoteHistoryDialog::OnRevisionSelected, this);
+    m_revisionList->Bind(wxEVT_LISTBOX_DCLICK, &NoteHistoryDialog::OnRestore, this);
+    m_restoreBtn->Bind(wxEVT_BUTTON, &NoteHistoryDialog::OnRestore, this);
+
+    if (!m_revisions.empty()) {
+        m_revisionList->SetSelection(0);
+        UpdatePreviewForIndex(0);
+    } else {
+        m_restoreBtn->Enable(false);
+        m_previewCtrl->SetValue(L"（暂无可预览的历史版本）");
+    }
+}
+
+void NoteHistoryDialog::OnRevisionSelected(wxCommandEvent& event) {
+    UpdatePreviewForIndex(event.GetSelection());
+}
+
+void NoteHistoryDialog::UpdatePreviewForIndex(int index) {
+    if (index < 0 || static_cast<size_t>(index) >= m_revisions.size()) {
+        m_selectedRevisionId = -1;
+        if (m_restoreBtn) m_restoreBtn->Enable(false);
+        if (m_previewCtrl) m_previewCtrl->Clear();
+        if (m_metaLabel) m_metaLabel->SetLabel(L"版本预览：");
+        return;
+    }
+
+    const NoteRevision& rev = m_revisions[static_cast<size_t>(index)];
+    m_selectedRevisionId = rev.id;
+    wxString contentWx = wxString::FromUTF8(rev.content.c_str(), rev.content.size());
+    if (m_metaLabel) {
+        m_metaLabel->SetLabel(wxString::Format(
+            L"版本预览（%s，共 %zu 字%s）：",
+            FormatRevisionTimestampLocal(rev.createdAt),
+            contentWx.length(),
+            rev.styleData.empty() ? L"" : L"，含样式"));
+    }
+    if (m_previewCtrl) {
+        m_previewCtrl->SetValue(contentWx);
+        m_previewCtrl->SetInsertionPoint(0);
+    }
+    if (m_restoreBtn) {
+        m_restoreBtn->Enable(true);
+    }
+}
+
+void NoteHistoryDialog::OnRestore(wxCommandEvent& WXUNUSED(event)) {
+    if (m_selectedRevisionId <= 0) {
+        return;
+    }
+    EndModal(wxID_OK);
+}
+
 

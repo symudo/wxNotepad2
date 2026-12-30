@@ -1192,16 +1192,8 @@ void MyTreeCtrl::OnTreeKeyDown(wxTreeEvent& event){
         case ErrorTypeID:return;
         case TrashItemID:
         {
-            wxTreeItemId parentItem = GetItemParent(selectedItem);
-            sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
-            DeleteItemAndData(db, selectedItem);
-            sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
-            Delete(selectedItem);
-            if (parentItem.IsOk()){
-                sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
-                UpdateNodeOrderForParent(db, parentItem);
-                sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
-            }
+            wxCommandEvent deleteEvt;
+            OnDeleteItem(deleteEvt);
             return;
         }
         case FolderItemID:
@@ -1886,6 +1878,7 @@ void MyTreeCtrl::OnItemMenu(wxTreeEvent& event){
             menu.GetMenuItems()[menu.GetMenuItemCount() - 1]->Enable(hasRemoveTags);
 
             menu.AppendSeparator();
+            menu.Append(MainFrame::MENU_NOTE_HISTORY, L"历史版本...");
             menu.Append(MainFrame::MENU_COPY_AS_TXT, L"复制为 TXT 文件");
             menu.Append(MainFrame::MENU_COPY_AS_MD, L"复制为 MD 文件");
         } else{
@@ -1943,6 +1936,7 @@ void MyTreeCtrl::OnItemMenu(wxTreeEvent& event){
         auto itemData = static_cast<MyTreeItemData*>(GetItemData(clickedItem));
         if (!itemData) break;
         if (!itemData->IsFolder()){
+            menu.Append(MainFrame::MENU_NOTE_HISTORY, L"历史版本...");
             auto addTagMenu = new wxMenu();
             auto removeTagMenu = new wxMenu();
 
@@ -2187,13 +2181,36 @@ void MyTreeCtrl::ExportNode(const wxString& currentBaseDir, const wxTreeItemId& 
 }
 
 void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
+    sqlite3* db = GetMyAppInstance()->db;
+    int trashCount = 0;
+    {
+        sqlite3_stmt* countStmt = nullptr;
+        if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM PATHS WHERE TRASHED = 1;", -1, &countStmt, nullptr) == SQLITE_OK){
+            if (sqlite3_step(countStmt) == SQLITE_ROW){
+                trashCount = sqlite3_column_int(countStmt, 0);
+            }
+            sqlite3_finalize(countStmt);
+        }
+    }
+    if (trashCount <= 0){
+        return;
+    }
+
+    int confirm = wxMessageBox(
+        wxString::Format(L"确定要永久清空回收站吗？\n回收站中共有 %d 个项目，此操作不可撤销，所有内容及历史版本将被永久删除。", trashCount),
+        L"确认清空回收站",
+        wxYES_NO | wxNO_DEFAULT | wxICON_WARNING,
+        this);
+    if (confirm != wxYES){
+        return;
+    }
+
     //处理焦点：无论当前是否停留在回收站子项，清空前都切回回收站根节点，防止后续事件携带已删除子项的失效句柄
     auto currentItem = m_idToItem[TrashRootID];
     if (GetSelection() != currentItem){
         SelectItem(currentItem);
     }
 
-    sqlite3* db = GetMyAppInstance()->db;
     sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
     std::vector<int> itemsToDelete;
     const char* sql = "DELETE FROM PATHS WHERE TRASHED = 1 RETURNING ID;";
@@ -2211,6 +2228,9 @@ void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
     }
     sqlite3_finalize(stmt);
     sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    if (m_mainFrame){
+        m_mainFrame->MarkDatabaseDirty();
+    }
 
     for (auto&& id : itemsToDelete){
         m_idToItem.erase(id);
@@ -2233,6 +2253,17 @@ void MyTreeCtrl::OnDeleteItem(wxCommandEvent& event){
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
     if (itemData == nullptr || !itemData->IsTrashed())
         return;
+
+    wxString itemKind = itemData->IsFolder() ? L"文件夹" : L"笔记";
+    int confirm = wxMessageBox(
+        wxString::Format(L"确定要永久删除%s“%s”吗？\n此操作不可撤销，删除后无法恢复。", itemKind, itemData->GetName()),
+        L"确认永久删除",
+        wxYES_NO | wxNO_DEFAULT | wxICON_WARNING,
+        this);
+    if (confirm != wxYES){
+        return;
+    }
+
     wxTreeItemId parentItem = GetItemParent(item);
     sqlite3* db = GetMyAppInstance()->db;
     sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
@@ -2244,6 +2275,9 @@ void MyTreeCtrl::OnDeleteItem(wxCommandEvent& event){
         sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
         UpdateNodeOrderForParent(db, parentItem);
         sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    }
+    if (m_mainFrame){
+        m_mainFrame->MarkDatabaseDirty();
     }
     event.Skip();
 }

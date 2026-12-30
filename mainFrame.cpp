@@ -12,6 +12,7 @@
 #include "SVG_ICON.h"
 #include <picojson/picojson.h>
 #include "MongooseServer.h"
+#include "DatabaseBackupManager.h"
 #include "resource.h"
 
 class FindReplaceBar : public wxPanel {
@@ -414,6 +415,7 @@ void MainFrame::CreatMenuBar() {
     editMenu->Append(MENU_UNDO, L"撤销(&U)\tCtrl-Z");
     editMenu->Append(MENU_REDO, L"恢复(&R)\tCtrl-Y");
     editMenu->Append(MENU_RESTORE, L"还原初始内容(&A)", L"还原当前笔记的初始内容");
+    editMenu->Append(MENU_NOTE_HISTORY, L"历史版本(&H)...\tCtrl-Shift-H", L"查看并恢复当前笔记的历史版本");
     editMenu->AppendSeparator();
     editMenu->Append(MENU_SELECTALL, L"全选(&S)\tCtrl-A");
     editMenu->Append(MENU_CUT, L"剪切(&T)\tCtrl-X");
@@ -583,6 +585,9 @@ void MainFrame::CreatMenuBar() {
     toolsMenu->AppendSeparator();
     toolsMenu->Append(MENU_GLOBAL_SETTINGS, L"全局设置(&G)...");
     toolsMenu->Append(MENU_EDIT_CONFIGFILE, L"编辑配置文件(&E)");
+    toolsMenu->AppendSeparator();
+    toolsMenu->Append(MENU_BACKUP_NOW, L"立即备份数据库(&K)", L"立即创建一份数据库在线备份");
+    toolsMenu->Append(MENU_OPEN_BACKUP_DIR, L"打开备份文件夹(&B)", L"在资源管理器中打开数据库自动备份目录");
     //toolsMenu->Append(MENU_WINDOW_SNAP, L"窗口吸附", "", wxITEM_CHECK);
     //toolsMenu->Append(MENU_TOOLBAR_DISPLAY, L"工具栏显示", "", wxITEM_CHECK);
     //toolsMenu->AppendSeparator();
@@ -802,6 +807,10 @@ MainFrame::MainFrame(const wxString& title) : wxFrame(NULL, wxID_ANY, title) {
     m_recentMaxCount = config->ReadLong("Tree/RecentMaxCount", 10);
     if (m_recentMaxCount < 5)m_recentMaxCount = 5;
     m_autoSaveDelayMs = NormalizeAutoSaveDelayMs(config->ReadLong("Scintilla/AutoSaveDelayMs", 1000));
+    m_revisionSettings.snapshotIntervalMinutes = NormalizeSnapshotIntervalMinutes(config->ReadLong("History/SnapshotIntervalMinutes", 5));
+    m_revisionSettings.retentionDays = NormalizeRevisionRetentionDays(config->ReadLong("History/RetentionDays", 30));
+    m_revisionSettings.maxRevisionsPerNote = NormalizeMaxRevisionsPerNote(config->ReadLong("History/MaxRevisionsPerNote", 50));
+    m_maxBackupCount = NormalizeMaxBackupCount(config->ReadLong("Backup/MaxBackupCount", 10));
     for (int i = 0; i < 9; ++i) {
         m_quickSwitchMenuIds[i] = config->ReadLong("Shortcuts/Shortcut" + std::to_string(i + 1), 0);
     }
@@ -836,6 +845,22 @@ MainFrame::MainFrame(const wxString& title) : wxFrame(NULL, wxID_ANY, title) {
     m_tree->SelectItem(m_tree->GetCurrentItem());
 
     m_autoSaveTimer.SetOwner(this, ID_TIMER_AUTOSAVE);
+    m_backupTimer.SetOwner(this, ID_TIMER_BACKUP);
+    if (m_maxBackupCount > 0) {
+        m_backupTimer.Start(15 * 60 * 1000);
+    }
+    wxString startupBackupErr = GetMyAppInstance()->ConsumeStartupBackupError();
+    if (!startupBackupErr.IsEmpty()) {
+        CallAfter([this, startupBackupErr]() {
+            if (m_exiting || IsBeingDeleted()) return;
+            SetStatusText(L"启动时创建数据库自动备份失败", 0);
+            wxMessageBox(
+                L"启动时创建数据库自动备份失败，但不影响正常使用：\n" + startupBackupErr,
+                L"备份提醒",
+                wxOK | wxICON_WARNING,
+                this);
+        });
+    }
     RegisterGlobalHotkey();
     //快捷键
     wxAcceleratorEntry entry[3];
@@ -856,6 +881,7 @@ MainFrame::MainFrame(const wxString& title) : wxFrame(NULL, wxID_ANY, title) {
 MainFrame::~MainFrame() {
     m_exiting = true;
     m_autoSaveTimer.Stop();
+    m_backupTimer.Stop();
     if (m_updateRequest.IsOk()) {
         m_updateRequest.Cancel();
         m_updateRequest = wxWebRequest();
@@ -943,6 +969,7 @@ void MainFrame::InitBind() {
     Bind(wxEVT_ICONIZE, [this](wxIconizeEvent&) {if (IsIconized() && m_minimizeToTray) { if (m_tree) { m_tree->CommitPendingLabelEdit(); } FlushAutoSave(); Hide(); }; });
     Bind(wxEVT_ACTIVATE, &MainFrame::OnActivate, this);
     Bind(wxEVT_TIMER, &MainFrame::OnAutoSaveTimer, this, ID_TIMER_AUTOSAVE);
+    Bind(wxEVT_TIMER, &MainFrame::OnBackupTimer, this, ID_TIMER_BACKUP);
     Bind(wxEVT_QUERY_END_SESSION, [this](wxCloseEvent& event) {
         PersistStateBeforeExit(false);
         event.Skip();
@@ -969,6 +996,7 @@ void MainFrame::InitBind() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {if (!m_scintilla->CanUndo()) return; m_scintilla->Undo(); }, MENU_UNDO);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {if (!m_scintilla->CanRedo()) return; m_scintilla->Redo(); }, MENU_REDO);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_tree->RestoreNoteContent(); }, MENU_RESTORE);
+    Bind(wxEVT_MENU, &MainFrame::OnNoteHistory, this, MENU_NOTE_HISTORY);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->SelectAll(); }, MENU_SELECTALL);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {if (!m_scintilla->CanCut()) { m_scintilla->LineCut(); return; } m_scintilla->Cut(); }, MENU_CUT);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->CopyAllowLine(); }, MENU_COPY);
@@ -1035,6 +1063,8 @@ void MainFrame::InitBind() {
         }, MENU_NET_SERVER);
     Bind(wxEVT_MENU, &MainFrame::OnGlobalSettings, this, MENU_GLOBAL_SETTINGS);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {auto app = GetMyAppInstance(); wxLaunchDefaultApplication(app->GetConfigFilePath()); }, MENU_EDIT_CONFIGFILE);
+    Bind(wxEVT_MENU, &MainFrame::OnBackupNow, this, MENU_BACKUP_NOW);
+    Bind(wxEVT_MENU, &MainFrame::OnOpenBackupDir, this, MENU_OPEN_BACKUP_DIR);
     //帮助菜单
     Bind(wxEVT_MENU, &MainFrame::OnAbout, this, ID_About);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
@@ -1236,6 +1266,12 @@ bool MainFrame::SaveNoteContent(int noteID) {
 
     // 检查内容是否被修改
     if (contentModified) {
+        wxString currentContent = m_scintilla->GetValue();
+        wxScopedCharBuffer utf8Buf = currentContent.ToUTF8();
+        std::string currentContentUtf8(utf8Buf.data() ? utf8Buf.data() : "", utf8Buf.length());
+        // 在覆写 NOTES 前按配置的间隔捕获上一版本快照，并自动清理过期历史
+        CaptureNoteRevisionIfNeeded(db, noteID, currentContentUtf8, m_revisionSettings);
+
         // 内容有改动，更新CONTENT、MODIFY_TIME和ACCESS_TIME
         const char* sql_update = "UPDATE NOTES SET CONTENT = ?, STYLEDATA = ?, MODIFY_TIME = CURRENT_TIMESTAMP, ACCESS_TIME = CURRENT_TIMESTAMP WHERE ID = ?;";
         if (sqlite3_prepare_v2(db, sql_update, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -1244,8 +1280,7 @@ bool MainFrame::SaveNoteContent(int noteID) {
             return false;
         }
 
-        wxString currentContent = m_scintilla->GetValue();
-        sqlite3_bind_text(stmt, 1, currentContent.utf8_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 1, currentContentUtf8.c_str(), static_cast<int>(currentContentUtf8.size()), SQLITE_TRANSIENT);
         bindStyleBlob(stmt, 2);
         sqlite3_bind_int(stmt, 3, noteID);
 
@@ -1282,6 +1317,8 @@ bool MainFrame::SaveNoteContent(int noteID) {
         sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
         return false;
     }
+
+    MarkDatabaseDirty();
 
     if (noteID == m_currentNoteID) {
         m_autoSaveTimer.Stop();
@@ -1343,6 +1380,121 @@ void MainFrame::FlushAutoSave() {
 
 void MainFrame::OnAutoSaveTimer(wxTimerEvent& WXUNUSED(event)) {
     SaveCurrentNoteIfModified();
+}
+
+bool MainFrame::RunRollingBackup(bool userInitiated) {
+    auto app = GetMyAppInstance();
+    if (!app || !app->db) {
+        return false;
+    }
+    int maxBackups = userInitiated ? (m_maxBackupCount > 0 ? m_maxBackupCount : 1) : m_maxBackupCount;
+    if (maxBackups <= 0) {
+        return true;
+    }
+    wxScopedCharBuffer dbPathUtf8 = app->GetDBFilePath().ToUTF8();
+    if (!dbPathUtf8.data() || dbPathUtf8.length() == 0) {
+        return false;
+    }
+
+    std::string errStr;
+    std::string createdPathUtf8;
+    if (CreateRollingBackup(
+            app->db,
+            std::string(dbPathUtf8.data(), dbPathUtf8.length()),
+            maxBackups,
+            errStr,
+            &createdPathUtf8)) {
+        m_dbDirtySinceLastBackup = false;
+        m_backupErrorNotified = false;
+        wxFileName fn(wxString::FromUTF8(createdPathUtf8.c_str(), createdPathUtf8.size()));
+        SetStatusText(L"已创建数据库备份：" + fn.GetFullName(), 0);
+        if (userInitiated) {
+            wxMessageBox(
+                L"数据库在线备份创建成功：\n" + fn.GetFullPath(),
+                L"备份成功",
+                wxOK | wxICON_INFORMATION,
+                this);
+        }
+        return true;
+    }
+
+    wxString errWx = wxString::FromUTF8(errStr.c_str(), errStr.size());
+    _wxLogError(L"创建数据库滚动备份失败: %s", errWx);
+    SetStatusText(L"数据库备份失败", 0);
+    if (userInitiated || !m_backupErrorNotified) {
+        m_backupErrorNotified = true;
+        wxMessageBox(
+            L"创建数据库自动备份失败（不影响正常编辑）：\n" + errWx,
+            L"备份失败",
+            wxOK | wxICON_WARNING,
+            this);
+    }
+    return false;
+}
+
+void MainFrame::OnBackupTimer(wxTimerEvent& WXUNUSED(event)) {
+    if (m_exiting || IsBeingDeleted() || m_maxBackupCount <= 0) {
+        return;
+    }
+    if (!m_dbDirtySinceLastBackup) {
+        return;
+    }
+    RunRollingBackup(false);
+}
+
+void MainFrame::OnBackupNow(wxCommandEvent& WXUNUSED(event)) {
+    FlushAutoSave();
+    RunRollingBackup(true);
+}
+
+void MainFrame::OnOpenBackupDir(wxCommandEvent& WXUNUSED(event)) {
+    auto app = GetMyAppInstance();
+    if (!app) return;
+    wxString backupDir = app->GetBackupDirPath();
+    if (backupDir.IsEmpty()) return;
+    if (!wxFileName::DirExists(backupDir)) {
+        if (!wxFileName::Mkdir(backupDir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
+            wxMessageBox(L"无法创建备份文件夹：\n" + backupDir, L"错误", wxOK | wxICON_ERROR, this);
+            return;
+        }
+    }
+    wxLaunchDefaultApplication(backupDir);
+}
+
+void MainFrame::OnNoteHistory(wxCommandEvent& WXUNUSED(event)) {
+    if (!m_tree) return;
+    wxTreeItemId selectedItem = m_tree->GetSelection();
+    if (!selectedItem.IsOk()) return;
+    int type = m_tree->GetTreeItemType(selectedItem);
+    if (type != MyTreeCtrl::FolderItemID && type != MyTreeCtrl::WebCollectionItemID) return;
+    auto data = static_cast<MyTreeItemData*>(m_tree->GetItemData(selectedItem));
+    if (!data || data->IsFolder() || data->GetNoteID() <= 0) return;
+
+    // 先将当前编辑区未落盘的修改写入数据库，确保恢复前的安全快照完整保留最新编辑内容
+    FlushAutoSave();
+
+    int noteId = data->GetNoteID();
+    sqlite3* db = GetMyAppInstance()->db;
+    if (!db) return;
+
+    std::vector<NoteRevision> revisions = ListNoteRevisions(db, noteId);
+    NoteHistoryDialog dlg(this, data->GetName(), std::move(revisions));
+    if (dlg.ShowModal() == wxID_OK && !m_exiting && !IsBeingDeleted()) {
+        int64_t revId = dlg.GetSelectedRevisionId();
+        if (revId <= 0) return;
+        std::string errStr;
+        if (RestoreNoteRevision(db, noteId, revId, m_revisionSettings, &errStr)) {
+            MarkDatabaseDirty();
+            m_tree->RestoreNoteContent();
+            SetStatusText(L"已恢复历史版本（当前内容已自动保存为安全快照）", 0);
+        } else {
+            wxMessageBox(
+                L"恢复历史版本失败：\n" + wxString::FromUTF8(errStr.c_str(), errStr.size()),
+                L"恢复失败",
+                wxOK | wxICON_ERROR,
+                this);
+        }
+    }
 }
 
 void MainFrame::OnActivate(wxActivateEvent& event) {
@@ -2142,6 +2294,15 @@ void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
             m_autoSaveTimer.Stop();
         } else if (m_autoSaveTimer.IsRunning()) {
             m_autoSaveTimer.Start(m_autoSaveDelayMs, wxTIMER_ONE_SHOT);
+        }
+        m_revisionSettings.snapshotIntervalMinutes = settingsDialog.changedData.dm_snapshotIntervalMinutes;
+        m_revisionSettings.retentionDays = settingsDialog.changedData.dm_revisionRetentionDays;
+        m_revisionSettings.maxRevisionsPerNote = settingsDialog.changedData.dm_maxRevisionsPerNote;
+        m_maxBackupCount = settingsDialog.changedData.dm_maxBackupCount;
+        if (m_maxBackupCount <= 0) {
+            m_backupTimer.Stop();
+        } else if (!m_backupTimer.IsRunning()) {
+            m_backupTimer.Start(15 * 60 * 1000);
         }
         SetClipboardBlackList();
 

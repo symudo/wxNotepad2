@@ -27,6 +27,8 @@ set(SOURCE_FILES
     Tray.cpp
     Dialogs.cpp
     SettingDialog.cpp 
+    NoteHistoryManager.cpp
+    DatabaseBackupManager.cpp
  "MongooseServer.cpp")
 
 set(RESOURCE_FILES

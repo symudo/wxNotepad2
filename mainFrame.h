@@ -10,6 +10,7 @@
 #include "wx/simplebook.h"  
 #include <wx/webrequest.h>
 #include "MySTC.h"
+#include "NoteHistoryManager.h"
 
 class MyTreeCtrl;
 class MyCardViewPanel;
@@ -43,6 +44,7 @@ public:
     void FreezeSplitter()const { m_splitter->Freeze(); }
     void ThawSplitter()const { m_splitter->Thaw(); }
     bool RestartServer();
+    void MarkDatabaseDirty() { m_dbDirtySinceLastBackup = true; }
 
     MySTC* m_scintilla;
     MyCardViewPanel* m_cardViewPanel;
@@ -80,6 +82,8 @@ public:
         // 工具菜单
         MENU_GLOBAL_SETTINGS,
         MENU_EDIT_CONFIGFILE,
+        MENU_BACKUP_NOW,
+        MENU_OPEN_BACKUP_DIR,
         MENU_CHECK_UPDATE,
         MENU_HELP_TOPICS,
 
@@ -93,6 +97,7 @@ public:
         MENU_UNDO,
         MENU_REDO,
         MENU_RESTORE,
+        MENU_NOTE_HISTORY,
         MENU_SELECTALL,
         MENU_CUT,
         MENU_COPY,
@@ -191,6 +196,7 @@ public:
         ID_HOTKEY_FOCUSTREE,
         ID_HOTKEY_FOCUSEDITOR,
         ID_TIMER_AUTOSAVE,
+        ID_TIMER_BACKUP,
         //快速切换菜单，由OnUpdateQuickSwitchMenu管理
         MENU_QUICK_SWITCH_BASE = wxID_HIGHEST + 200, // 快速切换子菜单的基ID
         MENU_DELETE_HOTKEY_BASE = wxID_HIGHEST + 250,
@@ -232,7 +238,12 @@ private:
     int m_savedSplitterPos = 400;
     int m_currentNoteID = -1;
     int m_autoSaveDelayMs = 1000;
+    NoteRevisionSettings m_revisionSettings;
+    int m_maxBackupCount = 10;
+    bool m_dbDirtySinceLastBackup = false;
+    bool m_backupErrorNotified = false;
     wxTimer m_autoSaveTimer;
+    wxTimer m_backupTimer;
     wxWebRequest m_updateRequest;
     HWND m_hMainFrame;
     MongooseServer* m_server;
@@ -262,6 +273,11 @@ private:
     void OnToggleTree(wxCommandEvent& event);
     void TouchNoteAccessTime(int noteID);
     void OnAutoSaveTimer(wxTimerEvent& event);
+    void OnBackupTimer(wxTimerEvent& event);
+    void OnNoteHistory(wxCommandEvent& event);
+    void OnBackupNow(wxCommandEvent& event);
+    void OnOpenBackupDir(wxCommandEvent& event);
+    bool RunRollingBackup(bool userInitiated);
     void OnActivate(wxActivateEvent& event);
     void OnShowNoteContent(wxTreeEvent& event);
     void OnEditTags(wxCommandEvent& event);

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include <wx/dialog.h>
 #include <wx/arrstr.h>
 #include <wx/textctrl.h>
@@ -9,8 +9,11 @@
 #include <unordered_set>
 #include <wx/hyperlink.h>
 #include <wx/statline.h>
+#include <wx/listbox.h>
+#include <wx/datetime.h>
 #include "Helper.h"
 #include "SVG_ICON.h"
+#include "NoteHistoryManager.h"
 
 class MainFrame;
 
@@ -126,4 +129,22 @@ public:
         ApplyDialogTheme(this, GetMyAppInstance()->GetDarkMode());
         CenterOnParent();
     }
+};
+
+class NoteHistoryDialog : public wxDialog {
+public:
+    NoteHistoryDialog(wxWindow* parent, const wxString& noteTitle, std::vector<NoteRevision> revisions);
+    int64_t GetSelectedRevisionId() const { return m_selectedRevisionId; }
+
+private:
+    void OnRevisionSelected(wxCommandEvent& event);
+    void OnRestore(wxCommandEvent& event);
+    void UpdatePreviewForIndex(int index);
+
+    std::vector<NoteRevision> m_revisions;
+    int64_t m_selectedRevisionId = -1;
+    wxListBox* m_revisionList = nullptr;
+    wxTextCtrl* m_previewCtrl = nullptr;
+    wxStaticText* m_metaLabel = nullptr;
+    wxButton* m_restoreBtn = nullptr;
 };

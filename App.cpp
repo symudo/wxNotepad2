@@ -6,9 +6,19 @@
 #include "Helper.h"
 #include "SVG_ICON.h"
 #include "wx/imagwebp.h"
+#include "DatabaseBackupManager.h"
 static int register_char_tokenizer(sqlite3* db, char** pzErrMsg);
 
 wxIMPLEMENT_APP(MyApp);
+
+wxString MyApp::GetBackupDirPath() const {
+    wxScopedCharBuffer utf8 = DBFilePath.ToUTF8();
+    if (!utf8.data() || utf8.length() == 0) {
+        return wxEmptyString;
+    }
+    std::string dirUtf8 = GetBackupDirectoryPathUtf8(std::string(utf8.data(), utf8.length()));
+    return wxString::FromUTF8(dirUtf8.c_str(), dirUtf8.size());
+}
 
 void MyApp::UpdateThemeColor() {
     wxConfigBase* config = wxConfigBase::Get();
@@ -149,6 +159,7 @@ bool MyApp::OnInit() {
         "BEGIN TRANSACTION;"
         SQLITE_CREATE_TABLE_PATHS
         SQLITE_CREATE_TABLE_NOTES
+        SQLITE_CREATE_TABLE_NOTE_REVISIONS
         //SQLITE_NOTES_ADD_URL
         SQLITE_CREATE_TABLE_TAGS
         SQLITE_CREATE_TABLE_PATHS_TAGS
@@ -201,6 +212,18 @@ bool MyApp::OnInit() {
 
     sqlite3_free(err_msg);
     err_msg = nullptr;
+    // 启动时创建滚动 SQLite 在线备份（WAL 模式安全；失败仅记录并提示，不阻塞启动）
+    {
+        wxConfigBase* backupCfg = wxConfigBase::Get();
+        int maxBackups = NormalizeMaxBackupCount(backupCfg ? backupCfg->ReadLong("Backup/MaxBackupCount", 10) : 10);
+        if (maxBackups > 0 && dbPathBuffer.data()) {
+            std::string backupErr;
+            if (!CreateRollingBackup(db, std::string(dbPathBuffer.data(), dbPathBuffer.length()), maxBackups, backupErr)) {
+                m_startupBackupError = wxString::FromUTF8(backupErr);
+                _wxLogError(L"启动时创建数据库备份失败: %s", m_startupBackupError);
+            }
+        }
+    }
     //数据库初始化结束
     //注册图像处理器
     wxImage::AddHandler(new wxPNGHandler);
@@ -268,7 +291,7 @@ bool MyApp::OnCmdLineParsed(wxCmdLineParser& parser) {
     if (parser.Found("d", &providedPath)) {
         wxFileName fn(providedPath);
         fn.MakeAbsolute();
-        if (fn.GetFullName().Lower() == wxString("wxnotepad.db")) {
+        if (fn.GetExt().Lower() == wxString("db")) {
             if (fn.IsDirWritable() || wxFileName::DirExists(fn.GetPath())) {
                 DBFilePath = fn.GetFullPath();
                 m_useExternalDB = true;
@@ -277,11 +300,11 @@ bool MyApp::OnCmdLineParsed(wxCmdLineParser& parser) {
                 return false;
             }
         } else {
-            wxMessageBox(L"错误的文件名，请指定\"wxNotePad.db\"文件", L"错误", wxOK | wxICON_ERROR);
+            wxMessageBox(L"错误的文件名，请指定 \".db\" 数据库文件", L"错误", wxOK | wxICON_ERROR);
             return false;
         }
     } else if (parser.Found("o")) {
-        wxFileDialog openFileDialog(nullptr, L"选择数据库文件", "", "", L"wxNotePad数据库|wxNotePad.db", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+        wxFileDialog openFileDialog(nullptr, L"选择数据库文件", "", "", L"wxNotePad数据库 (*.db)|*.db", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
         if (openFileDialog.ShowModal() == wxID_OK) {
             DBFilePath = openFileDialog.GetPath();
             m_useExternalDB = true;

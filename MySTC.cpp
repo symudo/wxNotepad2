@@ -1760,6 +1760,7 @@ void MySTC::OnContextMenu(wxCommandEvent& event) {
 
     Menu.Append(MainFrame::MENU_UNDO, L"撤销\tCtrl-Z");
     Menu.Append(MainFrame::MENU_REDO, L"恢复\tCtrl-Y");
+    Menu.Append(MainFrame::MENU_NOTE_HISTORY, L"历史版本...\tCtrl-Shift-H");
     Menu.AppendSeparator();
     Menu.Append(MainFrame::MENU_SELECTALL, L"全选\tCtrl-A");
     Menu.Append(MainFrame::MENU_CUT, L"剪切\tCtrl-X");
