@@ -91,27 +91,22 @@ void MySTC::initBind() {
 }
 
 void MySTC::InitHotLinks() {
+    static_assert(std::size(m_customLinks) == kCustomLinkCount);
     auto App = GetMyAppInstance();
     wxFileConfig config{ wxEmptyString,wxEmptyString,App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE };
     wxString linkValue;
-    for (int i = 0; i < 5; i++) {
+    for (size_t i = 0; i < kCustomLinkCount; ++i) {
         m_customLinks[i] = { 0 };
-    }
-    for (int i = 0; i < 5; i++) {
-        if (!config.Read(wxString::Format("Scintilla/Link%d", i + 1), &linkValue))continue;
-
-        wxString idStr = linkValue.BeforeFirst(';').Trim(true).Trim(false);
-        long id_long = 0;
-        if (!idStr.ToLong(&id_long) || (id_long != 1 && id_long != 2)) continue;
-        wxString remaining = linkValue.AfterFirst(';');
-        int secondSeparatorPos = remaining.Find(';');
-        if (secondSeparatorPos == wxNOT_FOUND) continue;
-        wxString nameStr = remaining.BeforeFirst(';').Trim(true).Trim(false);
-        wxString commandStr = remaining.AfterFirst(';').Trim(true).Trim(false);
-
-        m_customLinks[i].id = (int)id_long;
-        m_customLinks[i].name = nameStr;
-        m_customLinks[i].command = commandStr;
+        if (!config.Read(wxString::Format("Scintilla/Link%d", static_cast<int>(i + 1)), &linkValue)) {
+            continue;
+        }
+        const CustomLinkConfig parsed = ParseCustomLinkConfig(linkValue);
+        if (parsed.id == 0) {
+            continue;
+        }
+        m_customLinks[i].id = parsed.id;
+        m_customLinks[i].name = parsed.name;
+        m_customLinks[i].command = parsed.content;
     }
 }
 
@@ -878,7 +873,7 @@ void MySTC::ExtractOutlineItems(const std::vector<OutlineRange>& ranges, std::ve
 void MySTC::CustomLink(wxCommandEvent& event) {
     auto selected = GetSelectedText();
     int id = event.GetId() - MainFrame::MENU_CUSTOM_LINK_BASE;
-    if (id < 0 || id >= 5 || m_customLinks[id].id == 0) return;
+    if (id < 0 || id >= static_cast<int>(kCustomLinkCount) || m_customLinks[id].id == 0) return;
     wxString command = ReplaceFirstOccurrence(m_customLinks[id].command, "%s", selected);
     if (m_customLinks[id].id == 1) {
         wxLaunchDefaultBrowser(command);
@@ -1800,9 +1795,9 @@ void MySTC::OnContextMenu(wxCommandEvent& event) {
     styleMenu->Append(MainFrame::MENU_SET_STYLE_LIGHTBLUE_BG, L"浅蓝色背景", L"");
     Menu.AppendSubMenu(styleMenu, L"样式");
 
-    for (int i = 0; i < 5; i++) {
+    for (size_t i = 0; i < kCustomLinkCount; ++i) {
         if (m_customLinks[i].id == 0) continue;
-        Menu.Append(MainFrame::MENU_CUSTOM_LINK_BASE + i, m_customLinks[i].name);
+        Menu.Append(MainFrame::MENU_CUSTOM_LINK_BASE + static_cast<int>(i), m_customLinks[i].name);
     }
 
     PopupMenu(&Menu);

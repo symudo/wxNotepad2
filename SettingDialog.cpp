@@ -1,4 +1,4 @@
-﻿#include "pch.h"
+#include "pch.h"
 
 #include "App.h"
 #include "SettingDialog.h"
@@ -140,7 +140,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     staticText10->Wrap(1);
     box_sizer2->Add(staticText10, wxSizerFlags().Border(wxALL));
 
-    auto flex_grid_sizer = new wxFlexGridSizer(6, 4, 0, 0);
+    auto flex_grid_sizer = new wxFlexGridSizer(static_cast<int>(kCustomLinkCount + 1), 4, 0, 0);
 
     flex_grid_sizer->AddSpacer(0);
 
@@ -153,91 +153,30 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     auto staticText19 = new wxStaticText(static_box->GetStaticBox(), wxID_ANY, wxT("参数"));
     flex_grid_sizer->Add(staticText19, wxSizerFlags().Border(wxALL));
 
-    auto staticText20 = new wxStaticText(static_box->GetStaticBox(), wxID_ANY, "1.", wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(5, -1)));
-    flex_grid_sizer->Add(staticText20, wxSizerFlags().CenterVertical().Border(wxALL));
+    for (size_t i = 0; i < kCustomLinkCount; ++i) {
+        auto indexLabel = new wxStaticText(
+            static_box->GetStaticBox(),
+            wxID_ANY,
+            wxString::Format("%d.", static_cast<int>(i + 1)),
+            wxDefaultPosition,
+            i == 0 ? ConvertDialogToPixels(wxSize(5, -1)) : wxDefaultSize);
+        flex_grid_sizer->Add(indexLabel, wxSizerFlags().CenterVertical().Border(wxALL));
 
-    m_link1name = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(30, -1)));
-    flex_grid_sizer->Add(m_link1name, wxSizerFlags().CenterVertical().Border(wxALL));
+        auto& row = m_linkControls[i];
+        row.name = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition,
+            ConvertDialogToPixels(wxSize(30, -1)));
+        flex_grid_sizer->Add(row.name, wxSizerFlags().CenterVertical().Border(wxALL));
 
-    m_link1 = new wxChoice(static_box->GetStaticBox(), wxID_ANY);
-    m_link1->Append(wxT("不使用"));
-    m_link1->Append(wxT("超链接"));
-    m_link1->Append(wxT("命令"));
-    flex_grid_sizer->Add(m_link1, wxSizerFlags().CenterVertical().Border(wxALL));
+        row.type = new wxChoice(static_box->GetStaticBox(), wxID_ANY);
+        row.type->Append(wxT("不使用"));
+        row.type->Append(wxT("超链接"));
+        row.type->Append(wxT("命令"));
+        flex_grid_sizer->Add(row.type, wxSizerFlags().CenterVertical().Border(wxALL));
 
-    m_link1Content = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString);
-    m_link1Content->SetMinSize(ConvertDialogToPixels(wxSize(165, -1)));
-    flex_grid_sizer->Add(m_link1Content, wxSizerFlags().CenterVertical().Border(wxALL));
-
-    auto staticText11 = new wxStaticText(static_box->GetStaticBox(), wxID_ANY, "2.");
-    flex_grid_sizer->Add(staticText11, wxSizerFlags().CenterVertical().Border(wxALL));
-
-    m_link2name = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(30, -1)));
-    flex_grid_sizer->Add(m_link2name, wxSizerFlags().CenterVertical().Border(wxALL));
-
-    m_link2 = new wxChoice(static_box->GetStaticBox(), wxID_ANY);
-    m_link2->Append(wxT("不使用"));
-    m_link2->Append(wxT("超链接"));
-    m_link2->Append(wxT("命令"));
-    flex_grid_sizer->Add(m_link2, wxSizerFlags().CenterVertical().Border(wxALL));
-
-    m_link2Content = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString);
-    m_link2Content->SetMinSize(ConvertDialogToPixels(wxSize(165, -1)));
-    flex_grid_sizer->Add(m_link2Content, wxSizerFlags().CenterVertical().Border(wxALL));
-
-    auto staticText12 = new wxStaticText(static_box->GetStaticBox(), wxID_ANY, "3.");
-    flex_grid_sizer->Add(staticText12, wxSizerFlags().CenterVertical().Border(wxALL));
-
-    m_link3name = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(30, -1)));
-    flex_grid_sizer->Add(m_link3name, wxSizerFlags().CenterVertical().Border(wxALL));
-
-    m_link3 = new wxChoice(static_box->GetStaticBox(), wxID_ANY);
-    m_link3->Append(wxT("不使用"));
-    m_link3->Append(wxT("超链接"));
-    m_link3->Append(wxT("命令"));
-    flex_grid_sizer->Add(m_link3, wxSizerFlags().CenterVertical().Border(wxALL));
-
-    m_link3Content = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString);
-    m_link3Content->SetMinSize(ConvertDialogToPixels(wxSize(165, -1)));
-    flex_grid_sizer->Add(m_link3Content, wxSizerFlags().CenterVertical().Border(wxALL));
-
-    auto staticText13 = new wxStaticText(static_box->GetStaticBox(), wxID_ANY, "4.");
-    flex_grid_sizer->Add(staticText13, wxSizerFlags().CenterVertical().Border(wxALL));
-
-    m_link4name = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(30, -1)));
-    flex_grid_sizer->Add(m_link4name, wxSizerFlags().CenterVertical().Border(wxALL));
-
-    m_link4 = new wxChoice(static_box->GetStaticBox(), wxID_ANY);
-    m_link4->Append(wxT("不使用"));
-    m_link4->Append(wxT("超链接"));
-    m_link4->Append(wxT("命令"));
-    flex_grid_sizer->Add(m_link4, wxSizerFlags().CenterVertical().Border(wxALL));
-
-    m_link4Content = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString);
-    m_link4Content->SetMinSize(ConvertDialogToPixels(wxSize(165, -1)));
-    flex_grid_sizer->Add(m_link4Content, wxSizerFlags().CenterVertical().Border(wxALL));
-
-    auto staticText14 = new wxStaticText(static_box->GetStaticBox(), wxID_ANY, "5.");
-    flex_grid_sizer->Add(staticText14, wxSizerFlags().CenterVertical().Border(wxALL));
-
-    m_link5name = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(30, -1)));
-    flex_grid_sizer->Add(m_link5name, wxSizerFlags().CenterVertical().Border(wxALL));
-
-    m_link5 = new wxChoice(static_box->GetStaticBox(), wxID_ANY);
-    m_link5->Append(wxT("不使用"));
-    m_link5->Append(wxT("超链接"));
-    m_link5->Append(wxT("命令"));
-    flex_grid_sizer->Add(m_link5, wxSizerFlags().CenterVertical().Border(wxALL));
-
-    m_link5Content = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString);
-    m_link5Content->SetMinSize(ConvertDialogToPixels(wxSize(165, -1)));
-    flex_grid_sizer->Add(m_link5Content, wxSizerFlags().CenterVertical().Border(wxALL));
+        row.content = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString);
+        row.content->SetMinSize(ConvertDialogToPixels(wxSize(165, -1)));
+        flex_grid_sizer->Add(row.content, wxSizerFlags().CenterVertical().Border(wxALL));
+    }
 
     box_sizer2->Add(flex_grid_sizer, wxSizerFlags().Border(wxALL));
 
@@ -379,33 +318,16 @@ void SettingDialog::LoadConfig() {
         originData.dm_hotkey = L"无";
     }
     originData.dm_stcFont = ReadFontFromConfig();
+    static_assert(SettingDialog::kCustomLinkCount == ::kCustomLinkCount);
     wxString linkValue;
-    for (int i = 0; i < 5; i++) {
-        if (!config.Read(wxString::Format("Scintilla/Link%d", i + 1), &linkValue))continue;
-
-        int linkId = 0;
-        wxString linkName = wxEmptyString;
-        wxString linkContent = wxEmptyString;
-
-        wxString idStr = linkValue.BeforeFirst(';').Trim(true).Trim(false);
-        wxString remaining = linkValue.AfterFirst(';');
-        long id_long = 0;
-        if (idStr.ToLong(&id_long)) {
-            if (id_long == 1 || id_long == 2) {
-                linkId = (int)id_long;
-            }
+    for (size_t i = 0; i < kCustomLinkCount; ++i) {
+        if (!config.Read(wxString::Format("Scintilla/Link%d", static_cast<int>(i + 1)), &linkValue)) {
+            continue;
         }
-        int secondSeparatorPos = remaining.Find(';');
-        if (secondSeparatorPos == wxNOT_FOUND) {
-            linkName = remaining.Trim(true).Trim(false);
-        } else {
-            linkName = remaining.BeforeFirst(';').Trim(true).Trim(false);
-            linkContent = remaining.AfterFirst(';').Trim(true).Trim(false);
-        }
-
-        originData.dm_link[i] = linkId;
-        originData.dm_linkName[i] = linkName;
-        originData.dm_linkContent[i] = linkContent;
+        const CustomLinkConfig parsed = ParseCustomLinkConfig(linkValue);
+        originData.dm_link[i] = parsed.id;
+        originData.dm_linkName[i] = parsed.name;
+        originData.dm_linkContent[i] = parsed.content;
     }
     originData.dm_port = config.ReadLong("Network/Port", 8080);
     originData.dm_token = config.Read("Network/APIToken", App->GetToken());
@@ -442,8 +364,10 @@ void SettingDialog::SaveConfig() const {
     GetMyAppInstance()->SetPort(changedData.dm_port);
     GetMyAppInstance()->SetToken(changedData.dm_token);
 
-    for (int i = 0; i < 5; i++) {
-        config.Write(wxString::Format("Scintilla/Link%d", i + 1), wxString::Format("%d;%s;%s", changedData.dm_link[i], changedData.dm_linkName[i], changedData.dm_linkContent[i]));
+    for (size_t i = 0; i < kCustomLinkCount; ++i) {
+        config.Write(
+            wxString::Format("Scintilla/Link%d", static_cast<int>(i + 1)),
+            wxString::Format("%d;%s;%s", changedData.dm_link[i], changedData.dm_linkName[i], changedData.dm_linkContent[i]));
     }
     config.Flush();
 }
@@ -454,11 +378,6 @@ void SettingDialog::SetControlState() {
     m_MinimizeToTray->SetValue(originData.dm_MinimizeToTray);
     m_themeModeChoice->SetSelection(originData.dm_themeMode);
     m_hideNavbar->SetValue(originData.dm_hideNavbar);
-    m_link1->SetSelection(originData.dm_link[0]);
-    m_link2->SetSelection(originData.dm_link[1]);
-    m_link3->SetSelection(originData.dm_link[2]);
-    m_link4->SetSelection(originData.dm_link[3]);
-    m_link5->SetSelection(originData.dm_link[4]);
     m_DefaultThemeColor->SetColour(originData.dm_DefaultThemeColor);
     m_DarkModeThemeColor->SetColour(originData.dm_DarkModeThemeColor);
     m_stcBGcolor->SetColour(originData.dm_stcBGcolor);
@@ -471,16 +390,11 @@ void SettingDialog::SetControlState() {
     RecentItemMaxValue = originData.dm_RecentItemMaxValue;
     m_AutoSaveDelaySpin->SetValue(originData.dm_autoSaveDelayMs);
     m_hotkey->SetValue(originData.dm_hotkey);
-    m_link1Content->SetValue(originData.dm_linkContent[0]);
-    m_link1name->SetValue(originData.dm_linkName[0]);
-    m_link2Content->SetValue(originData.dm_linkContent[1]);
-    m_link2name->SetValue(originData.dm_linkName[1]);
-    m_link3Content->SetValue(originData.dm_linkContent[2]);
-    m_link3name->SetValue(originData.dm_linkName[2]);
-    m_link4Content->SetValue(originData.dm_linkContent[3]);
-    m_link4name->SetValue(originData.dm_linkName[3]);
-    m_link5Content->SetValue(originData.dm_linkContent[4]);
-    m_link5name->SetValue(originData.dm_linkName[4]);
+    for (size_t i = 0; i < kCustomLinkCount; ++i) {
+        m_linkControls[i].type->SetSelection(originData.dm_link[i]);
+        m_linkControls[i].content->SetValue(originData.dm_linkContent[i]);
+        m_linkControls[i].name->SetValue(originData.dm_linkName[i]);
+    }
     m_portSpin->SetValue(originData.dm_port);
     m_token->SetValue(originData.dm_token);
 }
@@ -496,11 +410,6 @@ void SettingDialog::GetControlState() {
     changedData.dm_darkmode = (changedData.dm_themeMode == 2) ||
         (changedData.dm_themeMode == 0 && IsWindowsSystemDarkMode());
     changedData.dm_hideNavbar = m_hideNavbar->GetValue();
-    changedData.dm_link[0] = m_link1->GetSelection();
-    changedData.dm_link[1] = m_link2->GetSelection();
-    changedData.dm_link[2] = m_link3->GetSelection();
-    changedData.dm_link[3] = m_link4->GetSelection();
-    changedData.dm_link[4] = m_link5->GetSelection();
     changedData.dm_DefaultThemeColor = m_DefaultThemeColor->GetColour();
     changedData.dm_DarkModeThemeColor = m_DarkModeThemeColor->GetColour();
     changedData.dm_stcBGcolor = m_stcBGcolor->GetColour();
@@ -514,16 +423,12 @@ void SettingDialog::GetControlState() {
     changedData.dm_RecentItemMaxValue = RecentItemMaxValue;
     changedData.dm_autoSaveDelayMs = NormalizeAutoSaveDelayMs(m_AutoSaveDelaySpin->GetValue());
     changedData.dm_hotkey = m_hotkey->GetValue();
-    changedData.dm_linkContent[0] = m_link1Content->GetValue();
-    changedData.dm_linkName[0] = m_link1name->GetValue();
-    changedData.dm_linkContent[1] = m_link2Content->GetValue();
-    changedData.dm_linkName[1] = m_link2name->GetValue();
-    changedData.dm_linkContent[2] = m_link3Content->GetValue();
-    changedData.dm_linkName[2] = m_link3name->GetValue();
-    changedData.dm_linkContent[3] = m_link4Content->GetValue();
-    changedData.dm_linkName[3] = m_link4name->GetValue();
-    changedData.dm_linkContent[4] = m_link5Content->GetValue();
-    changedData.dm_linkName[4] = m_link5name->GetValue();
+    for (size_t i = 0; i < kCustomLinkCount; ++i) {
+        int linkType = m_linkControls[i].type->GetSelection();
+        changedData.dm_link[i] = (linkType == 1 || linkType == 2) ? linkType : 0;
+        changedData.dm_linkContent[i] = m_linkControls[i].content->GetValue();
+        changedData.dm_linkName[i] = m_linkControls[i].name->GetValue();
+    }
 
     changedData.dm_port = m_portSpin->GetValue();
     changedData.dm_token = m_token->GetValue();

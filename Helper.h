@@ -766,6 +766,42 @@ inline int NormalizeAutoSaveDelayMs(long value){
     return static_cast<int>(value);
 }
 
+inline constexpr size_t kCustomLinkCount = 5;
+
+struct CustomLinkConfig {
+    int id = 0;
+    wxString name;
+    wxString content;
+};
+
+inline CustomLinkConfig ParseCustomLinkConfig(const wxString& linkValue) {
+    CustomLinkConfig result;
+
+    int firstSeparatorPos = linkValue.Find(';');
+    if (firstSeparatorPos == wxNOT_FOUND) {
+        return result;
+    }
+
+    wxString idStr = linkValue.Left(static_cast<size_t>(firstSeparatorPos)).Trim(true).Trim(false);
+    wxString remaining = linkValue.Mid(static_cast<size_t>(firstSeparatorPos + 1));
+
+    long idLong = 0;
+    if (idStr.ToLong(&idLong) && (idLong == 1 || idLong == 2)) {
+        result.id = static_cast<int>(idLong);
+    }
+
+    int secondSeparatorPos = remaining.Find(';');
+    if (secondSeparatorPos == wxNOT_FOUND) {
+        result.id = 0;
+        result.name = remaining.Trim(true).Trim(false);
+        return result;
+    }
+
+    result.name = remaining.Left(static_cast<size_t>(secondSeparatorPos)).Trim(true).Trim(false);
+    result.content = remaining.Mid(static_cast<size_t>(secondSeparatorPos + 1)).Trim(true).Trim(false);
+    return result;
+}
+
 inline void ApplyControlThemeRecursive(wxWindow* win, bool isDark) {
     if (!win) return;
     wxString cls = win->GetClassInfo()->GetClassName();

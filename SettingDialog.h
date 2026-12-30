@@ -1,5 +1,7 @@
-﻿#pragma once
+#pragma once
 
+#include <array>
+#include <cstddef>
 #include <wx/checkbox.h>
 #include <wx/choice.h>
 #include <wx/clrpicker.h>
@@ -22,6 +24,8 @@ public:
     bool Create(wxWindow* parent, wxWindowID id = wxID_ANY, const wxString& title =
         wxT("设置"), const wxPoint& pos = wxDefaultPosition, const wxSize& size = wxDefaultSize,
         long style = wxDEFAULT_DIALOG_STYLE, const wxString& name = wxDialogNameStr);
+    static constexpr size_t kCustomLinkCount = 5;
+
     //从配置文件中获取准确值，然后
 //1.写入到配置文件;2.修改内存中变量;3.调用相关方法设置变化
     struct SettingsData {
@@ -31,11 +35,11 @@ public:
         int dm_themeMode;
         bool dm_darkmode;
         bool dm_hideNavbar;
-        int dm_link[5];
+        std::array<int, kCustomLinkCount> dm_link;
         int dm_port;
         wxString dm_token;
-        wxString dm_linkName[5];
-        wxString dm_linkContent[5];
+        std::array<wxString, kCustomLinkCount> dm_linkName;
+        std::array<wxString, kCustomLinkCount> dm_linkContent;
         wxColour dm_DefaultThemeColor;
         wxColour dm_DarkModeThemeColor;
         wxColour dm_stcBGcolor;
@@ -56,23 +60,11 @@ public:
                 dm_themeMode == other.dm_themeMode &&
                 dm_darkmode == other.dm_darkmode &&
                 dm_hideNavbar == other.dm_hideNavbar &&
-                dm_link[0] == other.dm_link[0] &&
-                dm_link[1] == other.dm_link[1] &&
-                dm_link[2] == other.dm_link[2] &&
-                dm_link[3] == other.dm_link[3] &&
-                dm_link[4] == other.dm_link[4] &&
+                dm_link == other.dm_link &&
                 dm_port == other.dm_port &&
                 dm_token == other.dm_token &&
-                dm_linkName[0] == other.dm_linkName[0] &&
-                dm_linkName[1] == other.dm_linkName[1] &&
-                dm_linkName[2] == other.dm_linkName[2] &&
-                dm_linkName[3] == other.dm_linkName[3] &&
-                dm_linkName[4] == other.dm_linkName[4] &&
-                dm_linkContent[0] == other.dm_linkContent[0] &&
-                dm_linkContent[1] == other.dm_linkContent[1] &&
-                dm_linkContent[2] == other.dm_linkContent[2] &&
-                dm_linkContent[3] == other.dm_linkContent[3] &&
-                dm_linkContent[4] == other.dm_linkContent[4] &&
+                dm_linkName == other.dm_linkName &&
+                dm_linkContent == other.dm_linkContent &&
                 dm_DefaultThemeColor == other.dm_DefaultThemeColor &&
                 dm_DarkModeThemeColor == other.dm_DarkModeThemeColor &&
                 dm_stcBGcolor == other.dm_stcBGcolor &&
@@ -90,8 +82,8 @@ public:
             return !(*this == other);
         }
     };
-    SettingsData originData = { 0 };
-    SettingsData changedData = { 0 };
+    SettingsData originData = {};
+    SettingsData changedData = {};
 private:
     void LoadConfig();
     void SaveConfig() const;
@@ -105,6 +97,12 @@ private:
     unsigned int ImagePreviewMaxSize;
     unsigned int RecentItemMaxValue;
 
+    struct LinkRowControls {
+        wxTextCtrl* name = nullptr;
+        wxChoice* type = nullptr;
+        wxTextCtrl* content = nullptr;
+    };
+
     // Class member variables
     wxButton* m_netApply;
     wxCheckBox* m_ClipboardGetMoreInfo;
@@ -112,11 +110,7 @@ private:
     wxCheckBox* m_MinimizeToTray;
     wxChoice* m_themeModeChoice;
     wxCheckBox* m_hideNavbar;
-    wxChoice* m_link1;
-    wxChoice* m_link2;
-    wxChoice* m_link3;
-    wxChoice* m_link4;
-    wxChoice* m_link5;
+    std::array<LinkRowControls, kCustomLinkCount> m_linkControls;
     wxColourPickerCtrl* m_DefaultThemeColor;
     wxColourPickerCtrl* m_DarkModeThemeColor;
     wxColourPickerCtrl* m_stcBGcolor;
@@ -130,16 +124,6 @@ private:
     wxTextCtrl* m_ImagePreviewMaxSize;
     wxTextCtrl* m_RecentItemMaxValue;
     wxTextCtrl* m_hotkey;
-    wxTextCtrl* m_link1Content;
-    wxTextCtrl* m_link1name;
-    wxTextCtrl* m_link2Content;
-    wxTextCtrl* m_link2name;
-    wxTextCtrl* m_link3Content;
-    wxTextCtrl* m_link3name;
-    wxTextCtrl* m_link4Content;
-    wxTextCtrl* m_link4name;
-    wxTextCtrl* m_link5Content;
-    wxTextCtrl* m_link5name;
     wxTextCtrl* m_token;
     
     MainFrame* m_parent;
