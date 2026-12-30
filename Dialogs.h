@@ -112,6 +112,22 @@ private:
     void OnListDoubleClick(wxCommandEvent& event);
 };
 
+class NoteLinkDisambiguationDialog : public wxDialog {
+public:
+    NoteLinkDisambiguationDialog(wxWindow* parent, const wxString& targetTitle, std::vector<QuickSwitchEntry> candidates);
+
+    int GetSelectedPathId() const { return m_selectedPathId; }
+
+private:
+    std::vector<QuickSwitchEntry> m_entries;
+    std::vector<size_t> m_indices;
+    QuickSwitchListBox* m_listBox = nullptr;
+    int m_selectedPathId = -1;
+
+    void ConfirmSelection();
+    void OnCharHook(wxKeyEvent& event);
+};
+
 class AboutDialog : public wxDialog {
 public:
     AboutDialog(wxWindow* parent) : wxDialog(parent, wxID_ANY, L"关于", wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE) {

@@ -6,6 +6,7 @@
 #include "MyCardViewPanel.h"
 #include "MyTreeCtrl.h"
 #include "Helper.h"
+#include "NoteLinkDb.h"
 #include "SVG_ICON.h"
 #include <commctrl.h>
 #include <memory>
@@ -422,6 +423,11 @@ void MyTreeCtrl::OnEndLabelEdit(wxTreeEvent& event){
         return;
     }
 
+    if ((itemType == FolderItemID || itemType == WebCollectionItemID) && !data->IsFolder() && m_mainFrame){
+        m_mainFrame->SaveCurrentNoteIfModified();
+        fileModified = GetItemText(itemId).EndsWith("*");
+    }
+
     //开始数据库事务
     sqlite3* db = GetMyAppInstance()->db;
     sqlite3_exec(db, "BEGIN;", nullptr, nullptr, nullptr);
@@ -464,13 +470,43 @@ void MyTreeCtrl::OnEndLabelEdit(wxTreeEvent& event){
             return;
         }
         sqlite3_finalize(stmt);
+
+        std::vector<int> modifiedPathIds;
+        if (!data->IsFolder()){
+            if (!NoteLinkDb::SyncLinksOnNoteRenameInTxn(
+                    db,
+                    data->GetID(),
+                    WxStringToUtf8StdString(oldName),
+                    WxStringToUtf8StdString(newName),
+                    &modifiedPathIds)){
+                _wxLogError("SQL link rename sync error: %s", sqlite3_errmsg(db));
+                sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+                event.Veto();
+                return;
+            }
+        }
+
+        if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK){
+            _wxLogError("SQL commit error: %s", sqlite3_errmsg(db));
+            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+            event.Veto();
+            return;
+        }
         data->SetName(newName);
-        sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
         if (fileModified){
             newName += "*";
         }
         event.Veto();
         ScheduleSetItemText(itemId, newName);
+        if (m_mainFrame){
+            int activePathId = m_mainFrame->GetCurrentPathID();
+            if (activePathId > 0 &&
+                std::find(modifiedPathIds.begin(), modifiedPathIds.end(), activePathId) != modifiedPathIds.end()){
+                RestoreNoteContent();
+            } else{
+                m_mainFrame->RefreshBacklinks();
+            }
+        }
         return;
     } else{
         // 检查 m_TagsList 中 newName 是否重复
@@ -1818,38 +1854,78 @@ void MyTreeCtrl::RenameCurrentItem(wxString& newName){
     if (!itemData) return;
     auto oldName = itemData->GetName();
     if (oldName == name)return;
+    if (!itemData->IsFolder() && m_mainFrame){
+        m_mainFrame->SaveCurrentNoteIfModified();
+    }
     bool fileModified = GetItemText(selectedItem).EndsWith("*");
     auto id = itemData->GetID();
     sqlite3* db = GetMyAppInstance()->db;
+    if (sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr) != SQLITE_OK){
+        _wxLogError("SQL begin transaction failed: %s", sqlite3_errmsg(db));
+        return;
+    }
     sqlite3_stmt* stmt = nullptr;
     const char* sql = "UPDATE PATHS SET NAME = ? WHERE ID = ?";
     int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
     if (rc != SQLITE_OK){
         _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
+        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
         return;
     }
     rc = sqlite3_bind_text(stmt, 1, name.utf8_str(), -1, SQLITE_TRANSIENT);
     if (rc != SQLITE_OK){
         _wxLogError("SQL bind failed: %s", sqlite3_errmsg(db));
         sqlite3_finalize(stmt);
+        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
         return;
     }
     rc = sqlite3_bind_int(stmt, 2, id);
     if (rc != SQLITE_OK){
         _wxLogError("SQL bind failed: %s", sqlite3_errmsg(db));
         sqlite3_finalize(stmt);
+        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
         return;
     }
     rc = sqlite3_step(stmt);
     if (rc != SQLITE_DONE){
         _wxLogError("SQL step failed: %s", sqlite3_errmsg(db));
         sqlite3_finalize(stmt);
+        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
         return;
     }
     sqlite3_finalize(stmt);
+
+    std::vector<int> modifiedPathIds;
+    if (!itemData->IsFolder()){
+        if (!NoteLinkDb::SyncLinksOnNoteRenameInTxn(
+                db,
+                id,
+                WxStringToUtf8StdString(oldName),
+                WxStringToUtf8StdString(name),
+                &modifiedPathIds)){
+            _wxLogError("SQL link rename sync failed: %s", sqlite3_errmsg(db));
+            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+            return;
+        }
+    }
+
+    if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK){
+        _wxLogError("SQL commit failed: %s", sqlite3_errmsg(db));
+        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        return;
+    }
     itemData->SetName(name);
     if (fileModified)name += "*";
     SetItemText(selectedItem, name);
+    if (m_mainFrame){
+        int activePathId = m_mainFrame->GetCurrentPathID();
+        if (activePathId > 0 &&
+            std::find(modifiedPathIds.begin(), modifiedPathIds.end(), activePathId) != modifiedPathIds.end()){
+            RestoreNoteContent();
+        } else{
+            m_mainFrame->RefreshBacklinks();
+        }
+    }
 }
 
 void MyTreeCtrl::OnItemMenu(wxTreeEvent& event){
@@ -2037,6 +2113,8 @@ void MyTreeCtrl::AppendNoteTagAndCopyMenuItems(wxMenu& menu, const wxTreeItemId&
     menu.AppendSeparator();
     menu.Append(MainFrame::MENU_COPY_AS_TXT, L"复制为 TXT 文件");
     menu.Append(MainFrame::MENU_COPY_AS_MD, L"复制为 MD 文件");
+    menu.Append(MainFrame::MENU_COPY_WIKILINK, L"复制双链 ([[标题]])");
+    menu.Append(MainFrame::MENU_COPY_NOTE_URI, L"复制笔记链接 (note://ID)");
 }
 
 void MyTreeCtrl::InitTreeCtrlIcons(){
@@ -2313,6 +2391,7 @@ void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
 
 void MyTreeCtrl::OnDeleteItem(wxCommandEvent& event){
     DeleteTrashedItemWithConfirm(GetSelection());
+    if (m_mainFrame) m_mainFrame->RefreshBacklinks();
     event.Skip();
 }
 
@@ -2322,6 +2401,7 @@ void MyTreeCtrl::OnRemoveToTrash(wxCommandEvent& event){
     if ((GetTreeItemType(item) != FolderItemID) && (GetTreeItemType(item) != WebCollectionItemID)) return;
 
     TreeMoveItem(item, m_idToItem[TrashRootID], 2);
+    if (m_mainFrame) m_mainFrame->RefreshBacklinks();
 }
 
 void MyTreeCtrl::OnRenameItem(wxCommandEvent& event){
@@ -2495,6 +2575,14 @@ bool MyTreeCtrl::CreateNoteWithContent(const wxString& initialTitle, const wxStr
         return false;
     }
     sqlite3_finalize(stmt);
+
+    if (!initialContent.IsEmpty()){
+        if (!NoteLinkDb::SyncOutgoingLinksInTxn(db, static_cast<int>(newItemID), WxStringToUtf8StdString(initialContent))){
+            _wxLogError("SQL error syncing links for new note: %s", sqlite3_errmsg(db));
+            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+            return false;
+        }
+    }
 
     // 2. 更新后续兄弟节点的数据库 NODE_ORDER（在 COMMIT 前完成，失败回滚不污染 UI/map）
     if (!clickedItemData->IsFolder()){

@@ -587,3 +587,96 @@ void QuickSwitchDialog::OnCharHook(wxKeyEvent& event) {
     event.Skip();
 }
 
+NoteLinkDisambiguationDialog::NoteLinkDisambiguationDialog(
+    wxWindow* parent,
+    const wxString& targetTitle,
+    std::vector<QuickSwitchEntry> candidates)
+    : wxDialog(parent, wxID_ANY, L"选择目标笔记", wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
+      m_entries(std::move(candidates)) {
+    const bool isDark = GetMyAppInstance()->GetDarkMode();
+
+    m_indices.reserve(m_entries.size());
+    for (size_t i = 0; i < m_entries.size(); ++i) {
+        m_indices.push_back(i);
+    }
+
+    wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
+
+    wxStaticText* header = new wxStaticText(
+        this,
+        wxID_ANY,
+        wxString::Format(L"找到多个标题为 \"%s\" 的笔记，请选择要打开的笔记：", targetTitle));
+    mainSizer->Add(header, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+
+    m_listBox = new QuickSwitchListBox(this, &m_entries, &m_indices, isDark);
+    m_listBox->SetItemCount(m_indices.size());
+    if (!m_indices.empty()) {
+        m_listBox->SetSelection(0);
+    }
+    mainSizer->Add(m_listBox, 1, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+
+    wxBoxSizer* btnSizer = new wxBoxSizer(wxHORIZONTAL);
+    btnSizer->AddStretchSpacer();
+    wxButton* openBtn = new wxButton(this, wxID_OK, L"打开");
+    openBtn->SetDefault();
+    wxButton* cancelBtn = new wxButton(this, wxID_CANCEL, L"取消");
+    btnSizer->Add(openBtn, 0, wxRIGHT, FromDIP(8));
+    btnSizer->Add(cancelBtn, 0);
+    mainSizer->Add(btnSizer, 0, wxEXPAND | wxALL, FromDIP(12));
+
+    SetSizer(mainSizer);
+    SetMinSize(FromDIP(wxSize(400, 260)));
+    SetSize(FromDIP(wxSize(500, 340)));
+
+    ApplyDialogTheme(this, isDark);
+    CenterOnParent();
+
+    openBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { ConfirmSelection(); });
+    m_listBox->Bind(wxEVT_LISTBOX_DCLICK, [this](wxCommandEvent&) { ConfirmSelection(); });
+    Bind(wxEVT_CHAR_HOOK, &NoteLinkDisambiguationDialog::OnCharHook, this);
+
+    m_listBox->SetFocus();
+}
+
+void NoteLinkDisambiguationDialog::ConfirmSelection() {
+    if (!m_listBox || m_indices.empty()) {
+        return;
+    }
+    int sel = m_listBox->GetSelection();
+    if (sel == wxNOT_FOUND || sel < 0 || static_cast<size_t>(sel) >= m_indices.size()) {
+        sel = 0;
+    }
+    size_t entryIdx = m_indices[static_cast<size_t>(sel)];
+    if (entryIdx < m_entries.size()) {
+        m_selectedPathId = m_entries[entryIdx].pathId;
+        if (IsModal()) {
+            EndModal(wxID_OK);
+        }
+    }
+}
+
+void NoteLinkDisambiguationDialog::OnCharHook(wxKeyEvent& event) {
+    if (event.GetModifiers() == wxMOD_NONE) {
+        int key = event.GetKeyCode();
+        if (key == WXK_RETURN || key == WXK_NUMPAD_ENTER) {
+            ConfirmSelection();
+            return;
+        }
+        if (key == WXK_ESCAPE) {
+            if (IsModal()) {
+                EndModal(wxID_CANCEL);
+            }
+            return;
+        }
+        if ((key == WXK_UP || key == WXK_DOWN) && m_listBox && !m_indices.empty()) {
+            int sel = m_listBox->GetSelection();
+            if (sel == wxNOT_FOUND) sel = 0;
+            int next = std::clamp(sel + (key == WXK_DOWN ? 1 : -1), 0, static_cast<int>(m_indices.size()) - 1);
+            m_listBox->SetSelection(next);
+            m_listBox->EnsureRowVisible(next);
+            return;
+        }
+    }
+    event.Skip();
+}
+

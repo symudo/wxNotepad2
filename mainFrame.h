@@ -18,6 +18,7 @@ class MyTrayIcon;
 class TagDialog;
 class FontStylePanel;
 class FindReplaceBar;
+class BacklinksPanel;
 class wxWebRequestEvent;
 //class MyStatBar;
 struct OutlineItem {
@@ -39,6 +40,10 @@ public:
     void ResetAutoSaveSession();
     bool SaveCurrentNoteIfModified();
     int GetCurrentNoteID() const { return m_currentNoteID; }
+    int GetCurrentPathID() const { return m_currentPathID; }
+    void NavigateToNoteLink(const wxString& rawLink);
+    bool NavigateToNoteById(int pathId);
+    void RefreshBacklinks();
     int GetCurrentSimplebookPageID() { return m_simplebook->GetSelection(); }
     void FreezeSplitter()const { m_splitter->Freeze(); }
     void ThawSplitter()const { m_splitter->Thaw(); }
@@ -102,6 +107,8 @@ public:
         MENU_REPLACE_PASTE,
         MENU_COPY_AS_TXT,
         MENU_COPY_AS_MD,
+        MENU_COPY_WIKILINK,
+        MENU_COPY_NOTE_URI,
         MENU_CHANGE_ENCODING,
         MENU_ENCODING_BASE,
         MENU_ENCODING_TOP = MENU_ENCODING_BASE + 100,
@@ -213,6 +220,7 @@ private:
     wxSimplebook* m_simplebook;
     wxPanel* m_editorPage = nullptr;
     FindReplaceBar* m_findBar = nullptr;
+    BacklinksPanel* m_backlinksPanel = nullptr;
     MyTrayIcon* m_trayIcon = nullptr;
     wxArrayString* m_ClipboardBlackList = nullptr;
     wxChoice* m_Choice = nullptr;
@@ -232,6 +240,7 @@ private:
     bool m_exiting = false;
     int m_savedSplitterPos = 400;
     int m_currentNoteID = -1;
+    int m_currentPathID = -1;
     int m_autoSaveDelayMs = 1000;
     wxTimer m_autoSaveTimer;
     wxWebRequest m_updateRequest;
@@ -259,6 +268,7 @@ private:
     void OnCopyAll(wxCommandEvent& event);
     void OnReplacePaste(wxCommandEvent& event);
     void OnCopyAsFile(const wxString& ext);
+    void OnCopyNoteLink(bool asWikiLink);
     void OnNewNoteFromClipboard(wxCommandEvent& event);
     void OnToggleTree(wxCommandEvent& event);
     void TouchNoteAccessTime(int noteID);
