@@ -51,6 +51,12 @@ public:
         }
     }
 
+    [[nodiscard]] sqlite3_stmt** put() noexcept {
+        finalize();
+        m_rc = SQLITE_OK;
+        return &m_stmt;
+    }
+
     [[nodiscard]] sqlite3_stmt* get() const noexcept { return m_stmt; }
     [[nodiscard]] int rc() const noexcept { return m_rc; }
     [[nodiscard]] bool ok() const noexcept { return m_rc == SQLITE_OK && m_stmt != nullptr; }

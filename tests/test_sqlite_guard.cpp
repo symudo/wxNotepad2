@@ -107,6 +107,52 @@ void TestStmtFinalizationAndMove() {
     EXPECT_EQ(sqlite3_close(db), SQLITE_OK);
 }
 
+void TestStmtPutAndReuse() {
+    sqlite3* db = OpenMemoryDb();
+    EXPECT_EQ(sqlite3_exec(db, "CREATE TABLE entries (id INTEGER PRIMARY KEY, val INTEGER);", nullptr, nullptr, nullptr), SQLITE_OK);
+
+    {
+        SqliteStmt stmt;
+        EXPECT_FALSE(stmt.ok());
+        EXPECT_TRUE(stmt.get() == nullptr);
+
+        // Initial prepare via put()
+        int rc = sqlite3_prepare_v2(db, "INSERT INTO entries (val) VALUES (?);", -1, stmt.put(), nullptr);
+        EXPECT_EQ(rc, SQLITE_OK);
+        EXPECT_TRUE(stmt.ok());
+        EXPECT_TRUE(stmt.get() != nullptr);
+        EXPECT_EQ(stmt.bindInt(1, 10), SQLITE_OK);
+        EXPECT_EQ(stmt.step(), SQLITE_DONE);
+
+        // Reuse the same SqliteStmt via put() — must finalize previous handle before returning &m_stmt
+        rc = sqlite3_prepare_v2(db, "UPDATE entries SET val = ? WHERE val = ?;", -1, stmt.put(), nullptr);
+        EXPECT_EQ(rc, SQLITE_OK);
+        EXPECT_TRUE(stmt.ok());
+        EXPECT_EQ(stmt.bindInt(1, 42), SQLITE_OK);
+        EXPECT_EQ(stmt.bindInt(2, 10), SQLITE_OK);
+        EXPECT_EQ(stmt.step(), SQLITE_DONE);
+
+        // Failed prepare() followed by successful put() resets m_rc so ok() reflects the new handle
+        EXPECT_TRUE(stmt.prepare(db, "SELECT * FROM nonexistent_table;") != SQLITE_OK);
+        EXPECT_FALSE(stmt.ok());
+        rc = sqlite3_prepare_v2(db, "SELECT val FROM entries;", -1, stmt.put(), nullptr);
+        EXPECT_EQ(rc, SQLITE_OK);
+        EXPECT_TRUE(stmt.ok());
+        EXPECT_EQ(stmt.step(), SQLITE_ROW);
+        EXPECT_EQ(sqlite3_column_int(stmt.get(), 0), 42);
+
+        // Failed sqlite3_prepare_v2 via put() finalizes previous handle and leaves stmt empty
+        rc = sqlite3_prepare_v2(db, "SELECT * FROM nonexistent_table;", -1, stmt.put(), nullptr);
+        EXPECT_TRUE(rc != SQLITE_OK);
+        EXPECT_FALSE(stmt.ok());
+        EXPECT_TRUE(stmt.get() == nullptr);
+    }
+
+    EXPECT_EQ(CountRows(db, "entries"), 1);
+    // sqlite3_close returns SQLITE_BUSY if any prepared statement from put() was leaked
+    EXPECT_EQ(sqlite3_close(db), SQLITE_OK);
+}
+
 void TestTransactionCommitAndAutoRollback() {
     sqlite3* db = OpenMemoryDb();
     EXPECT_EQ(sqlite3_exec(db, "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT);", nullptr, nullptr, nullptr), SQLITE_OK);
@@ -181,6 +227,7 @@ void TestTransactionFailedCommitRollback() {
 
 int main() {
     TestStmtFinalizationAndMove();
+    TestStmtPutAndReuse();
     TestTransactionCommitAndAutoRollback();
     TestTransactionFailedCommitRollback();
 
