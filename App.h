@@ -9,13 +9,13 @@
 #include <wx/snglinst.h>
 
 #define WM_RESTORE_FRAME (WM_USER + 100)
-#define HOTKEY_ID_GLOBAL_FUNC 1002 
+#define HOTKEY_ID_GLOBAL_FUNC 1002
 
 enum class ThemeMode {
     System = 0, // 跟随系统
-    Light  = 1, // 浅色模式
-    Dark   = 2  // 深色模式
-}; 
+    Light = 1,  // 浅色模式
+    Dark = 2    // 深色模式
+};
 
 struct sqlite3;
 class MyApp : public wxApp {
@@ -60,14 +60,15 @@ public:
     //重启功能使用
     void DelSingleInstanceChecker();
     void EnsureSingleInstanceChecker();
-    const wxString GetOriginalArgs()const;
+    const wxString GetOriginalArgs() const;
 
     sqlite3* db = nullptr;
+
 private:
     wxSingleInstanceChecker* m_singleInstanceChecker = nullptr; // 单例检查器
-    unsigned long m_waitParentPid = 0; // 重启时等待退出的旧进程 PID
-    wxString DBFilePath; // 当前数据库文件路径
-    wxString ConfigFilePath; // 配置文件路径
+    unsigned long m_waitParentPid = 0;                          // 重启时等待退出的旧进程 PID
+    wxString DBFilePath;                                        // 当前数据库文件路径
+    wxString ConfigFilePath;                                    // 配置文件路径
     wxString PortableImagesFold = wxEmptyString;
     wxString g_apiToken;
     mutable std::mutex m_tokenMutex;
@@ -76,7 +77,6 @@ private:
     ThemeMode m_themeMode = ThemeMode::System;
     bool m_DarkMode = false;
     char themeColor[7];
-
 };
 
 inline MyApp* GetMyAppInstance() {
@@ -84,4 +84,3 @@ inline MyApp* GetMyAppInstance() {
 }
 
 #endif // _APP_H_
-

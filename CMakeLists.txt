@@ -9,6 +9,10 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_C_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+if(MSVC)
+    string(REGEX REPLACE "/W[0-4]" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+endif()
+
 set(wxWidgets_USE_STATIC ON)
 find_package(wxWidgets CONFIG REQUIRED COMPONENTS core base stc adv net)
 find_package(oniguruma CONFIG REQUIRED)
@@ -26,7 +30,7 @@ set(SOURCE_FILES
     MyTreeCtrl.cpp
     Tray.cpp
     Dialogs.cpp
-    SettingDialog.cpp 
+    SettingDialog.cpp
  "MongooseServer.cpp")
 
 set(RESOURCE_FILES
@@ -35,7 +39,11 @@ set(RESOURCE_FILES
    )
 add_executable(wxNotepad2 ${SOURCE_FILES} ${RESOURCE_FILES} )
 target_precompile_headers(wxNotepad2 PRIVATE  "pch.h")
-target_include_directories(wxNotepad2 PRIVATE ${PICOJSON_INCLUDE_DIRS})
+target_include_directories(wxNotepad2 SYSTEM PRIVATE ${PICOJSON_INCLUDE_DIRS})
+target_compile_options(wxNotepad2 PRIVATE
+    $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive- /external:anglebrackets /external:W0>
+    $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-Wall -Wextra>
+)
 
 if(WIN32)
     set_target_properties(wxNotepad2 PROPERTIES

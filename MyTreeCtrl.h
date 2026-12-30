@@ -10,7 +10,7 @@
 struct sqlite3;
 class MainFrame;
 
-struct PathRecord{
+struct PathRecord {
     int ID;
     int parentID;
     wxString name;
@@ -22,9 +22,9 @@ struct PathRecord{
 };
 
 //常规节点，来自paths表
-class MyTreeItemData: public wxTreeItemData{
+class MyTreeItemData : public wxTreeItemData {
 public:
-    MyTreeItemData(const PathRecord& record){
+    MyTreeItemData(const PathRecord& record) {
         m_ID = record.ID;
         m_parentID = record.parentID;
         m_name = record.name;
@@ -35,7 +35,7 @@ public:
         m_isTrashed = record.isTrashed;
         m_isChanged = false;
     }
-    MyTreeItemData(int ID, int parentID, const wxString& name, int nodeOrder, int stateIcon, int noteID, bool isFolder, bool isChanged, bool isTrashed){
+    MyTreeItemData(int ID, int parentID, const wxString& name, int nodeOrder, int stateIcon, int noteID, bool isFolder, bool isChanged, bool isTrashed) {
         m_ID = ID;
         m_parentID = parentID;
         m_name = name;
@@ -46,23 +46,24 @@ public:
         m_isChanged = isChanged;
         m_isTrashed = isTrashed;
     }
-    int GetID() const{ return m_ID; }
-    void SetID(int ID){ m_ID = ID; }
-    int GetParentID() const{ return m_parentID; }
-    void SetParentID(int parentID){ m_parentID = parentID; }
-    wxString GetName() const{ return m_name; }
-    void SetName(const wxString& name){ m_name = name; }
-    int GetNodeOrder() const{ return m_nodeOrder; }
-    void SetNodeOrder(int nodeOrder){ m_nodeOrder = nodeOrder; }
-    int GetStateIcon() const{ return m_stateIcon; }
-    void SetStateIcon(int stateIcon){ m_stateIcon = stateIcon; }
-    int GetNoteID() const{ return m_noteID; }
-    void SetNoteID(int noteID){ m_noteID = noteID; }
-    bool IsFolder() const{ return m_isFolder; }
-    bool IsChanged() const{ return m_isChanged; }
-    void SetChanged(){ m_isChanged = true; }
-    bool IsTrashed() const{ return m_isTrashed; }
-    void SetTrashed(bool isTrashed){ m_isTrashed = isTrashed; }
+    int GetID() const { return m_ID; }
+    void SetID(int ID) { m_ID = ID; }
+    int GetParentID() const { return m_parentID; }
+    void SetParentID(int parentID) { m_parentID = parentID; }
+    wxString GetName() const { return m_name; }
+    void SetName(const wxString& name) { m_name = name; }
+    int GetNodeOrder() const { return m_nodeOrder; }
+    void SetNodeOrder(int nodeOrder) { m_nodeOrder = nodeOrder; }
+    int GetStateIcon() const { return m_stateIcon; }
+    void SetStateIcon(int stateIcon) { m_stateIcon = stateIcon; }
+    int GetNoteID() const { return m_noteID; }
+    void SetNoteID(int noteID) { m_noteID = noteID; }
+    bool IsFolder() const { return m_isFolder; }
+    bool IsChanged() const { return m_isChanged; }
+    void SetChanged() { m_isChanged = true; }
+    bool IsTrashed() const { return m_isTrashed; }
+    void SetTrashed(bool isTrashed) { m_isTrashed = isTrashed; }
+
 private:
     int m_ID;
     int m_parentID;
@@ -71,13 +72,13 @@ private:
     int m_stateIcon;
     int m_noteID;
     bool m_isFolder;
-    bool m_isChanged;//标记文件夹打开状态
+    bool m_isChanged; //标记文件夹打开状态
     bool m_isTrashed;
 };
 
 //使用两个map来分别映射id和节点、id和&name，注意，如果涉及移动节点（或其他重建的操作），需手动重建相关值；虽然只会涉及note节点，但是这里也保存了文件夹节点的映射，以备扩展
 //tags的重命名、删除操作，直接读取节点对应数据库记录并操作，不使用map
-class MyTreeCtrl: public wxTreeCtrl{
+class MyTreeCtrl : public wxTreeCtrl {
 public:
     MyTreeCtrl(wxWindow* parent, MainFrame* mainFrame, wxWindowID id, const wxPoint& pos, const wxSize& size, long style);
     ~MyTreeCtrl();
@@ -96,7 +97,7 @@ public:
     void OnChangeNoteTags(wxTreeEvent& event);
     void ApplyNoteTagChanges(const wxString& newTagsText, const std::vector<int>& deletedTagIds);
     inline int GetTreeItemType(wxTreeItemId item);
-    void RestoreNoteContent();//通过重新发送事件来还原笔记内容
+    void RestoreNoteContent(); //通过重新发送事件来还原笔记内容
     bool SelectPrevItem();
     std::unordered_set<int> GetNoteTagList(sqlite3* db, int pathID);
     //菜单方法
@@ -120,10 +121,10 @@ public:
     void OnChangeIconColor(wxCommandEvent& event);
 
     std::unordered_map<int, wxTreeItemId> m_idToItem;
-    std::unordered_map<int, wxString> m_TagsList;		//保存tag表，用于右键菜单
-    wxTreeItemId m_prev{ 0 };
+    std::unordered_map<int, wxString> m_TagsList; //保存tag表，用于右键菜单
+    wxTreeItemId m_prev{0};
     //特殊节点ID，从-1开始的负数（0留空，避免与数据库ID冲突）
-    enum SpecialTreeIDs{
+    enum SpecialTreeIDs {
         SearchItemID = -20,
         TagItemID,
         TrashItemID,
@@ -141,19 +142,20 @@ public:
         FolderRootID = -2,
         HiddenRootID = -1,
     };
-    wxTreeItemId GetCurrentItem() const{ return m_currentItem; }
+    wxTreeItemId GetCurrentItem() const { return m_currentItem; }
+
 private:
     MainFrame* m_mainFrame;
     wxImageList* m_imageListTreeCtrl = nullptr;
     wxTreeItemId m_hiddenRoot;
-    wxTreeItemId m_currentItem;	//当前节点
-    wxTreeItemId m_draggedItem;	//拖动节点
-    bool m_isDragging;	//是否正在拖动
-    int m_dropPosition;	//拖动位置
+    wxTreeItemId m_currentItem; //当前节点
+    wxTreeItemId m_draggedItem; //拖动节点
+    bool m_isDragging;          //是否正在拖动
+    int m_dropPosition;         //拖动位置
     std::unordered_map<int, MyTreeItemData*> m_idToData;
-    int m_IconCache[12][8] = { 0 };
+    int m_IconCache[12][8] = {0};
 
-    void Initialization();	//初始化文件夹，回收站，右键tags
+    void Initialization(); //初始化文件夹，回收站，右键tags
     void ShowRecent();
     void HideRecent();
     void ShowTags();
@@ -223,7 +225,6 @@ private:
     wxTreeItemId FindOrCreateWebCollectionNote(const wxTreeItemId& parentItem, wxString& targetText);
     void ScheduleEditLabel(const wxTreeItemId& item);
     void ScheduleSetItemText(const wxTreeItemId& item, const wxString& text);
-
 };
 
 #endif

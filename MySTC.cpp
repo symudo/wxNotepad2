@@ -7,7 +7,8 @@
 #include "SVG_ICON.h"
 #include <algorithm>
 #include <thread>
-MySTC::MySTC(wxWindow* parent, MainFrame* mainFrame, wxWindowID id) : wxStyledTextCtrl(parent, id), m_mainFrame(mainFrame) {
+MySTC::MySTC(wxWindow* parent, MainFrame* mainFrame, wxWindowID id)
+    : wxStyledTextCtrl(parent, id), m_mainFrame(mainFrame) {
     wxConfigBase* config = wxConfigBase::Get();
     SetCodePage(wxSTC_CP_UTF8);
     SetTechnology(wxSTC_TECHNOLOGY_DIRECTWRITE);
@@ -92,13 +93,13 @@ void MySTC::initBind() {
 
 void MySTC::InitHotLinks() {
     auto App = GetMyAppInstance();
-    wxFileConfig config{ wxEmptyString,wxEmptyString,App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE };
+    wxFileConfig config{wxEmptyString, wxEmptyString, App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE};
     wxString linkValue;
     for (int i = 0; i < 5; i++) {
-        m_customLinks[i] = { 0 };
+        m_customLinks[i] = {0};
     }
     for (int i = 0; i < 5; i++) {
-        if (!config.Read(wxString::Format("Scintilla/Link%d", i + 1), &linkValue))continue;
+        if (!config.Read(wxString::Format("Scintilla/Link%d", i + 1), &linkValue)) continue;
 
         wxString idStr = linkValue.BeforeFirst(';').Trim(true).Trim(false);
         long id_long = 0;
@@ -151,7 +152,7 @@ void MySTC::InitRegExprAndIndicators() {
     const UChar* pattern = (const UChar*)s_pUrlRegEx;
     OnigErrorInfo einfo;
     int r = onig_new(&s_urlRegex, pattern, pattern + strlen(s_pUrlRegEx),
-        ONIG_OPTION_DEFAULT, ONIG_ENCODING_UTF8, ONIG_SYNTAX_DEFAULT, &einfo);
+                     ONIG_OPTION_DEFAULT, ONIG_ENCODING_UTF8, ONIG_SYNTAX_DEFAULT, &einfo);
     if (r != ONIG_NORMAL) {
         _wxLogError("Failed to compile regex s_pUrlRegEx: %d", r);
         s_urlRegex = nullptr;
@@ -159,7 +160,7 @@ void MySTC::InitRegExprAndIndicators() {
 
     pattern = (const UChar*)s_pColorRegEx;
     r = onig_new(&s_colorRegex, pattern, pattern + strlen(s_pColorRegEx),
-        ONIG_OPTION_DEFAULT, ONIG_ENCODING_UTF8, ONIG_SYNTAX_DEFAULT, &einfo);
+                 ONIG_OPTION_DEFAULT, ONIG_ENCODING_UTF8, ONIG_SYNTAX_DEFAULT, &einfo);
     if (r != ONIG_NORMAL) {
         _wxLogError("Failed to compile regex s_pColorRegEx: %d", r);
         s_colorRegex = nullptr;
@@ -231,7 +232,7 @@ void MySTC::UpdateUrlIndicators() {
         return;
     }
     int length = GetTextLength();
-    if (length == 0)return;
+    if (length == 0) return;
     int totalLines = GetLineCount();
     int firstVis = GetFirstVisibleLine();
     int startLine = DocLineFromVisible(firstVis);
@@ -257,7 +258,7 @@ void MySTC::UpdateUrlIndicators() {
 
     // 获取需要搜索的文本内容（使用wxSTC原生方法获取UTF-8文本）
     wxString text_wx = GetTextRange(startPos, endPos);
-    std::string text_utf8{ text_wx.ToUTF8() };
+    std::string text_utf8{text_wx.ToUTF8()};
     const UChar* search_target = (const UChar*)text_utf8.c_str();
     const UChar* search_target_end = search_target + text_utf8.length();
 
@@ -266,8 +267,8 @@ void MySTC::UpdateUrlIndicators() {
 
     while (search_start < text_utf8.length()) {
         int r = onig_search(s_urlRegex, search_target, search_target_end,
-            search_target + search_start, search_target_end,
-            region, ONIG_OPTION_NONE);
+                            search_target + search_start, search_target_end,
+                            region, ONIG_OPTION_NONE);
 
         if (r >= 0 && region->num_regs > 0) {
             int match_start_byte_offset = region->beg[0];
@@ -307,7 +308,7 @@ void MySTC::UpdateColorIndicators() {
         return;
     }
     int length = GetTextLength();
-    if (length == 0)return;
+    if (length == 0) return;
     int totalLines = GetLineCount();
     int firstVis = GetFirstVisibleLine();
     int startLine = DocLineFromVisible(firstVis);
@@ -336,7 +337,7 @@ void MySTC::UpdateColorIndicators() {
     // 获取需要搜索的文本内容（使用wxSTC原生方法获取UTF-8文本）
     wxString text_wx = GetTextRange(startPos, endPos);
 
-    std::string text_utf8{ text_wx.ToUTF8() };
+    std::string text_utf8{text_wx.ToUTF8()};
     const UChar* search_target = (const UChar*)text_utf8.c_str();
     const UChar* search_target_end = search_target + text_utf8.length();
 
@@ -528,7 +529,7 @@ void MySTC::UpdateCustomFolding() {
 
         targetLevels[static_cast<size_t>(i)] = wxSTC_FOLDLEVELBASE + curLogicDepth;
         if (curIsTitle) {
-            m_headerStack.push_back({ i, spaceCount });
+            m_headerStack.push_back({i, spaceCount});
         }
     }
 
@@ -562,7 +563,7 @@ typedef struct {
 
 typedef struct {
     CharacterRange chrg;
-    char* lpstrText;  // 要搜索的文本的 UTF-8 字节指针
+    char* lpstrText;          // 要搜索的文本的 UTF-8 字节指针
     CharacterRange chrgFound; // 查找成功后，Scintilla 会将匹配项的范围填入这里
 } TextToFind;
 
@@ -577,7 +578,7 @@ void MySTC::UpdateMatchesIndicator() {
     _wxLogDebug(wxT("%s [开始] 待测函数运行。渲染技术%d"), GetCurrentTimestampWithMs(), GetTechnology());
     //SendMsg(SCI_SETMODEVENTMASK, SC_MOD_NONE);
     int length = GetTextLength();
-    if (length == 0)return;
+    if (length == 0) return;
     int totalLines = GetLineCount();
     int firstVis = GetFirstVisibleLine();
     int startLine = DocLineFromVisible(firstVis);
@@ -604,7 +605,7 @@ void MySTC::UpdateMatchesIndicator() {
     }
     auto selectedText = GetSelectedText();
 
-    if (selectedText.IsEmpty() || selectedText.Find('\n') != wxNOT_FOUND || selectedText.Find('\r') != wxNOT_FOUND || selectedText.Find(' ') != wxNOT_FOUND)return;
+    if (selectedText.IsEmpty() || selectedText.Find('\n') != wxNOT_FOUND || selectedText.Find('\r') != wxNOT_FOUND || selectedText.Find(' ') != wxNOT_FOUND) return;
     wxScopedCharBuffer utf8Buffer = selectedText.ToUTF8();
     const char* searchBytes = utf8Buffer.data();
     int searchLen = utf8Buffer.length(); // 以字节计的长度
@@ -613,7 +614,7 @@ void MySTC::UpdateMatchesIndicator() {
     SetSearchFlags(searchFlags);
     int matchEnd = -1;
 
-    TextToFind ttf = { 0 };
+    TextToFind ttf = {0};
     ttf.chrg.cpMax = endPos; // 终点保持不变
     ttf.lpstrText = (char*)searchBytes;
 
@@ -663,18 +664,18 @@ void MySTC::ShowImagePreview(int x, int y, wxString& url) {
     wxString pathDecoded = decodedUrl.Mid(7);
     wxString pathRaw = url.Mid(7);
 
-    auto GetValidPath = [](wxString p)->wxString {
+    auto GetValidPath = [](wxString p) -> wxString {
         auto& portableImagesFold = GetMyAppInstance()->GetPortableImageFold();
         wxString targetPath = p;
         if (targetPath.StartsWith(L"./")) {
-            if (portableImagesFold.IsEmpty())return wxEmptyString;
+            if (portableImagesFold.IsEmpty()) return wxEmptyString;
             wxFileName fn(targetPath);
             wxFileName finalFn(portableImagesFold, fn.GetFullName());
             targetPath = finalFn.GetFullPath();
         }
         if (wxFileName::FileExists(targetPath)) return targetPath;
         return wxEmptyString;
-        };
+    };
     wxString finalPath = GetValidPath(pathDecoded);
     if (finalPath.IsEmpty()) {
         finalPath = GetValidPath(pathRaw);
@@ -683,15 +684,15 @@ void MySTC::ShowImagePreview(int x, int y, wxString& url) {
 
     wxString lowerPath = pathDecoded.Lower();
     bool isImage = lowerPath.EndsWith(L".png") ||
-        lowerPath.EndsWith(L".jpg") ||
-        lowerPath.EndsWith(L".jpeg") ||
-        lowerPath.EndsWith(L".bmp") ||
-        lowerPath.EndsWith(L".webp");
+                   lowerPath.EndsWith(L".jpg") ||
+                   lowerPath.EndsWith(L".jpeg") ||
+                   lowerPath.EndsWith(L".bmp") ||
+                   lowerPath.EndsWith(L".webp");
     if (!isImage) return;
     if (!m_imagePreview) {
         m_imagePreview = new ImagePreviewPopup(this);
     }
-    
+
     m_imagePreview->SetTarget(finalPath);
     _wxLogMessage(L"请求图片: %s", finalPath);
     m_imagePreview->RequestImage(finalPath);
@@ -699,7 +700,7 @@ void MySTC::ShowImagePreview(int x, int y, wxString& url) {
     int screenX = x, screenY = y;
     ClientToScreen(&screenX, &screenY);
     m_imagePreview->SetPosition(wxPoint(screenX + 10, screenY + 10));
- }
+}
 
 void MySTC::UpdateRegionIndicators() {
     if (m_updatingCustomFolding) {
@@ -808,11 +809,13 @@ void MySTC::ExtractOutlineItems(const std::vector<OutlineRange>& ranges, std::ve
     items.clear();
     const int MAX_OUTLINE_LENGTH = 80; // 大纲标题的最大长度
     int docLength = GetTextLength();
-    if (ranges.empty() || docLength == 0)return;
+    if (ranges.empty() || docLength == 0) return;
     for (int i = 0; i < ranges.size(); i++) {
         const OutlineRange& currentRangeInfo = ranges[i];
         int currentStyle = currentRangeInfo.styleId;
-        if (currentStyle != STYLE_TITLE && currentStyle != STYLE_LEVEL1 && currentStyle != STYLE_LEVEL2) { continue; }
+        if (currentStyle != STYLE_TITLE && currentStyle != STYLE_LEVEL1 && currentStyle != STYLE_LEVEL2) {
+            continue;
+        }
 
         int startPos = currentRangeInfo.position;
         int endPos;
@@ -821,7 +824,7 @@ void MySTC::ExtractOutlineItems(const std::vector<OutlineRange>& ranges, std::ve
         } else {
             endPos = docLength;
         }
-        if (startPos >= endPos)continue;
+        if (startPos >= endPos) continue;
 
         wxString rawText = GetTextRange(startPos, endPos);
         wxArrayString lines = wxStringTokenize(rawText, wxT('\n'), wxTOKEN_RET_EMPTY_ALL);
@@ -919,7 +922,7 @@ void MySTC::OnMouseMotion(wxMouseEvent& event) {
 hide_preview:
     m_lastHoverPos = -1;
     if (m_imagePreview) {
-        m_imagePreview->ClearTarget(); 
+        m_imagePreview->ClearTarget();
         if (m_imagePreview->IsShown()) {
             m_imagePreview->Hide();
         }
@@ -928,10 +931,10 @@ hide_preview:
 
 void MySTC::OnMouseLeave(wxMouseEvent& event) {
     event.Skip();
-    m_lastHoverPos = -1; 
+    m_lastHoverPos = -1;
 
     if (m_imagePreview) {
-        m_imagePreview->ClearTarget(); 
+        m_imagePreview->ClearTarget();
         if (m_imagePreview->IsShown()) {
             m_imagePreview->Hide();
         }
@@ -1006,7 +1009,7 @@ void MySTC::RemoveEmptyLines() {
     for (int line = totalLines - 1; line >= 0; line--) {
         int startPos = PositionFromLine(line);
         int endPos = GetLineEndPosition(line);
-        int lineLength = GetLineLength(line); // 包含 EOL
+        int lineLength = GetLineLength(line);  // 包含 EOL
         int contentLength = endPos - startPos; // 不含 EOL
 
         bool isEmpty = true;
@@ -1225,7 +1228,7 @@ void MySTC::InsertSerials(wxArrayString& serials) {
     std::vector<CaretEntry> entries;
     entries.reserve(selCount);
     for (int i = 0; i < selCount; ++i) {
-        entries.push_back({ GetSelectionNCaret(i), static_cast<size_t>(i) % serials.GetCount() });
+        entries.push_back({GetSelectionNCaret(i), static_cast<size_t>(i) % serials.GetCount()});
     }
     std::stable_sort(entries.begin(), entries.end(), [](const CaretEntry& a, const CaretEntry& b) {
         return a.pos < b.pos;
@@ -1275,9 +1278,9 @@ void MySTC::SetStyleForSelected(wxCommandEvent& event) {
     int startPos = GetSelectionStart();
     int endPos = GetSelectionEnd();
     int length = endPos - startPos;
-    if (length <= 0)return;
+    if (length <= 0) return;
     m_styleModified = true;
-    if (styleId == STYLE_BOLD - 1)styleId = 0;
+    if (styleId == STYLE_BOLD - 1) styleId = 0;
     ApplyStyle(startPos, styleId, length);
     if (!m_isInitializing) {
         MarkCurrentNoteModified();
@@ -1368,7 +1371,7 @@ void MySTC::ChangeAllStyleForeground(wxColour& color) {
 }
 
 void MySTC::ChangeAllStyleBackground(wxColour& color) {
-    for (int i : { STYLE_BOLD, STYLE_ITALICGREY, STYLE_RED, STYLE_BLUE, STYLE_TITLE, STYLE_LEVEL1, STYLE_LEVEL2}) {
+    for (int i : {STYLE_BOLD, STYLE_ITALICGREY, STYLE_RED, STYLE_BLUE, STYLE_TITLE, STYLE_LEVEL1, STYLE_LEVEL2}) {
         StyleSetBackground(i, color);
     }
 }
@@ -1479,7 +1482,7 @@ void MySTC::LoadContent(wxString& content, int state, std::vector<uint32_t>& sty
     int stateIcon = state >> 1;
     //根据图标判断
     if ((stateIcon & 0xF) == TREE_ICON_STYLE_LOCKED) readOnly = 1;
-   
+
     SetReadOnly(0);
     SetInitializingState(true);
     //m_currentType = stateIcon;
@@ -1602,13 +1605,13 @@ void MySTC::OnStcIndicatorReleased(wxStyledTextEvent& event) {
                 }
                 if (wxFileName::FileExists(path)) return path;
                 return wxEmptyString;
-                };
+            };
 
             wxString decodedUrl = url;
             decodedUrl.Replace(L"%20", L" ", true);
             wxString finalPath = GetValidPath(decodedUrl);
 
-            if (finalPath.IsEmpty())finalPath = GetValidPath(url);
+            if (finalPath.IsEmpty()) finalPath = GetValidPath(url);
             if (!finalPath.IsEmpty()) {
                 _wxLogMessage("打开本地文件: %s", finalPath);
                 wxLaunchDefaultApplication(finalPath);
@@ -1627,8 +1630,7 @@ void MySTC::OnStcCharAdded(wxStyledTextEvent& event) {
     /*_wxLogMessage("OnStcCharAdded: %d", key);
     _wxLogMessage("Current position: %d", GetStyleAt(GetCurrentPos()));*/
     switch (key) {
-    case '\n':
-    {
+    case '\n': {
         int prevLine = GetCurrentLine() - 1;
         if (prevLine < 0) return;
         int prevLineStartPos = PositionFromLine(prevLine);
@@ -1643,7 +1645,8 @@ void MySTC::OnStcCharAdded(wxStyledTextEvent& event) {
             wxCharBuffer line_utf8 = GetLineRaw(prevLine);
             char* p = line_utf8.data();
             char* end = p + strlen(p);
-            for (; p < end && (*(end - 1) == '=' || IsBlankChar(*(end - 1))); --end) {}
+            for (; p < end && (*(end - 1) == '=' || IsBlankChar(*(end - 1))); --end) {
+            }
             *end = '\0';
             auto isAsciiAlpha = [](char c) {
                 return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
@@ -1692,7 +1695,7 @@ void MySTC::OnStcCharAdded(wxStyledTextEvent& event) {
                 InsertText(posBefore + 1, resultStr);
             }
         }
-        {//自动缩进
+        { //自动缩进
             int lineInd = GetLineIndentation(prevLine);
             if (lineInd > 0) {
                 int currentLine = GetCurrentLine();
@@ -1705,8 +1708,7 @@ void MySTC::OnStcCharAdded(wxStyledTextEvent& event) {
     case '=':
     case '*':
     case '#':
-    case '-':
-    {
+    case '-': {
         char sepChar = static_cast<char>(key);
         int endPos = GetCurrentPos();
         if (endPos >= 4 && GetCharAt(endPos - 2) == sepChar && GetCharAt(endPos - 3) == sepChar && GetCharAt(endPos - 4) == sepChar && endPos - 4 == PositionFromLine(GetCurrentLine())) {
@@ -1806,10 +1808,10 @@ void MySTC::OnContextMenu(wxCommandEvent& event) {
     }
 
     PopupMenu(&Menu);
-
 }
 
-CompositeDropTarget::CompositeDropTarget(MySTC* stc) :wxDropTarget(), m_stc(stc) {
+CompositeDropTarget::CompositeDropTarget(MySTC* stc)
+    : wxDropTarget(), m_stc(stc) {
     wxDataObjectComposite* data = new wxDataObjectComposite();
     data->Add(new wxTextDataObject(), true);
     data->Add(new wxFileDataObject());
@@ -1838,14 +1840,12 @@ wxDragResult CompositeDropTarget::OnData(wxCoord x, wxCoord y, wxDragResult defR
 
     switch (format.GetType()) {
     case wxDF_TEXT:
-    case wxDF_UNICODETEXT:
-    {
+    case wxDF_UNICODETEXT: {
         wxTextDataObject* textData = static_cast<wxTextDataObject*>(dataobj);
         textToInsert = textData->GetText();
         break;
     }
-    case wxDF_FILENAME:
-    {
+    case wxDF_FILENAME: {
         wxFileDataObject* fileData = static_cast<wxFileDataObject*>(dataobj);
         auto& files = fileData->GetFilenames();
         auto& portableImagesFold = GetMyAppInstance()->GetPortableImageFold();
@@ -1904,7 +1904,7 @@ wxDragResult CompositeDropTarget::OnData(wxCoord x, wxCoord y, wxDragResult defR
             position = textLength;
         }
         m_stc->InsertText(position, textToInsert);
-        std::string text_utf8{ textToInsert.ToUTF8() };
+        std::string text_utf8{textToInsert.ToUTF8()};
         m_stc->GotoPos(position + text_utf8.length());
 
         return wxDragCopy;
@@ -1913,10 +1913,11 @@ wxDragResult CompositeDropTarget::OnData(wxCoord x, wxCoord y, wxDragResult defR
     return wxDragNone;
 }
 
-ImagePreviewPopup::ImagePreviewPopup(wxWindow* parent) : wxPopupWindow(parent, wxBORDER_SIMPLE) {
+ImagePreviewPopup::ImagePreviewPopup(wxWindow* parent)
+    : wxPopupWindow(parent, wxBORDER_SIMPLE) {
     wxConfigBase* config = wxConfigBase::Get();
     m_maxsize = config->ReadLong("Scintilla/ImagePreviewMaxSize", 500);
-    if (m_maxsize < 50)m_maxsize = 50;
+    if (m_maxsize < 50) m_maxsize = 50;
     m_bitmap = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap);
     wxBoxSizer* sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(m_bitmap, 1, wxEXPAND | wxALL, 0); // 图片周围留一点边距
@@ -1936,7 +1937,7 @@ ImagePreviewPopup::~ImagePreviewPopup() {
 }
 
 void ImagePreviewPopup::RequestImage(const wxString& filePath) {
-    if (!wxFileExists(filePath))return;
+    if (!wxFileExists(filePath)) return;
     m_targetPath = filePath;
 
     wxImage* cached = GetFromCache(filePath);
@@ -1947,10 +1948,10 @@ void ImagePreviewPopup::RequestImage(const wxString& filePath) {
         this->Fit();
         if (!this->IsShown()) this->Show();
         return;
-    } else if (cached){
+    } else if (cached) {
         _wxLogMessage(L"缓存图片失效了: %s", filePath);
         auto it = m_cacheMap.find(filePath);
-        if (it != m_cacheMap.end()){
+        if (it != m_cacheMap.end()) {
             m_cacheList.erase(it->second);
             m_cacheMap.erase(it);
         }
@@ -2018,7 +2019,7 @@ void ImagePreviewPopup::OnImageLoaded(wxThreadEvent& event) {
     m_loadingPaths.erase(loadedPath);
 
     wxImage img = event.GetPayload<wxImage>();
-    
+
     if (img.IsOk()) {
         _wxLogMessage(L"图片读取完成并加入至缓存: %s", loadedPath);
         AddToCache(loadedPath, img);
@@ -2033,11 +2034,11 @@ void ImagePreviewPopup::OnImageLoaded(wxThreadEvent& event) {
 }
 
 void ImagePreviewPopup::AddToCache(const wxString& path, const wxImage& img) {
-    if (!img.IsOk()){
+    if (!img.IsOk()) {
         _wxLogMessage(L"bitmap无效: %s", path);
         return;
     }
-    
+
     auto it = m_cacheMap.find(path);
     if (it != m_cacheMap.end()) {
         m_cacheList.erase(it->second);
@@ -2049,19 +2050,19 @@ void ImagePreviewPopup::AddToCache(const wxString& path, const wxImage& img) {
         m_cacheList.pop_back();
     }
 
-    m_cacheList.push_front({ path, img });
+    m_cacheList.push_front({path, img});
     m_cacheMap[path] = m_cacheList.begin();
-    
+
     m_expiryTimer.Start(expiryTime, wxTIMER_ONE_SHOT);
 }
 
 wxImage* ImagePreviewPopup::GetFromCache(const wxString& path) {
-    if (m_cacheMap.count(path)){
+    if (m_cacheMap.count(path)) {
         auto it = m_cacheMap[path];
-        if (it->bitmap.IsOk()){ 
+        if (it->bitmap.IsOk()) {
             m_cacheList.splice(m_cacheList.begin(), m_cacheList, it);
             return &m_cacheList.front().bitmap;
-        } else{
+        } else {
             _wxLogMessage(L"图片缓存失效: %s", path);
             m_cacheMap.erase(path);
             m_cacheList.erase(it);

@@ -3,7 +3,7 @@
 #include <wx/arrstr.h>
 #include <wx/textctrl.h>
 #include <wx/wrapsizer.h> // 用于标签的流式布局
-#include <wx/scrolwin.h>   // 用于容纳过多标签时提供滚动条
+#include <wx/scrolwin.h>  // 用于容纳过多标签时提供滚动条
 #include <unordered_map>
 #include <vector>
 #include <unordered_set>
@@ -17,7 +17,9 @@ class MainFrame;
 class TagDialog : public wxDialog {
 public:
     TagDialog(MainFrame* parent, const std::unordered_set<int>& existingTagIds, const std::unordered_map<int, wxString>& allTagsList);
-    virtual ~TagDialog() override { if (m_deletedTagIds != nullptr) delete m_deletedTagIds; }
+    virtual ~TagDialog() override {
+        if (m_deletedTagIds != nullptr) delete m_deletedTagIds;
+    }
     // 返回结果：获取用户标记为删除的标签ID列表与新标签输入文本
     const std::vector<int>* GetDeletedTagIds() const { return m_deletedTagIds; }
     wxString GetNewTagsString() const { return m_newTagsTextCtrl ? m_newTagsTextCtrl->GetValue() : wxString(); }
@@ -34,9 +36,9 @@ private:
     const std::unordered_map<int, wxString>& m_allTagsList;
 
     // 状态和输出数据
-    std::vector<int>* m_deletedTagIds = new std::vector<int>();                   // 最终要返回的被删除标签ID
-    std::unordered_set<int> m_initialTagIds;                   // 初始标签ID（用于清理和判断）
-    std::unordered_map<wxWindowID, int> m_tokenTagIdMap; // 映射 Token 中删除按钮的ID到标签ID
+    std::vector<int>* m_deletedTagIds = new std::vector<int>(); // 最终要返回的被删除标签ID
+    std::unordered_set<int> m_initialTagIds;                    // 初始标签ID（用于清理和判断）
+    std::unordered_map<wxWindowID, int> m_tokenTagIdMap;        // 映射 Token 中删除按钮的ID到标签ID
 
     // 内部方法
     void CreateControls();
@@ -89,7 +91,8 @@ private:
 
 class AboutDialog : public wxDialog {
 public:
-    AboutDialog(wxWindow* parent) : wxDialog(parent, wxID_ANY, L"关于", wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE) {
+    AboutDialog(wxWindow* parent)
+        : wxDialog(parent, wxID_ANY, L"关于", wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE) {
         wxIconBundle appIcons = LoadAppIconBundle();
         wxIcon appIcon = appIcons.GetIcon(wxSize(FromDIP(48), FromDIP(48)));
         wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
@@ -100,8 +103,8 @@ public:
 
         wxString versionText = wxString::Format(
             L"wxNotepad2 v%d.%d.%d\n"
-            L"Copyright © 2025-2026 六月的雨\n"
-            , MAJOR_VERSION, MINOR_VERSION, RELEASE_NUMBER);
+            L"Copyright © 2025-2026 六月的雨\n",
+            MAJOR_VERSION, MINOR_VERSION, RELEASE_NUMBER);
 
         IconSizer->Add(new wxStaticText(this, wxID_ANY, versionText), 0, wxALL, 0);
 
@@ -110,8 +113,8 @@ public:
 
         topSizer->Add(new wxStaticText(this, wxID_ANY, L"项目主页："), 0, wxALL, 0);
         wxHyperlinkCtrl* link = new wxHyperlinkCtrl(this, wxID_ANY,
-            L"https://github.com/symudo/wxNotepad2",
-            L"https://github.com/symudo/wxNotepad2");
+                                                    L"https://github.com/symudo/wxNotepad2",
+                                                    L"https://github.com/symudo/wxNotepad2");
         topSizer->Add(link, 0, wxALL, 0);
 
         wxString dataInfo = L"\n本产品根据GNU GPLv3许可提供给您。";

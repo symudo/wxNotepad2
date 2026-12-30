@@ -28,7 +28,7 @@
 inline wxIconBundle LoadAppIconBundle() {
     wxIconBundle bundle;
     HINSTANCE hInst = wxGetInstance();
-    for (int sz : { 16, 24, 32, 48, 64, 128, 256 }) {
+    for (int sz : {16, 24, 32, 48, 64, 128, 256}) {
         HICON hIcon = static_cast<HICON>(::LoadImageW(
             hInst, L"MAINICON", IMAGE_ICON, sz, sz, LR_DEFAULTCOLOR));
         if (hIcon) {
@@ -54,8 +54,7 @@ inline bool IsWindowsSystemDarkMode() {
         RRF_RT_REG_DWORD,
         nullptr,
         &value,
-        &size
-    );
+        &size);
     if (status == ERROR_SUCCESS) {
         return value == 0;
     }
@@ -127,30 +126,30 @@ inline void SetWindowDarkMode(HWND hwnd, bool isDark) {
 
     // 5. 触发非客户区与系统主题完全重绘
     ::SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
-        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     ::SendMessageW(hwnd, WM_THEMECHANGED, 0, 0);
     ::SendMessageW(hwnd, WM_NCPAINT, 1, 0);
     ::RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
 }
 
 namespace ThemeColours {
-    inline const wxColour DarkBgBase(0x1E, 0x1E, 0x1E);          // #1E1E1E 主背景
-    inline const wxColour DarkBgSecondary(0x25, 0x25, 0x26);     // #252526 工具栏/状态栏/行号背景
-    inline const wxColour DarkTextPrimary(0xD4, 0xD4, 0xD4);     // #D4D4D4 主要文字
-    inline const wxColour DarkTextSecondary(0x85, 0x85, 0x85);   // #858585 次要文字/行号文字
-    inline const wxColour DarkSelection(0x26, 0x4F, 0x78);       // #264F78 编辑器选中底色
-    inline const wxColour DarkCaret(0xFF, 0xFF, 0xFF);           // 白色光标
+inline const wxColour DarkBgBase(0x1E, 0x1E, 0x1E);        // #1E1E1E 主背景
+inline const wxColour DarkBgSecondary(0x25, 0x25, 0x26);   // #252526 工具栏/状态栏/行号背景
+inline const wxColour DarkTextPrimary(0xD4, 0xD4, 0xD4);   // #D4D4D4 主要文字
+inline const wxColour DarkTextSecondary(0x85, 0x85, 0x85); // #858585 次要文字/行号文字
+inline const wxColour DarkSelection(0x26, 0x4F, 0x78);     // #264F78 编辑器选中底色
+inline const wxColour DarkCaret(0xFF, 0xFF, 0xFF);         // 白色光标
 
-    inline const wxColour LightBgBase(0xFF, 0xFF, 0xFF);         // #FFFFFF 主背景
-    inline const wxColour LightBgSecondary(0xF0, 0xF0, 0xF0);    // #F0F0F0 工具栏/状态栏/行号背景
-    inline const wxColour LightTextPrimary(0x00, 0x00, 0x00);    // #000000 主要文字
-    inline const wxColour LightTextSecondary(0x66, 0x66, 0x66);  // #666666 次要文字
-    inline const wxColour LightLineNumberFg(0x00, 0x80, 0x80);   // #008080 经典青绿行号文字
-    inline const wxColour LightSelection(0xAD, 0xD6, 0xFF);      // 浅蓝选中底色
-    inline const wxColour LightCaret(0x00, 0x00, 0x00);          // 黑色光标
-}
+inline const wxColour LightBgBase(0xFF, 0xFF, 0xFF);        // #FFFFFF 主背景
+inline const wxColour LightBgSecondary(0xF0, 0xF0, 0xF0);   // #F0F0F0 工具栏/状态栏/行号背景
+inline const wxColour LightTextPrimary(0x00, 0x00, 0x00);   // #000000 主要文字
+inline const wxColour LightTextSecondary(0x66, 0x66, 0x66); // #666666 次要文字
+inline const wxColour LightLineNumberFg(0x00, 0x80, 0x80);  // #008080 经典青绿行号文字
+inline const wxColour LightSelection(0xAD, 0xD6, 0xFF);     // 浅蓝选中底色
+inline const wxColour LightCaret(0x00, 0x00, 0x00);         // 黑色光标
+} // namespace ThemeColours
 
-#define MAX_PREVIEW_LEN 250 //预览最大长度;
+#define MAX_PREVIEW_LEN 250  //预览最大长度;
 #define MAX_PREVIEW_LINES 10 //预览最大行数;
 inline wxString CutStringForPreview(const wxString& str) {
     if (str.IsEmpty()) {
@@ -255,8 +254,8 @@ inline wxColour GetInvertedColour(const wxColour& colour) {
 }
 inline wxFont ReadFontFromConfig() {
     auto App = static_cast<MyApp*>(wxTheApp);
-    wxFileConfig config{ wxEmptyString,wxEmptyString,App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE };
-   
+    wxFileConfig config{wxEmptyString, wxEmptyString, App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE};
+
     config.SetPath("/Scintilla/Font");
     long pointSize = 10;
     config.Read("PointSize", &pointSize);
@@ -282,7 +281,7 @@ inline size_t ConvertBytePosToCharPos(const wxString& str_utf8, size_t byte_pos_
         return std::string::npos;
     }
 
-    size_t char_count = 0; // 字符计数器
+    size_t char_count = 0;       // 字符计数器
     size_t byte_pos_current = 0; // 当前遍历到的字节位置
     size_t byte_length = utf8Buf.length();
     // 如果给定的字节位置超过了字符串长度，直接返回无效值
@@ -324,7 +323,9 @@ inline size_t ConvertBytePosToCharPos(const wxString& str_utf8, size_t byte_pos_
 }
 
 /* invalid default char for conversion */
-inline unsigned te_is_num(const char* const pch) { return (pch && (*pch > 47) && (*pch < 58)); }
+inline unsigned te_is_num(const char* const pch) {
+    return (pch && (*pch > 47) && (*pch < 58));
+}
 
 /* check for operator or special character. */
 inline int te_is_op(const char* const expr) {
@@ -412,7 +413,7 @@ inline wxString CovertToLocalTime(const char* timestamp) {
 
 inline wxString SanitizeName(wxString str) {
     str.Trim(true);
-    const wxChar charsToTrim[] = { ' ', '*', '\t', '\n', '\r', '\0' };
+    const wxChar charsToTrim[] = {' ', '*', '\t', '\n', '\r', '\0'};
     while (!str.IsEmpty()) {
         wxChar lastChar = str.Last();
         bool shouldTrim = false;
@@ -517,7 +518,6 @@ inline wxString SanitizeAndGetUniqueName(const wxString& basePath, const wxStrin
     return finalName; // 返回不含后缀的最终文件名
 }
 
-
 //获取指定路径下所有txt以及包含它们的目录层级
 struct PathInfo {
     wxString name;
@@ -578,7 +578,7 @@ inline std::set<PathInfo> GetTextFilesAndDirs(const wxString& path, int& maxDept
 
             // 深度从 1 开始
             int dirDepth = i + 1;
-            result.insert({ dirs[i], currentRelativePath, true, dirDepth });
+            result.insert({dirs[i], currentRelativePath, true, dirDepth});
         }
 
         // --- 2. 添加文件信息 ---
@@ -587,7 +587,7 @@ inline std::set<PathInfo> GetTextFilesAndDirs(const wxString& path, int& maxDept
         maxDepth = wxMax(maxDepth, fileDepth);
 
         // 文件 fullpath 是完整的相对路径 (不以分隔符结尾)
-        result.insert({ file.GetFullName(), relativePathStr, false, fileDepth });
+        result.insert({file.GetFullName(), relativePathStr, false, fileDepth});
     }
 
     return result;
@@ -641,9 +641,9 @@ inline int ConvertWxKeyToWinVK(int wxKey) {
 //字符串replace
 inline wxString ReplaceFirstOccurrence(const wxString& input, const wxString& searchStr, const wxString& replaceStr) {
     wxString result = input;
-    if (searchStr.IsEmpty() || replaceStr.IsEmpty())return result;
+    if (searchStr.IsEmpty() || replaceStr.IsEmpty()) return result;
     size_t pos = result.find(searchStr);
-    if (pos == wxString::npos)return result;
+    if (pos == wxString::npos) return result;
     result.Replace(searchStr, replaceStr, false);
     return result;
 }
@@ -691,35 +691,35 @@ inline std::pair<int, int> DecompressStyleInfo(uint32_t compressed) {
     int pos = static_cast<int>(compressed & 0x0FFFFFFFu);
     int mappedStyle = static_cast<int>(compressed >> 28);
     int actualStyle = (mappedStyle == 0) ? 0 : (mappedStyle + 39);
-    return { actualStyle, pos };
+    return {actualStyle, pos};
 }
 
 inline std::pair<int, int> DecompressStyleInfoV1(UINT16 compressed) {
     int pos = compressed & 0x0FFF;
     int mappedStyle = compressed >> 12;
     int actualStyle = (mappedStyle == 0) ? 0 : (mappedStyle + 39);
-    return { actualStyle, pos };
+    return {actualStyle, pos};
 }
 
-inline const char* ChangeSVGColor(char* buff,const char* svgStr,const char* color,int index){
+inline const char* ChangeSVGColor(char* buff, const char* svgStr, const char* color, int index) {
     size_t svgStr_len = strlen(svgStr);
     memcpy(buff, svgStr, svgStr_len + 1);
     memcpy(buff + index, color, 6);
     return (const char*)buff;
 }
 
-inline wxString ValidateAndExtractColor(const wxString& full_color_str, const wxString& default_color){
-    if (full_color_str.Length() == 7 && full_color_str.StartsWith("#")){
+inline wxString ValidateAndExtractColor(const wxString& full_color_str, const wxString& default_color) {
+    if (full_color_str.Length() == 7 && full_color_str.StartsWith("#")) {
         auto color_code = full_color_str.Mid(1, 6);
         bool is_valid_hex = true;
-        for (int i = 0; i < 6; i++){
+        for (int i = 0; i < 6; i++) {
             wxUniChar ch = color_code.GetChar(i);
-            if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))){
+            if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) {
                 is_valid_hex = false;
                 break;
             }
         }
-        if (is_valid_hex){
+        if (is_valid_hex) {
             return color_code;
         }
     }
@@ -753,14 +753,14 @@ inline wxString GenerateRandomToken(size_t len = 24) {
     return wxString::FromAscii(out.c_str());
 }
 
-inline int NormalizeAutoSaveDelayMs(long value){
-    if (value <= 0){
+inline int NormalizeAutoSaveDelayMs(long value) {
+    if (value <= 0) {
         return 0;
     }
-    if (value < 200){
+    if (value < 200) {
         return 200;
     }
-    if (value > 60000){
+    if (value > 60000) {
         return 60000;
     }
     return static_cast<int>(value);
@@ -833,7 +833,7 @@ inline int CompareSemVer(const wxString& latestRaw, const wxString& currentRaw) 
         if (s.StartsWith("v") || s.StartsWith("V")) {
             s = s.Mid(1);
         }
-        std::array<int, 3> parts = { 0, 0, 0 };
+        std::array<int, 3> parts = {0, 0, 0};
         size_t idx = 0;
         long val = 0;
         bool inDigit = false;
@@ -1014,11 +1014,11 @@ inline wxString SanitizeExportFileStem(const wxString& rawName) {
 }
 
 inline std::filesystem::path GetClipboardTempRootDir() {
-    wchar_t tempBuf[MAX_PATH + 2] = { 0 };
+    wchar_t tempBuf[MAX_PATH + 2] = {0};
     DWORD len = ::GetTempPathW(MAX_PATH + 1, tempBuf);
     std::filesystem::path base = (len > 0 && len <= MAX_PATH)
-        ? std::filesystem::path(tempBuf)
-        : std::filesystem::temp_directory_path();
+                                     ? std::filesystem::path(tempBuf)
+                                     : std::filesystem::temp_directory_path();
     return base / L"wxNotepad2_Clip";
 }
 
@@ -1041,7 +1041,7 @@ inline void CleanupClipboardTempFiles(int maxKeepCount = 3, int maxAgeSeconds = 
         if (tec) {
             mtime = (std::filesystem::file_time_type::min)();
         }
-        entries.push_back({ entry.path(), mtime });
+        entries.push_back({entry.path(), mtime});
     }
 
     std::sort(entries.begin(), entries.end(), [](const EntryInfo& a, const EntryInfo& b) {
@@ -1183,7 +1183,7 @@ inline bool CopyTextAsFileToClipboard(HWND owner,
     const char* rawData = utf8Buf.data();
     const size_t rawLen = utf8Buf.length();
 
-    static std::atomic<unsigned int> s_seq{ 0 };
+    static std::atomic<unsigned int> s_seq{0};
     unsigned int seq = ++s_seq;
     wchar_t subDirName[64];
     swprintf_s(subDirName, L"%04u%02u%02u_%02u%02u%02u_%03u_%u",
@@ -1231,4 +1231,3 @@ inline bool CopyTextAsFileToClipboard(HWND owner,
     outBytes = totalWritten;
     return true;
 }
-

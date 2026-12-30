@@ -4,7 +4,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
-#define HYPLNK_REGEX_FULL  "\(?:(?:https?|ftp|file)://|www\\.|ftp\\.)(?:\\./|[^\\s/$.?#]).[^\\s]*"
+#define HYPLNK_REGEX_FULL "\(?:(?:https?|ftp|file)://|www\\.|ftp\\.)(?:\\./|[^\\s/$.?#]).[^\\s]*"
 static const char* s_pUrlRegEx = HYPLNK_REGEX_FULL;
 static const char* s_pColorRegEx = "#([0-9a-fA-F]){8}|#([0-9a-fA-F]){6}";
 
@@ -12,8 +12,8 @@ class MainFrame;
 
 struct OutlineItem;
 struct OutlineRange {
-    int position;   // 样式变化的起始字节位置
-    int styleId;    // 样式 ID
+    int position; // 样式变化的起始字节位置
+    int styleId;  // 样式 ID
 };
 
 class ImagePreviewPopup : public wxPopupWindow {
@@ -24,6 +24,7 @@ public:
     void SetTarget(const wxString& filePath) { m_targetPath = filePath; }
     void ClearTarget() { m_targetPath = wxEmptyString; }
     int m_maxsize = 500;
+
 private:
     struct AliveGuard {
         std::mutex mtx;
@@ -57,7 +58,7 @@ private:
 
 class MySTC : public wxStyledTextCtrl {
 public:
-    bool m_styleModified = false;//标识样式的更改
+    bool m_styleModified = false; //标识样式的更改
 
     MySTC(wxWindow* parent, MainFrame* mainFrame, wxWindowID id);
     ~MySTC();
@@ -96,6 +97,7 @@ public:
         STYLE_LEVEL1,
         STYLE_LEVEL2,
     };
+
 private:
     enum INDICATOR_TYPE {
         INDIC_URL_HIGHLIGHT = 8,
@@ -119,7 +121,7 @@ private:
     // 跟踪上一个悬停的位置，避免重复处理
     int m_lastHoverPos = -1;
 
-    CustomLinkData m_customLinks[5] = { 0 };
+    CustomLinkData m_customLinks[5] = {0};
 
     bool m_updatingIndicators = false;
     bool m_updatingCustomFolding = false;
@@ -135,7 +137,10 @@ private:
     OnigRegex s_colorRegex;
     //OnigRegex s_ALARMRegex;
     //OnigRegex s_LINKRegex;
-    struct HeaderInfo { int line; int depth; };
+    struct HeaderInfo {
+        int line;
+        int depth;
+    };
     std::vector<HeaderInfo> m_headerStack;
     std::vector<int> m_pendingEmptyLines;
 
@@ -184,8 +189,7 @@ public:
     CompositeDropTarget(MySTC* stc);
     virtual bool OnDrop(wxCoord x, wxCoord y) override;
     virtual wxDragResult OnData(wxCoord x, wxCoord y, wxDragResult defResult) override;
+
 private:
     MySTC* m_stc;
 };
-
-

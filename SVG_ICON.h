@@ -2,11 +2,11 @@
 
 // --- 定义颜色常量 ---
 #define LIGHT_BG_ACCENT_GREEN wxString("#a5dbb5") // 亮色模式标题栏背景
-#define DARK_BG_ACCENT_GREEN wxString("#1B3E3D") 
+#define DARK_BG_ACCENT_GREEN wxString("#1B3E3D")
 
 // 黑暗模式下的基础颜色，用于其他控件
-#define DARK_BG_BASE wxString("#1E1E1E")  // 主面板背景
-#define DARK_TEXT_PRIMARY wxString("#E0E0E0") // 主要文字颜色
+#define DARK_BG_BASE wxString("#1E1E1E")        // 主面板背景
+#define DARK_TEXT_PRIMARY wxString("#E0E0E0")   // 主要文字颜色
 #define DARK_TEXT_SECONDARY wxString("#B0B0B0") // 次要信息颜色
 
 #define URL_INDICATOR_COLOR "#2f8cff"
@@ -35,24 +35,24 @@
 #define TREE_ICON_STYLE_12 icon_web
 #define TREE_ICON_STYLE_LOCKED 11
 
-#define TREE_ICON_TABLE(X) \
-    X(ICON_NOTE,             icon_default_note)    \
-    X(ICON_DEFAULT_FOLDER,   icon_default_folder)  \
-    X(ICON_RECYCLEBIN,       icon_recyclebin)      \
-    X(ICON_HISTORY,          icon_history)         \
-    X(ICON_TAGS,             icon_tag)             \
-    X(ICON_TAG,              icon_tag)             \
-    X(ICON_SEARCH,           icon_database_search) \
-    X(ICON_WEBCOLLECTION,    icon_web)             \
-    X(ICON_TODO,             icon_todo)            \
-    X(ICON_ALARM,            icon_alarm)           \
-    X(ICON_LINK,             icon_link)
+#define TREE_ICON_TABLE(X)                      \
+    X(ICON_NOTE, icon_default_note)             \
+    X(ICON_DEFAULT_FOLDER, icon_default_folder) \
+    X(ICON_RECYCLEBIN, icon_recyclebin)         \
+    X(ICON_HISTORY, icon_history)               \
+    X(ICON_TAGS, icon_tag)                      \
+    X(ICON_TAG, icon_tag)                       \
+    X(ICON_SEARCH, icon_database_search)        \
+    X(ICON_WEBCOLLECTION, icon_web)             \
+    X(ICON_TODO, icon_todo)                     \
+    X(ICON_ALARM, icon_alarm)                   \
+    X(ICON_LINK, icon_link)
 
-enum TreeIcon{
+enum TreeIcon {
 #define AS_ENUM(name, svg) name,
     TREE_ICON_TABLE(AS_ENUM)
 #undef AS_ENUM
-    ICON_MAX_COUNT 
+        ICON_MAX_COUNT
 };
 
 //enum ToolBarIcon {

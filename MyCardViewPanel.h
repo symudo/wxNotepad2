@@ -1,14 +1,13 @@
 #pragma once
 
-
 #include <string>
 #include <vector>
 #include <wx/event.h>
 #include <wx/menu.h>
 #include <wx/panel.h>
-#include <wx/scrolwin.h> 
+#include <wx/scrolwin.h>
 #include <wx/sizer.h>
-#include <wx/statbmp.h> 
+#include <wx/statbmp.h>
 #include <wx/stattext.h>
 #include <wx/treebase.h>
 
@@ -16,24 +15,25 @@
 #define NORMAL_COLOR wxColour(165, 216, 198)
 
 // 定义卡片的数据结构
-struct CardData{
-    int type;        // 0: 文件夹, 1: 笔记
-    wxString name;   // 标题
-    wxString info;   // 信息，如文件路径或笔记标签
-    wxString date; // 日期，如笔记修改时间，文件夹不显示
+struct CardData {
+    int type;                // 0: 文件夹, 1: 笔记
+    wxString name;           // 标题
+    wxString info;           // 信息，如文件路径或笔记标签
+    wxString date;           // 日期，如笔记修改时间，文件夹不显示
     wxString contentPreview; // 内容预览或子项标题
-    int id;          // 对应MyTreeItemData的id
+    int id;                  // 对应MyTreeItemData的id
     wxTreeItemId treeItemId; //子节点的句柄
-    int noteId;      // 如果是笔记，关联的NoteID
+    int noteId;              // 如果是笔记，关联的NoteID
 };
 
-class MyCard: public wxPanel{
+class MyCard : public wxPanel {
 public:
     MyCard(wxWindow* parent, const CardData& data, wxWindowID id);
-    wxTreeItemId GetTreeItemId() const{ return m_treeItemId; }
-    int GetCardId() const{ return Id; }
-    int GetCardNoteId() const{ return noteId; }
+    wxTreeItemId GetTreeItemId() const { return m_treeItemId; }
+    int GetCardId() const { return Id; }
+    int GetCardNoteId() const { return noteId; }
     void UpdateContentWrap(int newParentWidth);
+
 private:
     int Id = 0;
     int noteId = -1;
@@ -47,7 +47,7 @@ private:
     void OnLeftDClick(wxMouseEvent& event);
 };
 
-class MyCardViewPanel: public wxScrolledWindow{
+class MyCardViewPanel : public wxScrolledWindow {
 public:
     MyCardViewPanel(wxWindow* parent, wxWindowID id = wxID_ANY);
     ~MyCardViewPanel();
@@ -58,8 +58,8 @@ public:
     void ApplyTheme(bool isDark, bool reloadCards = true);
     wxBitmapBundle m_folderIcon;
     wxBitmapBundle m_noteIcon;
+
 private:
-    
     wxBoxSizer* m_mainSizer;
     wxStaticText* m_emptyMessageText;
     std::vector<MyCard*> m_cardList;
@@ -69,4 +69,3 @@ private:
     void OnShowFolderContent(wxTreeEvent& event);
     void OnSize2(wxSizeEvent& event);
 };
-

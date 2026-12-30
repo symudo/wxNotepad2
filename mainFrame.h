@@ -2,12 +2,12 @@
 #ifndef _MAINFRAME_H_
 #define _MAINFRAME_H_
 
-#include "wx/wxprec.h" 
+#include "wx/wxprec.h"
 #ifndef WX_PRECOMP
-#include "wx/wx.h" 
+#include "wx/wx.h"
 #endif
-#include "wx/splitter.h"  
-#include "wx/simplebook.h"  
+#include "wx/splitter.h"
+#include "wx/simplebook.h"
 #include <wx/webrequest.h>
 #include "MySTC.h"
 
@@ -40,8 +40,8 @@ public:
     bool SaveCurrentNoteIfModified();
     int GetCurrentNoteID() const { return m_currentNoteID; }
     int GetCurrentSimplebookPageID() { return m_simplebook->GetSelection(); }
-    void FreezeSplitter()const { m_splitter->Freeze(); }
-    void ThawSplitter()const { m_splitter->Thaw(); }
+    void FreezeSplitter() const { m_splitter->Freeze(); }
+    void ThawSplitter() const { m_splitter->Thaw(); }
     bool RestartServer();
 
     MySTC* m_scintilla;
@@ -220,7 +220,7 @@ private:
     FontStylePanel* m_stylePopup = nullptr;
     std::vector<OutlineItem> m_outlineList;
     wxString m_lastGlobalSearchText;
-    int m_quickSwitchMenuIds[9] = { 0 };
+    int m_quickSwitchMenuIds[9] = {0};
     bool m_EnableClipboardToSTC = false;
     bool m_closeToTray;
     bool m_minimizeToTray;
@@ -269,17 +269,17 @@ private:
     void OnCheckUpdate(wxCommandEvent& event);
     void OnCheckUpdateResponse(wxWebRequestEvent& evt);
 
-    void OnUpdateEditorMenu(wxUpdateUIEvent& event);//编辑器菜单
-    void OnUpdateQuickSwitchMenu(wxUpdateUIEvent& event);//特殊：快速切换菜单
-    void OnUpdateItemMenu(wxUpdateUIEvent& event);//未分类的菜单项
-    void OnUpdateBoolMenu(wxUpdateUIEvent& event);//由bool值确定的，且其他方法会更改bool值的
+    void OnUpdateEditorMenu(wxUpdateUIEvent& event);      //编辑器菜单
+    void OnUpdateQuickSwitchMenu(wxUpdateUIEvent& event); //特殊：快速切换菜单
+    void OnUpdateItemMenu(wxUpdateUIEvent& event);        //未分类的菜单项
+    void OnUpdateBoolMenu(wxUpdateUIEvent& event);        //由bool值确定的，且其他方法会更改bool值的
     void OnToolbarStyleButtonClicked(wxCommandEvent& event);
     void OnSearchAndReplace(wxCommandEvent& event);
     void OnFindSql(wxCommandEvent& event);
     void OnCharHook(wxKeyEvent& event);
     void OnFocusChoice(wxMouseEvent& event);
     void OnOutlineSelect(wxCommandEvent& event);
-    void OnSysColorChange2(wxSysColourChangedEvent& event);//解决黑暗模式时主题切换时toolbar恢复白色背景的bug
+    void OnSysColorChange2(wxSysColourChangedEvent& event); //解决黑暗模式时主题切换时toolbar恢复白色背景的bug
     void OnHttpRequest(wxThreadEvent& event);
     void OnRepairEncoding(wxCommandEvent& event);
 };
@@ -287,9 +287,9 @@ private:
 class FontStylePanel : public wxPopupTransientWindow {
 public:
     FontStylePanel(MainFrame* parent, wxSize size);
+
 private:
     wxSize iconSize;
     MainFrame* m_parent;
 };
-#endif 
-
+#endif

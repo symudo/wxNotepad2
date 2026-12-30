@@ -10,20 +10,20 @@
 
 MyCard::MyCard(wxWindow* parent, const CardData& data, wxWindowID id)
     : wxPanel(parent, id, wxDefaultPosition, wxDefaultSize, wxBORDER_SIMPLE | wxFULL_REPAINT_ON_RESIZE),
-    Id(data.id), noteId(data.noteId), m_treeItemId(data.treeItemId), m_rawContentPreview(data.contentPreview){
+      Id(data.id), noteId(data.noteId), m_treeItemId(data.treeItemId), m_rawContentPreview(data.contentPreview) {
     SetDoubleBuffered(true);
 
-    wxColour bgColor;       // 主面板背景
-    wxColour titleBgColor;  // 标题栏背景 
-    wxColour primaryTextColor; // 标题、主要内容文字色
+    wxColour bgColor;            // 主面板背景
+    wxColour titleBgColor;       // 标题栏背景
+    wxColour primaryTextColor;   // 标题、主要内容文字色
     wxColour secondaryTextColor; // 日期、信息等次要文字色
 
-    if (GetMyAppInstance()->GetDarkMode()){
+    if (GetMyAppInstance()->GetDarkMode()) {
         bgColor = DARK_BG_BASE;
         titleBgColor = DARK_BG_ACCENT_GREEN;
         primaryTextColor = DARK_TEXT_PRIMARY;
         secondaryTextColor = DARK_TEXT_SECONDARY;
-    } else{
+    } else {
         bgColor = *wxWHITE;
         titleBgColor = LIGHT_BG_ACCENT_GREEN;
         primaryTextColor = *wxBLACK;
@@ -41,9 +41,9 @@ MyCard::MyCard(wxWindow* parent, const CardData& data, wxWindowID id)
     wxBoxSizer* titleSizer = new wxBoxSizer(wxHORIZONTAL);
 
     wxBitmap iconBitmap;
-    if (data.type == 0){
+    if (data.type == 0) {
         iconBitmap = icon_folder.GetBitmap(wxDefaultSize);
-    } else{
+    } else {
         iconBitmap = icon_note.GetBitmap(wxDefaultSize);
     }
     m_iconBitmap = new wxStaticBitmap(titleBar, wxID_ANY, iconBitmap);
@@ -65,16 +65,16 @@ MyCard::MyCard(wxWindow* parent, const CardData& data, wxWindowID id)
     m_infoText = new wxStaticText(titleBar, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
     m_infoText->SetLabelText(data.info);
     m_infoText->SetForegroundColour(secondaryTextColor);
-    m_infoText->SetBackgroundColour(titleBgColor); // 继承背景色
+    m_infoText->SetBackgroundColour(titleBgColor);                             // 继承背景色
     titleSizer->Add(m_infoText, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxLEFT, // 垂直居中
-        5);
+                    5);
 
     m_dateText = new wxStaticText(titleBar, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
     m_dateText->SetLabelText(data.date);
     m_dateText->SetForegroundColour(secondaryTextColor);
     m_dateText->SetBackgroundColour(titleBgColor); // 继承背景色
     titleSizer->Add(m_dateText, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxLEFT, 5);
-    if (data.type == 0){
+    if (data.type == 0) {
         m_dateText->Hide();
     }
 
@@ -97,7 +97,7 @@ MyCard::MyCard(wxWindow* parent, const CardData& data, wxWindowID id)
     Layout();
 
     // 绑定事件
-    auto bindEvents = [this](wxWindow* window){ window->Bind(wxEVT_LEFT_DCLICK, &MyCard::OnLeftDClick, this); };
+    auto bindEvents = [this](wxWindow* window) { window->Bind(wxEVT_LEFT_DCLICK, &MyCard::OnLeftDClick, this); };
     bindEvents(this);
     bindEvents(titleBar);
     bindEvents(m_iconBitmap);
@@ -107,8 +107,8 @@ MyCard::MyCard(wxWindow* parent, const CardData& data, wxWindowID id)
     bindEvents(m_contentPreviewText);
 }
 
-void MyCard::UpdateContentWrap(int newParentWidth){
-    if (!m_contentPreviewText || !GetSizer()){
+void MyCard::UpdateContentWrap(int newParentWidth) {
+    if (!m_contentPreviewText || !GetSizer()) {
         return;
     }
 
@@ -120,7 +120,7 @@ void MyCard::UpdateContentWrap(int newParentWidth){
     int border = FromDIP(5);
     int wrapWidth = cardWidth - (2 * border);
 
-    if (wrapWidth > 0){
+    if (wrapWidth > 0) {
         m_contentPreviewText->SetLabelText(m_rawContentPreview);
         m_contentPreviewText->Wrap(wrapWidth);
 
@@ -129,7 +129,7 @@ void MyCard::UpdateContentWrap(int newParentWidth){
     }
 }
 
-void MyCard::OnLeftDClick(wxMouseEvent& event){
+void MyCard::OnLeftDClick(wxMouseEvent& event) {
     event.StopPropagation();
     wxCommandEvent customEvent(EVT_CARD_LEFT_DCLICK, GetId());
     customEvent.SetInt(Id);
@@ -139,7 +139,7 @@ void MyCard::OnLeftDClick(wxMouseEvent& event){
 
 MyCardViewPanel::MyCardViewPanel(wxWindow* parent, wxWindowID id)
     : wxScrolledWindow(parent, id, wxDefaultPosition, wxDefaultSize, wxVSCROLL | wxHSCROLL | wxFULL_REPAINT_ON_RESIZE),
-    m_emptyMessageText(nullptr), m_mainSizer(new wxBoxSizer(wxVERTICAL)){
+      m_emptyMessageText(nullptr), m_mainSizer(new wxBoxSizer(wxVERTICAL)) {
 
     SetDoubleBuffered(true);
     SetScrollRate(0, 20);
@@ -161,14 +161,14 @@ MyCardViewPanel::MyCardViewPanel(wxWindow* parent, wxWindowID id)
     // SetFocus();
 }
 
-MyCardViewPanel::~MyCardViewPanel(){
-    for (MyCard* card : m_cardList){
+MyCardViewPanel::~MyCardViewPanel() {
+    for (MyCard* card : m_cardList) {
         if (card) card->Destroy();
     }
     m_cardList.clear();
 }
 
-void MyCardViewPanel::EnsureCardIcons(){
+void MyCardViewPanel::EnsureCardIcons() {
     const char* color = GetMyAppInstance()->GetThemeColor();
     std::string colorStr = color ? color : "";
     if (!m_folderIcon.IsOk() || !m_noteIcon.IsOk() || m_cachedIconColor != colorStr) {
@@ -179,7 +179,7 @@ void MyCardViewPanel::EnsureCardIcons(){
     }
 }
 
-void MyCardViewPanel::LoadCards(const std::vector<CardData>& cards){
+void MyCardViewPanel::LoadCards(const std::vector<CardData>& cards) {
     m_currentCards = cards;
     Freeze();
 
@@ -187,23 +187,23 @@ void MyCardViewPanel::LoadCards(const std::vector<CardData>& cards){
         EnsureCardIcons();
     }
     // 销毁旧卡片
-    for (MyCard* card : m_cardList){
+    for (MyCard* card : m_cardList) {
         card->Destroy();
     }
     m_cardList.clear();
-    if (m_emptyMessageText && m_mainSizer->IsShown(m_emptyMessageText)){
+    if (m_emptyMessageText && m_mainSizer->IsShown(m_emptyMessageText)) {
         m_mainSizer->Hide(m_emptyMessageText);
     }
-    if (cards.empty()){
+    if (cards.empty()) {
         ShowEmptyMessage();
-    } else{
+    } else {
         int panelWidth = GetClientSize().GetWidth();
         int maxWidth = panelWidth - FromDIP(5) * 2;
-        for (const CardData& data : cards){
+        for (const CardData& data : cards) {
             MyCard* card = new MyCard(this, data, wxID_ANY);
-            if (panelWidth > FromDIP(20)){
+            if (panelWidth > FromDIP(20)) {
                 card->UpdateContentWrap(panelWidth);
-                if (maxWidth > 0){
+                if (maxWidth > 0) {
                     card->SetMaxSize(wxSize(maxWidth, wxDefaultCoord));
                 }
             }
@@ -218,15 +218,15 @@ void MyCardViewPanel::LoadCards(const std::vector<CardData>& cards){
     Refresh();
 }
 
-void MyCardViewPanel::ShowEmptyMessage(){
+void MyCardViewPanel::ShowEmptyMessage() {
     m_mainSizer->Show(m_emptyMessageText);
     m_mainSizer->Layout();
 }
 
-void MyCardViewPanel::ClearView(){
+void MyCardViewPanel::ClearView() {
     Freeze();
     // 销毁旧卡片
-    for (MyCard* card : m_cardList){
+    for (MyCard* card : m_cardList) {
         card->Destroy();
     }
     m_cardList.clear();
@@ -256,7 +256,7 @@ void MyCardViewPanel::ApplyTheme(bool isDark, bool reloadCards) {
     }
 }
 
-void MyCardViewPanel::OnShowFolderContent(wxTreeEvent& event){
+void MyCardViewPanel::OnShowFolderContent(wxTreeEvent& event) {
     std::unique_ptr<std::vector<CardData>> cardList(static_cast<std::vector<CardData>*>(event.GetClientData()));
 
     if (!cardList) return;
@@ -265,21 +265,21 @@ void MyCardViewPanel::OnShowFolderContent(wxTreeEvent& event){
     if (!mf || !mf->m_tree) return;
     auto item1 = mf->m_tree->GetSelection();
     auto item2 = event.GetItem();
-    if (item1 == item2){
+    if (item1 == item2) {
         LoadCards(*cardList);
     }
 }
 
-void MyCardViewPanel::OnSize2(wxSizeEvent& event){
+void MyCardViewPanel::OnSize2(wxSizeEvent& event) {
     int panelWidth = GetClientSize().GetWidth();
 
     // 2. 遍历所有卡片并更新换行
-    for (MyCard* card : m_cardList){
-        if (card){
+    for (MyCard* card : m_cardList) {
+        if (card) {
             // 调用 MyCard 的更新方法，传入当前面板宽度
             card->UpdateContentWrap(panelWidth);
             int maxWidth = panelWidth - FromDIP(5) * 2;
-            if (maxWidth > 0){
+            if (maxWidth > 0) {
                 card->SetMaxSize(wxSize(maxWidth, wxDefaultCoord)); // 设置最大宽度
             }
         }

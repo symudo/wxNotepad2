@@ -30,75 +30,75 @@
 **      约束：组合唯一。触发器删除。
 */
 
-#define SQLITE_CREATE_TABLE_PATHS \
-    "CREATE TABLE IF NOT EXISTS PATHS (" \
-    "   ID INTEGER PRIMARY KEY AUTOINCREMENT," \
-    "   NAME TEXT NOT NULL," \
-    "   PARENT_ID INTEGER NOT NULL," \
-    "   TYPE INTEGER NOT NULL," /* 1=文件夹, 0=笔记；2=节点展开；4=记录最后打开节点 */ \
-    "   NODE_ORDER INTEGER NOT NULL DEFAULT 0," /* 节点顺序 */ \
-    "   STATEICON INTEGER NOT NULL," /* 以enum TreeIcon为准 */ \
-    "   NOTE_ID INTEGER NOT NULL DEFAULT -1," /* 笔记ID，-1表示无关联笔记 */ \
-    "   TRASHED INTEGER NOT NULL DEFAULT 0" /* 是否在回收站，0=否, 1=是 */ \
+#define SQLITE_CREATE_TABLE_PATHS                                                                                         \
+    "CREATE TABLE IF NOT EXISTS PATHS ("                                                                                  \
+    "   ID INTEGER PRIMARY KEY AUTOINCREMENT,"                                                                            \
+    "   NAME TEXT NOT NULL,"                                                                                              \
+    "   PARENT_ID INTEGER NOT NULL,"                                                                                      \
+    "   TYPE INTEGER NOT NULL,"                 /* 1=文件夹, 0=笔记；2=节点展开；4=记录最后打开节点 */ \
+    "   NODE_ORDER INTEGER NOT NULL DEFAULT 0," /* 节点顺序 */                                                        \
+    "   STATEICON INTEGER NOT NULL,"            /* 以enum TreeIcon为准 */                                              \
+    "   NOTE_ID INTEGER NOT NULL DEFAULT -1,"   /* 笔记ID，-1表示无关联笔记 */                                  \
+    "   TRASHED INTEGER NOT NULL DEFAULT 0"     /* 是否在回收站，0=否, 1=是 */                                   \
     ");"
 
-#define SQLITE_CREATE_TABLE_NOTES \
-    "CREATE TABLE IF NOT EXISTS NOTES (" \
-    "   ID INTEGER PRIMARY KEY AUTOINCREMENT," \
-    "   PATH_ID INTEGER NOT NULL," \
-    "   CONTENT TEXT," \
-    "   STYLEDATA BLOB DEFAULT NULL," \
-    "   CREATE_TIME DATETIME DEFAULT CURRENT_TIMESTAMP," \
-    "   MODIFY_TIME DATETIME DEFAULT CURRENT_TIMESTAMP," \
-    "   ACCESS_TIME DATETIME DEFAULT CURRENT_TIMESTAMP," \
+#define SQLITE_CREATE_TABLE_NOTES                                     \
+    "CREATE TABLE IF NOT EXISTS NOTES ("                              \
+    "   ID INTEGER PRIMARY KEY AUTOINCREMENT,"                        \
+    "   PATH_ID INTEGER NOT NULL,"                                    \
+    "   CONTENT TEXT,"                                                \
+    "   STYLEDATA BLOB DEFAULT NULL,"                                 \
+    "   CREATE_TIME DATETIME DEFAULT CURRENT_TIMESTAMP,"              \
+    "   MODIFY_TIME DATETIME DEFAULT CURRENT_TIMESTAMP,"              \
+    "   ACCESS_TIME DATETIME DEFAULT CURRENT_TIMESTAMP,"              \
     "   FOREIGN KEY (PATH_ID) REFERENCES PATHS(ID) ON DELETE CASCADE" \
     ");"
 
-#define SQLITE_NOTES_ADD_URL \
+#define SQLITE_NOTES_ADD_URL                 \
     "ALTER TABLE NOTES ADD COLUMN URL TEXT;" \
     "CREATE INDEX IF NOT EXISTS IDX_NOTES_URL ON NOTES(URL);"
 
-#define SQLITE_CREATE_CORE_INDEXES \
+#define SQLITE_CREATE_CORE_INDEXES                                                 \
     "CREATE INDEX IF NOT EXISTS IDX_PATHS_PARENT ON PATHS(PARENT_ID, NODE_ORDER);" \
-    "CREATE INDEX IF NOT EXISTS IDX_PATHS_NOTE_ID ON PATHS(NOTE_ID);" \
-    "CREATE INDEX IF NOT EXISTS IDX_NOTES_PATH_ID ON NOTES(PATH_ID);" \
+    "CREATE INDEX IF NOT EXISTS IDX_PATHS_NOTE_ID ON PATHS(NOTE_ID);"              \
+    "CREATE INDEX IF NOT EXISTS IDX_NOTES_PATH_ID ON NOTES(PATH_ID);"              \
     "CREATE INDEX IF NOT EXISTS IDX_PATHS_TAGS_TAG ON PATHS_TAGS(TAG_ID);"
 
-#define SQLITE_CREATE_TABLE_TAGS \
-    "CREATE TABLE IF NOT EXISTS TAGS (" \
+#define SQLITE_CREATE_TABLE_TAGS               \
+    "CREATE TABLE IF NOT EXISTS TAGS ("        \
     "   ID INTEGER PRIMARY KEY AUTOINCREMENT," \
-    "   TAG_NAME TEXT NOT NULL UNIQUE" \
+    "   TAG_NAME TEXT NOT NULL UNIQUE"         \
     ");"
 
-#define SQLITE_CREATE_TABLE_PATHS_TAGS \
-    "CREATE TABLE IF NOT EXISTS PATHS_TAGS (" \
-    "   PATH_ID INTEGER NOT NULL," \
-    "   TAG_ID INTEGER NOT NULL," \
-    "   PRIMARY KEY (PATH_ID, TAG_ID)," \
+#define SQLITE_CREATE_TABLE_PATHS_TAGS                                 \
+    "CREATE TABLE IF NOT EXISTS PATHS_TAGS ("                          \
+    "   PATH_ID INTEGER NOT NULL,"                                     \
+    "   TAG_ID INTEGER NOT NULL,"                                      \
+    "   PRIMARY KEY (PATH_ID, TAG_ID),"                                \
     "   FOREIGN KEY (PATH_ID) REFERENCES PATHS(ID) ON DELETE CASCADE," \
-    "   FOREIGN KEY (TAG_ID) REFERENCES TAGS(ID) ON DELETE CASCADE" \
+    "   FOREIGN KEY (TAG_ID) REFERENCES TAGS(ID) ON DELETE CASCADE"    \
     ");"
 
-#define SQLITE_CREATE_VIRTUAL_TABLE_NOTES_FTS \
+#define SQLITE_CREATE_VIRTUAL_TABLE_NOTES_FTS                  \
     "CREATE VIRTUAL TABLE IF NOT EXISTS NOTES_FTS USING fts5(" \
-    "CONTENT," \
-    "TOKENIZE='char',"   /*自定义分词器*/ \
-    "CONTENT='NOTES', CONTENT_ROWID='ID'" \
+    "CONTENT,"                                                 \
+    "TOKENIZE='char'," /*自定义分词器*/                  \
+    "CONTENT='NOTES', CONTENT_ROWID='ID'"                      \
     ");"
 
-#define SQLITE_CREATE_TRIGGER_NOTES_AI \
+#define SQLITE_CREATE_TRIGGER_NOTES_AI                                           \
     "CREATE TRIGGER IF NOT EXISTS TRIGGER_NOTES_AI AFTER INSERT ON NOTES BEGIN " \
-    "INSERT INTO NOTES_FTS(rowid, CONTENT) VALUES (new.ID, new.CONTENT);" \
+    "INSERT INTO NOTES_FTS(rowid, CONTENT) VALUES (new.ID, new.CONTENT);"        \
     "END;"
 
-#define SQLITE_CREATE_TRIGGER_NOTES_AU \
-    "CREATE TRIGGER IF NOT EXISTS TRIGGER_NOTES_AU AFTER UPDATE OF CONTENT ON NOTES " \
-    "WHEN old.CONTENT IS NOT new.CONTENT BEGIN " \
+#define SQLITE_CREATE_TRIGGER_NOTES_AU                                                          \
+    "CREATE TRIGGER IF NOT EXISTS TRIGGER_NOTES_AU AFTER UPDATE OF CONTENT ON NOTES "           \
+    "WHEN old.CONTENT IS NOT new.CONTENT BEGIN "                                                \
     "  INSERT INTO NOTES_FTS(NOTES_FTS, rowid, CONTENT) VALUES('delete', old.ID, old.CONTENT);" \
-    "  INSERT INTO NOTES_FTS(rowid, CONTENT) VALUES(new.ID, new.CONTENT);" \
+    "  INSERT INTO NOTES_FTS(rowid, CONTENT) VALUES(new.ID, new.CONTENT);"                      \
     "END;"
 
-#define SQLITE_CREATE_TRIGGER_NOTES_AD \
-    "CREATE TRIGGER IF NOT EXISTS TRIGGER_NOTES_AD AFTER DELETE ON NOTES BEGIN " \
+#define SQLITE_CREATE_TRIGGER_NOTES_AD                                                          \
+    "CREATE TRIGGER IF NOT EXISTS TRIGGER_NOTES_AD AFTER DELETE ON NOTES BEGIN "                \
     "  INSERT INTO NOTES_FTS(NOTES_FTS, rowid, CONTENT) VALUES('delete', old.ID, old.CONTENT);" \
     "END;"

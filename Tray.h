@@ -6,6 +6,7 @@ class MyTrayIcon : public wxTaskBarIcon {
 public:
     MyTrayIcon(MainFrame* frame);
     virtual wxMenu* CreatePopupMenu() override;
+
 private:
     MainFrame* m_frame;
 };

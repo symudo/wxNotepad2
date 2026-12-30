@@ -1,6 +1,6 @@
 #include "pch.h"
 #include "App.h"
-#include "MainFrame.h" 
+#include "MainFrame.h"
 #include "SQLdefs.h"
 #include "wx/cmdline.h"
 #include "Helper.h"
@@ -50,19 +50,20 @@ bool MyApp::OnInit() {
             struct FindCtx {
                 DWORD selfPid;
                 HWND found;
-            } ctx{ ::GetCurrentProcessId(), NULL };
+            } ctx{::GetCurrentProcessId(), NULL};
             ::EnumWindows([](HWND hwnd, LPARAM lParam) -> BOOL {
                 auto* p = reinterpret_cast<FindCtx*>(lParam);
                 DWORD pid = 0;
                 ::GetWindowThreadProcessId(hwnd, &pid);
                 if (pid == p->selfPid) return TRUE;
-                wchar_t title[256] = { 0 };
+                wchar_t title[256] = {0};
                 if (::GetWindowTextW(hwnd, title, 256) > 0 && wcsncmp(title, L"wxNotePad2", 10) == 0) {
                     p->found = hwnd;
                     return FALSE;
                 }
                 return TRUE;
-            }, reinterpret_cast<LPARAM>(&ctx));
+            },
+                          reinterpret_cast<LPARAM>(&ctx));
             hWnd = ctx.found;
         }
         if (hWnd != NULL) {
@@ -132,7 +133,7 @@ bool MyApp::OnInit() {
         db = nullptr;
         return false;
     }
-    rc = sqlite3_exec(db, "PRAGMA foreign_keys = ON;", NULL, NULL, NULL);//启用了约束和级联删除功能
+    rc = sqlite3_exec(db, "PRAGMA foreign_keys = ON;", NULL, NULL, NULL); //启用了约束和级联删除功能
     if (rc != SQLITE_OK) {
         sqlite3_close(db);
         db = nullptr;
@@ -146,18 +147,15 @@ bool MyApp::OnInit() {
 
     char* err_msg = 0;
     const char* sql_batch =
-        "BEGIN TRANSACTION;"
-        SQLITE_CREATE_TABLE_PATHS
-        SQLITE_CREATE_TABLE_NOTES
-        //SQLITE_NOTES_ADD_URL
-        SQLITE_CREATE_TABLE_TAGS
-        SQLITE_CREATE_TABLE_PATHS_TAGS
-        SQLITE_CREATE_VIRTUAL_TABLE_NOTES_FTS
-        SQLITE_CREATE_TRIGGER_NOTES_AI
-        SQLITE_CREATE_TRIGGER_NOTES_AU
-        SQLITE_CREATE_TRIGGER_NOTES_AD
-        "COMMIT;"
-        ;
+        "BEGIN TRANSACTION;" SQLITE_CREATE_TABLE_PATHS
+            SQLITE_CREATE_TABLE_NOTES
+                //SQLITE_NOTES_ADD_URL
+                SQLITE_CREATE_TABLE_TAGS
+                    SQLITE_CREATE_TABLE_PATHS_TAGS
+                        SQLITE_CREATE_VIRTUAL_TABLE_NOTES_FTS
+                            SQLITE_CREATE_TRIGGER_NOTES_AI
+                                SQLITE_CREATE_TRIGGER_NOTES_AU SQLITE_CREATE_TRIGGER_NOTES_AD
+        "COMMIT;";
     rc = sqlite3_exec(db, sql_batch, 0, 0, &err_msg);
     if (rc != SQLITE_OK) {
         sqlite3_free(err_msg);
@@ -255,11 +253,10 @@ void MyApp::OnInitCmdLine(wxCmdLineParser& parser) {
     parser.AddSwitch("o", "open", L"手动选择数据库文件");
     parser.AddOption("d", "db", L"直接指定wxNotePad.db路径", wxCMD_LINE_VAL_STRING);
     parser.AddOption("", "wait-pid", L"重启时等待旧进程退出", wxCMD_LINE_VAL_NUMBER);
-
 }
 
 bool MyApp::OnCmdLineParsed(wxCmdLineParser& parser) {
-    if (!wxApp::OnCmdLineParsed(parser))return false;
+    if (!wxApp::OnCmdLineParsed(parser)) return false;
     long waitPid = 0;
     if (parser.Found("wait-pid", &waitPid) && waitPid > 0) {
         m_waitParentPid = static_cast<unsigned long>(waitPid);
@@ -349,8 +346,8 @@ static fts5_api* fts5_api_from_db(sqlite3* db) {
 
 // xTokenize 实现，跳过分割符
 static int charTokenize(Fts5Tokenizer* pTokenizer, void* pCtx, int flags, const char* pText, int nText, int (*xToken)(void* pCtx, int tflags, const char* pToken, int nToken, int iStart, int iEnd)) {
-    int i = 0;         // 当前字节偏移
-    int iToken = 0;    // token 计数
+    int i = 0;      // 当前字节偏移
+    int iToken = 0; // token 计数
     while (i < nText) {
         // 跳过无效的 UTF-8 延续字节
         while (i < nText && !isUtf8StartByte((unsigned char)pText[i])) {
@@ -386,10 +383,10 @@ static void charDelete(Fts5Tokenizer* pTokenizer) {
 }
 
 // 分词器模块定义
-static  fts5_tokenizer charTokenizerModule = {
-    charCreate,   // xCreate
-    charDelete,   // xDelete
-    charTokenize  // xTokenize
+static fts5_tokenizer charTokenizerModule = {
+    charCreate,  // xCreate
+    charDelete,  // xDelete
+    charTokenize // xTokenize
 };
 
 // 注册分词器
@@ -405,8 +402,7 @@ static int register_char_tokenizer(sqlite3* db, char** pzErrMsg) {
         "char",
         NULL,
         &charTokenizerModule,
-        NULL
-    );
+        NULL);
     if (rc != SQLITE_OK) {
         *pzErrMsg = sqlite3_mprintf("Failed to register char tokenizer: %s", sqlite3_errmsg(db));
         return rc;

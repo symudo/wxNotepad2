@@ -13,17 +13,15 @@
 class MainFrame;
 class SettingDialog : public wxPropertySheetDialog {
 public:
-    SettingDialog(wxWindow* parent, wxWindowID id = wxID_ANY, const wxString& title =
-        wxT("设置"), const wxPoint& pos = wxDefaultPosition, const wxSize& size = wxDefaultSize,
-        long style = wxDEFAULT_DIALOG_STYLE, const wxString& name = wxDialogNameStr) {
+    SettingDialog(wxWindow* parent, wxWindowID id = wxID_ANY, const wxString& title = wxT("设置"), const wxPoint& pos = wxDefaultPosition, const wxSize& size = wxDefaultSize,
+                  long style = wxDEFAULT_DIALOG_STYLE, const wxString& name = wxDialogNameStr) {
         Create(parent, id, title, pos, size, style, name);
     }
 
-    bool Create(wxWindow* parent, wxWindowID id = wxID_ANY, const wxString& title =
-        wxT("设置"), const wxPoint& pos = wxDefaultPosition, const wxSize& size = wxDefaultSize,
-        long style = wxDEFAULT_DIALOG_STYLE, const wxString& name = wxDialogNameStr);
+    bool Create(wxWindow* parent, wxWindowID id = wxID_ANY, const wxString& title = wxT("设置"), const wxPoint& pos = wxDefaultPosition, const wxSize& size = wxDefaultSize,
+                long style = wxDEFAULT_DIALOG_STYLE, const wxString& name = wxDialogNameStr);
     //从配置文件中获取准确值，然后
-//1.写入到配置文件;2.修改内存中变量;3.调用相关方法设置变化
+    //1.写入到配置文件;2.修改内存中变量;3.调用相关方法设置变化
     struct SettingsData {
         bool dm_ClipboardGetMoreInfo;
         bool dm_CloseToTray;
@@ -51,47 +49,48 @@ public:
 
         bool operator==(const SettingsData& other) const {
             return dm_ClipboardGetMoreInfo == other.dm_ClipboardGetMoreInfo &&
-                dm_CloseToTray == other.dm_CloseToTray &&
-                dm_MinimizeToTray == other.dm_MinimizeToTray &&
-                dm_themeMode == other.dm_themeMode &&
-                dm_darkmode == other.dm_darkmode &&
-                dm_hideNavbar == other.dm_hideNavbar &&
-                dm_link[0] == other.dm_link[0] &&
-                dm_link[1] == other.dm_link[1] &&
-                dm_link[2] == other.dm_link[2] &&
-                dm_link[3] == other.dm_link[3] &&
-                dm_link[4] == other.dm_link[4] &&
-                dm_port == other.dm_port &&
-                dm_token == other.dm_token &&
-                dm_linkName[0] == other.dm_linkName[0] &&
-                dm_linkName[1] == other.dm_linkName[1] &&
-                dm_linkName[2] == other.dm_linkName[2] &&
-                dm_linkName[3] == other.dm_linkName[3] &&
-                dm_linkName[4] == other.dm_linkName[4] &&
-                dm_linkContent[0] == other.dm_linkContent[0] &&
-                dm_linkContent[1] == other.dm_linkContent[1] &&
-                dm_linkContent[2] == other.dm_linkContent[2] &&
-                dm_linkContent[3] == other.dm_linkContent[3] &&
-                dm_linkContent[4] == other.dm_linkContent[4] &&
-                dm_DefaultThemeColor == other.dm_DefaultThemeColor &&
-                dm_DarkModeThemeColor == other.dm_DarkModeThemeColor &&
-                dm_stcBGcolor == other.dm_stcBGcolor &&
-                dm_stcFGcolor == other.dm_stcFGcolor &&
-                dm_stcFont == other.dm_stcFont &&
-                dm_toolbarIconSize == other.dm_toolbarIconSize &&
-                dm_treeIconSize == other.dm_treeIconSize &&
-                dm_ClipboardBlackList == other.dm_ClipboardBlackList &&
-                dm_ImagePreviewMaxSize == other.dm_ImagePreviewMaxSize &&
-                dm_RecentItemMaxValue == other.dm_RecentItemMaxValue &&
-                dm_autoSaveDelayMs == other.dm_autoSaveDelayMs &&
-                dm_hotkey == other.dm_hotkey;
+                   dm_CloseToTray == other.dm_CloseToTray &&
+                   dm_MinimizeToTray == other.dm_MinimizeToTray &&
+                   dm_themeMode == other.dm_themeMode &&
+                   dm_darkmode == other.dm_darkmode &&
+                   dm_hideNavbar == other.dm_hideNavbar &&
+                   dm_link[0] == other.dm_link[0] &&
+                   dm_link[1] == other.dm_link[1] &&
+                   dm_link[2] == other.dm_link[2] &&
+                   dm_link[3] == other.dm_link[3] &&
+                   dm_link[4] == other.dm_link[4] &&
+                   dm_port == other.dm_port &&
+                   dm_token == other.dm_token &&
+                   dm_linkName[0] == other.dm_linkName[0] &&
+                   dm_linkName[1] == other.dm_linkName[1] &&
+                   dm_linkName[2] == other.dm_linkName[2] &&
+                   dm_linkName[3] == other.dm_linkName[3] &&
+                   dm_linkName[4] == other.dm_linkName[4] &&
+                   dm_linkContent[0] == other.dm_linkContent[0] &&
+                   dm_linkContent[1] == other.dm_linkContent[1] &&
+                   dm_linkContent[2] == other.dm_linkContent[2] &&
+                   dm_linkContent[3] == other.dm_linkContent[3] &&
+                   dm_linkContent[4] == other.dm_linkContent[4] &&
+                   dm_DefaultThemeColor == other.dm_DefaultThemeColor &&
+                   dm_DarkModeThemeColor == other.dm_DarkModeThemeColor &&
+                   dm_stcBGcolor == other.dm_stcBGcolor &&
+                   dm_stcFGcolor == other.dm_stcFGcolor &&
+                   dm_stcFont == other.dm_stcFont &&
+                   dm_toolbarIconSize == other.dm_toolbarIconSize &&
+                   dm_treeIconSize == other.dm_treeIconSize &&
+                   dm_ClipboardBlackList == other.dm_ClipboardBlackList &&
+                   dm_ImagePreviewMaxSize == other.dm_ImagePreviewMaxSize &&
+                   dm_RecentItemMaxValue == other.dm_RecentItemMaxValue &&
+                   dm_autoSaveDelayMs == other.dm_autoSaveDelayMs &&
+                   dm_hotkey == other.dm_hotkey;
         }
         bool operator!=(const SettingsData& other) {
             return !(*this == other);
         }
     };
-    SettingsData originData = { 0 };
-    SettingsData changedData = { 0 };
+    SettingsData originData = {0};
+    SettingsData changedData = {0};
+
 private:
     void LoadConfig();
     void SaveConfig() const;
@@ -141,6 +140,6 @@ private:
     wxTextCtrl* m_link5Content;
     wxTextCtrl* m_link5name;
     wxTextCtrl* m_token;
-    
+
     MainFrame* m_parent;
 };

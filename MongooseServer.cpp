@@ -4,7 +4,8 @@
 #include "mainFrame.h"
 #include "App.h"
 #include <algorithm>
-MongooseServer::MongooseServer(MainFrame* mainFrame) :m_mainFrame(mainFrame) {
+MongooseServer::MongooseServer(MainFrame* mainFrame)
+    : m_mainFrame(mainFrame) {
 }
 
 MongooseServer::~MongooseServer() {
@@ -13,7 +14,7 @@ MongooseServer::~MongooseServer() {
 
 void MongooseServer::SendResponse(uint64_t requestId, const std::string& json) {
     std::lock_guard<std::mutex> lock(m_responseMutex);
-    m_responseQueue.push_back({ requestId, json });
+    m_responseQueue.push_back({requestId, json});
 }
 
 bool MongooseServer::Start(int port, const wxString& html) {
@@ -44,7 +45,7 @@ bool MongooseServer::Start(int port, const wxString& html) {
 
 void MongooseServer::Stop() {
     m_running = false;
-    
+
     if (m_thread.joinable()) {
         m_thread.join();
     }
@@ -93,9 +94,9 @@ void MongooseServer::Run(std::string address, std::promise<bool> startPromise) {
             }
             if (c) {
                 mg_http_reply(c, 200,
-                    "Content-Type: application/json; charset=utf-8\r\n"
-                    "Access-Control-Allow-Origin: *\r\n",
-                    "%s", res.jsonData.c_str());
+                              "Content-Type: application/json; charset=utf-8\r\n"
+                              "Access-Control-Allow-Origin: *\r\n",
+                              "%s", res.jsonData.c_str());
             }
         }
     }
@@ -111,8 +112,7 @@ void MongooseServer::EventHandler(struct mg_connection* c, int ev, void* ev_data
     MongooseServer* self = static_cast<MongooseServer*>(c->fn_data);
 
     switch (ev) {
-    case MG_EV_HTTP_MSG:
-    {
+    case MG_EV_HTTP_MSG: {
         struct mg_http_message* hm = (struct mg_http_message*)ev_data;
         //仅本地Host
         struct mg_str* host = mg_http_get_header(hm, "Host");
@@ -127,11 +127,11 @@ void MongooseServer::EventHandler(struct mg_connection* c, int ev, void* ev_data
         // OPTIONS 预检请求
         if (mg_strcmp(hm->method, mg_str("OPTIONS")) == 0) {
             mg_http_reply(c, 204,
-                "Access-Control-Allow-Origin: *\r\n"
-                "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
-                "Access-Control-Allow-Headers: X-Notepad-Token, Content-Type\r\n"
-                "Access-Control-Max-Age: 86400\r\n",
-                "");
+                          "Access-Control-Allow-Origin: *\r\n"
+                          "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+                          "Access-Control-Allow-Headers: X-Notepad-Token, Content-Type\r\n"
+                          "Access-Control-Max-Age: 86400\r\n",
+                          "");
             return;
         }
         //验证 Token（拒绝空 Token）
@@ -151,7 +151,7 @@ void MongooseServer::EventHandler(struct mg_connection* c, int ev, void* ev_data
             // 仅允许访问主页
             if (mg_strcmp(hm->uri, mg_str("/")) == 0) {
                 mg_http_reply(c, 200, "Content-Type: text/html; charset=utf-8\r\n",
-                    "%s", self->m_htmlContent.ToUTF8().data());
+                              "%s", self->m_htmlContent.ToUTF8().data());
             } else {
                 mg_http_reply(c, 404, "", "Not Found");
             }
@@ -164,28 +164,28 @@ void MongooseServer::EventHandler(struct mg_connection* c, int ev, void* ev_data
             }
             if (!isTokenValid) {
                 mg_http_reply(c, 401,
-                    "Content-Type: application/json\r\n"
-                    "Access-Control-Allow-Origin: *\r\n",
-                    "{\"status\":\"error\",\"message\":\"Unauthorized: Invalid Token\"}");
+                              "Content-Type: application/json\r\n"
+                              "Access-Control-Allow-Origin: *\r\n",
+                              "{\"status\":\"error\",\"message\":\"Unauthorized: Invalid Token\"}");
                 return;
             }
             // 仅处理 /api 路径的 POST 请求
 
-            char action[32] = { 0 };
+            char action[32] = {0};
             // 如果 POST 请求中没有 action 参数，返回在线状态供油猴脚本探测
             if (mg_http_get_var(&hm->query, "action", action, sizeof(action)) <= 0) {
                 mg_http_reply(c, 200,
-                    "Content-Type: application/json\r\n"
-                    "Access-Control-Allow-Origin: *\r\n",
-                    "{\"status\":\"online\"}");
+                              "Content-Type: application/json\r\n"
+                              "Access-Control-Allow-Origin: *\r\n",
+                              "{\"status\":\"online\"}");
                 break;
             }
 
             if (!self->m_mainFrame || !self->m_running) {
                 mg_http_reply(c, 503,
-                    "Content-Type: application/json\r\n"
-                    "Access-Control-Allow-Origin: *\r\n",
-                    "{\"status\":\"error\",\"message\":\"Service Unavailable\"}");
+                              "Content-Type: application/json\r\n"
+                              "Access-Control-Allow-Origin: *\r\n",
+                              "{\"status\":\"error\",\"message\":\"Service Unavailable\"}");
                 break;
             }
 
@@ -229,11 +229,10 @@ void MongooseServer::EventHandler(struct mg_connection* c, int ev, void* ev_data
     }
 
     case MG_EV_CLOSE:
-    case MG_EV_ERROR:
-    {
+    case MG_EV_ERROR: {
         // 遍历清理该连接关联的全部未完成请求，防止 Keep-Alive 多请求覆盖导致残留悬空连接指针 UAF
         std::lock_guard<std::mutex> lock(self->m_sessionMutex);
-        for (auto it = self->m_sessions.begin(); it != self->m_sessions.end(); ) {
+        for (auto it = self->m_sessions.begin(); it != self->m_sessions.end();) {
             if (it->second == c) {
                 it = self->m_sessions.erase(it);
             } else {

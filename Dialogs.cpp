@@ -6,7 +6,6 @@
 #include "App.h"
 #include "events.h"
 
-
 // 使用一个私有的枚举来定义控件 ID，避免与 wxID_ 冲突
 enum {
     ID_TAG_PANEL = wxID_HIGHEST + 1,
@@ -14,16 +13,14 @@ enum {
     // 删除按钮的ID将使用动态生成的 wxID_ANY
 };
 
-
-
 // ----------------------------------------------------------------------
 // 构造函数实现
 // ----------------------------------------------------------------------
-TagDialog::TagDialog(MainFrame* parent, const std::unordered_set<int>& existingTagIds, const std::unordered_map<int, wxString>& allTagsList) :
-    wxDialog(parent, wxID_ANY, L"批量编辑标签", wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE),
-    m_allTagsList(allTagsList),
-    m_initialTagIds(existingTagIds), // 保存初始ID
-    m_parent(parent) {
+TagDialog::TagDialog(MainFrame* parent, const std::unordered_set<int>& existingTagIds, const std::unordered_map<int, wxString>& allTagsList)
+    : wxDialog(parent, wxID_ANY, L"批量编辑标签", wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE),
+      m_allTagsList(allTagsList),
+      m_initialTagIds(existingTagIds), // 保存初始ID
+      m_parent(parent) {
     SetSize(wxSize(FromDIP(600), FromDIP(520)));
     // 1. 创建 UI 控件和布局
     CreateControls();
@@ -42,12 +39,9 @@ TagDialog::TagDialog(MainFrame* parent, const std::unordered_set<int>& existingT
     Bind(wxEVT_BUTTON, &TagDialog::OnCancel, this, wxID_CANCEL);
 }
 
-
 // ----------------------------------------------------------------------
 // 核心方法实现
 // ----------------------------------------------------------------------
-
-
 
 void TagDialog::CreateControls() {
     wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
@@ -215,8 +209,8 @@ void TagDialog::AddTagToken(int tagId, const wxString& tagName) {
     } else {
         // 明亮模式颜色：
         tokenBgColor = wxColour(230, 230, 250); // 浅紫色背景
-        tokenFgColor = *wxBLACK; // 默认黑色文本
-        btnBgColor = *wxWHITE;     // 按钮使用白色或透明（这里保持原逻辑的白色）
+        tokenFgColor = *wxBLACK;                // 默认黑色文本
+        btnBgColor = *wxWHITE;                  // 按钮使用白色或透明（这里保持原逻辑的白色）
     }
 
     // 1. 创建一个用于容纳文本和按钮的小面板（作为 Token）
@@ -243,8 +237,7 @@ void TagDialog::AddTagToken(int tagId, const wxString& tagName) {
     wxBitmapButton* deleteBtn = new wxBitmapButton(
         tagToken,
         wxID_ANY,
-        wxArtProvider::GetBitmap(wxART_CLOSE, wxART_BUTTON, FromDIP(wxSize(12, 12)))
-    );
+        wxArtProvider::GetBitmap(wxART_CLOSE, wxART_BUTTON, FromDIP(wxSize(12, 12))));
 
     // 应用按钮背景色
     deleteBtn->SetBackgroundColour(btnBgColor);
@@ -295,4 +288,3 @@ void TagDialog::OnCancel(wxCommandEvent& event) {
     // 退出对话框
     EndModal(wxID_CANCEL);
 }
-

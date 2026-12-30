@@ -7,7 +7,7 @@
 #include "mainFrame.h"
 
 bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& title,
-    const wxPoint& pos, const wxSize& size, long style, const wxString& name) {
+                           const wxPoint& pos, const wxSize& size, long style, const wxString& name) {
     m_parent = (MainFrame*)parent;
     SetSheetStyle(wxPROPSHEET_NOTEBOOK);
     if (!wxPropertySheetDialog::Create(parent, id, title, pos, size, style, name))
@@ -47,7 +47,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     auto autoSaveLabel = new wxStaticText(page1, wxID_ANY, wxT("实时保存延迟 (毫秒，0=仅切换/退出保存)："));
     autoSaveSizer->Add(autoSaveLabel, wxSizerFlags().CenterVertical().Border(wxRIGHT, 6));
     m_AutoSaveDelaySpin = new wxSpinCtrl(page1, wxID_ANY, wxEmptyString, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(60, -1)), wxSP_ARROW_KEYS, 0, 60000, 1000);
+                                         ConvertDialogToPixels(wxSize(60, -1)), wxSP_ARROW_KEYS, 0, 60000, 1000);
     autoSaveSizer->Add(m_AutoSaveDelaySpin, wxSizerFlags().CenterVertical());
     page_sizer_1->Add(autoSaveSizer, wxSizerFlags().Border(wxALL));
 
@@ -71,21 +71,21 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     flex_grid_sizer2->Add(staticText3, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_DefaultThemeColor = new wxColourPickerCtrl(page2, wxID_ANY, *wxBLACK, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(50, 10)));
+                                                 ConvertDialogToPixels(wxSize(50, 10)));
     flex_grid_sizer2->Add(m_DefaultThemeColor, wxSizerFlags().Border(wxALL));
 
     auto staticText4 = new wxStaticText(page2, wxID_ANY, wxT("黑暗模式主题色"));
     flex_grid_sizer2->Add(staticText4, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_DarkModeThemeColor = new wxColourPickerCtrl(page2, wxID_ANY, *wxBLACK, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(50, 10)));
+                                                  ConvertDialogToPixels(wxSize(50, 10)));
     flex_grid_sizer2->Add(m_DarkModeThemeColor, wxSizerFlags().Border(wxALL));
 
     auto staticText5 = new wxStaticText(page2, wxID_ANY, wxT("工具栏图标大小"));
     flex_grid_sizer2->Add(staticText5, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_toolbarIconSize = new wxSlider(page2, wxID_ANY, 32, 16, 256, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(100, -1)), wxSL_HORIZONTAL | wxSL_LABELS);
+                                     ConvertDialogToPixels(wxSize(100, -1)), wxSL_HORIZONTAL | wxSL_LABELS);
     m_toolbarIconSize->SetValue(32);
     m_toolbarIconSize->SetLineSize(16);
     m_toolbarIconSize->SetMinSize(ConvertDialogToPixels(wxSize(200, -1)));
@@ -95,7 +95,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     flex_grid_sizer2->Add(staticText6, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_treeIconSize = new wxSlider(page2, wxID_ANY, 32, 16, 256, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(100, -1)), wxSL_HORIZONTAL | wxSL_LABELS);
+                                  ConvertDialogToPixels(wxSize(100, -1)), wxSL_HORIZONTAL | wxSL_LABELS);
     m_treeIconSize->SetValue(32);
     m_treeIconSize->SetLineSize(16);
     m_treeIconSize->SetMinSize(ConvertDialogToPixels(wxSize(200, -1)));
@@ -105,7 +105,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     flex_grid_sizer2->Add(staticText7, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_stcFont = new wxFontPickerCtrl(page2, wxID_ANY, wxNullFont, wxDefaultPosition, wxDefaultSize,
-        wxFNTP_FONTDESC_AS_LABEL | wxFNTP_USEFONT_FOR_LABEL);
+                                     wxFNTP_FONTDESC_AS_LABEL | wxFNTP_USEFONT_FOR_LABEL);
     flex_grid_sizer2->Add(m_stcFont, wxSizerFlags().Border(wxALL));
 
     auto staticText8 = new wxStaticText(page2, wxID_ANY, wxT("笔记字体颜色"));
@@ -136,7 +136,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     auto box_sizer2 = new wxBoxSizer(wxVERTICAL);
 
     auto staticText10 = new wxStaticText(static_box->GetStaticBox(), wxID_ANY,
-        wxT("参数中出现的第一个\'%s\'将被替换为选中的字符串；\n如果不存在\'%s\'或未选中文字，将不会执行替换;\n尽量使用正斜杠\'/\'，对于反斜杠需要转义\'\\\\\'。"));
+                                         wxT("参数中出现的第一个\'%s\'将被替换为选中的字符串；\n如果不存在\'%s\'或未选中文字，将不会执行替换;\n尽量使用正斜杠\'/\'，对于反斜杠需要转义\'\\\\\'。"));
     staticText10->Wrap(1);
     box_sizer2->Add(staticText10, wxSizerFlags().Border(wxALL));
 
@@ -154,11 +154,11 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     flex_grid_sizer->Add(staticText19, wxSizerFlags().Border(wxALL));
 
     auto staticText20 = new wxStaticText(static_box->GetStaticBox(), wxID_ANY, "1.", wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(5, -1)));
+                                         ConvertDialogToPixels(wxSize(5, -1)));
     flex_grid_sizer->Add(staticText20, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_link1name = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(30, -1)));
+                                 ConvertDialogToPixels(wxSize(30, -1)));
     flex_grid_sizer->Add(m_link1name, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_link1 = new wxChoice(static_box->GetStaticBox(), wxID_ANY);
@@ -175,7 +175,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     flex_grid_sizer->Add(staticText11, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_link2name = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(30, -1)));
+                                 ConvertDialogToPixels(wxSize(30, -1)));
     flex_grid_sizer->Add(m_link2name, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_link2 = new wxChoice(static_box->GetStaticBox(), wxID_ANY);
@@ -192,7 +192,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     flex_grid_sizer->Add(staticText12, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_link3name = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(30, -1)));
+                                 ConvertDialogToPixels(wxSize(30, -1)));
     flex_grid_sizer->Add(m_link3name, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_link3 = new wxChoice(static_box->GetStaticBox(), wxID_ANY);
@@ -209,7 +209,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     flex_grid_sizer->Add(staticText13, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_link4name = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(30, -1)));
+                                 ConvertDialogToPixels(wxSize(30, -1)));
     flex_grid_sizer->Add(m_link4name, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_link4 = new wxChoice(static_box->GetStaticBox(), wxID_ANY);
@@ -226,7 +226,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     flex_grid_sizer->Add(staticText14, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_link5name = new wxTextCtrl(static_box->GetStaticBox(), wxID_ANY, wxEmptyString, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(30, -1)));
+                                 ConvertDialogToPixels(wxSize(30, -1)));
     flex_grid_sizer->Add(m_link5name, wxSizerFlags().CenterVertical().Border(wxALL));
 
     m_link5 = new wxChoice(static_box->GetStaticBox(), wxID_ANY);
@@ -248,15 +248,15 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     box_sizer->AddSpacer(30);
 
     m_ClipboardGetMoreInfo = new wxCheckBox(page3, wxID_ANY,
-        wxT("监听剪贴板时收集来源窗口名称和时间信息"));
+                                            wxT("监听剪贴板时收集来源窗口名称和时间信息"));
     box_sizer->Add(m_ClipboardGetMoreInfo, wxSizerFlags().Border(wxALL));
 
     auto staticText15 = new wxStaticText(page3, wxID_ANY,
-        wxT("监听剪贴板时排除的关键词(\';\'隔开) "));
+                                         wxT("监听剪贴板时排除的关键词(\';\'隔开) "));
     box_sizer->Add(staticText15, wxSizerFlags().Border(wxALL));
 
     m_ClipboardBlackList = new wxTextCtrl(page3, wxID_ANY, wxEmptyString, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(248, -1)));
+                                          ConvertDialogToPixels(wxSize(248, -1)));
     box_sizer->Add(m_ClipboardBlackList, wxSizerFlags().Border(wxALL));
 
     auto box_sizer9 = new wxBoxSizer(wxHORIZONTAL);
@@ -275,7 +275,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     auto box_sizer3 = new wxBoxSizer(wxHORIZONTAL);
 
     auto staticText21 = new wxStaticText(page3, wxID_ANY,
-        wxT("最近笔记最大条目限制"));
+                                         wxT("最近笔记最大条目限制"));
     box_sizer3->Add(staticText21, wxSizerFlags().Center().Border(wxALL));
 
     m_RecentItemMaxValue = new wxTextCtrl(page3, wxID_ANY, wxEmptyString);
@@ -297,10 +297,10 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     box_sizer5->Add(m_portSpin, wxSizerFlags().Center().Border(wxALL, 0));
     box_sizer4->Add(box_sizer5, wxSizerFlags().Border(wxALL));
     auto box_sizer6 = new wxBoxSizer(wxHORIZONTAL);
-    auto  m_staticText2 = new wxStaticText(page4, wxID_ANY, wxT("自定义Token"));
+    auto m_staticText2 = new wxStaticText(page4, wxID_ANY, wxT("自定义Token"));
     box_sizer6->Add(m_staticText2, wxSizerFlags().Border(wxALL));
     m_token = new wxTextCtrl(page4, wxID_ANY, wxEmptyString, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(200, -1)));
+                             ConvertDialogToPixels(wxSize(200, -1)));
     m_token->SetMaxLength(64);
     box_sizer6->Add(m_token, wxSizerFlags().Border(wxALL));
     box_sizer4->Add(box_sizer6, wxSizerFlags().Expand().Border(wxALL));
@@ -308,7 +308,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     m_netApply = new wxButton(page4, wxID_ANY, wxT("应用设置"));
     box_sizer7->Add(m_netApply, wxSizerFlags().Center().Border(wxALL));
     auto m_staticText3 = new wxStaticText(page4, wxID_ANY,
-        wxT("修改后请点击应用设置，并在弹出的页面中重新安装油猴脚本或者bookmarklet"));
+                                          wxT("修改后请点击应用设置，并在弹出的页面中重新安装油猴脚本或者bookmarklet"));
     box_sizer7->Add(m_staticText3, wxSizerFlags().Border(wxALL));
 
     box_sizer4->Add(box_sizer7, wxSizerFlags().Border(wxALL));
@@ -332,7 +332,7 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
 
 void SettingDialog::LoadConfig() {
     auto App = GetMyAppInstance();
-    wxFileConfig config{ wxEmptyString,wxEmptyString,App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE };
+    wxFileConfig config{wxEmptyString, wxEmptyString, App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE};
 
     originData.dm_ClipboardGetMoreInfo = config.ReadBool("Scintilla/ClipboardGetMoreInfo", false);
     originData.dm_CloseToTray = config.ReadBool("MainWindow/CloseToTray", true);
@@ -345,7 +345,7 @@ void SettingDialog::LoadConfig() {
         originData.dm_themeMode = legacyDark ? 2 : 0;
     }
     originData.dm_darkmode = (originData.dm_themeMode == 2) ||
-        (originData.dm_themeMode == 0 && IsWindowsSystemDarkMode());
+                             (originData.dm_themeMode == 0 && IsWindowsSystemDarkMode());
     originData.dm_hideNavbar = config.ReadBool("Toolbar/HideNavbar", false);
     wxString tempColor;
     config.Read("MainWindow/DefaultThemeColor", &tempColor, "#1F1F1F");
@@ -365,13 +365,13 @@ void SettingDialog::LoadConfig() {
         originData.dm_stcBGcolor = wxColour(*wxWHITE);
     }
     originData.dm_toolbarIconSize = config.ReadLong("Toolbar/IconSize", 32);
-    if (originData.dm_toolbarIconSize < 16 || originData.dm_toolbarIconSize>256)originData.dm_toolbarIconSize = 32;
+    if (originData.dm_toolbarIconSize < 16 || originData.dm_toolbarIconSize > 256) originData.dm_toolbarIconSize = 32;
     originData.dm_treeIconSize = config.ReadLong("Tree/IconSize", 64);
-    if (originData.dm_treeIconSize < 16 || originData.dm_treeIconSize>256)originData.dm_treeIconSize = 64;
+    if (originData.dm_treeIconSize < 16 || originData.dm_treeIconSize > 256) originData.dm_treeIconSize = 64;
     originData.dm_ImagePreviewMaxSize = config.ReadLong("Scintilla/ImagePreviewMaxSize", 500);
-    if (originData.dm_ImagePreviewMaxSize < 50)originData.dm_ImagePreviewMaxSize = 50;
+    if (originData.dm_ImagePreviewMaxSize < 50) originData.dm_ImagePreviewMaxSize = 50;
     originData.dm_RecentItemMaxValue = config.ReadLong("Tree/RecentMaxCount", 10);
-    if (originData.dm_RecentItemMaxValue < 5)originData.dm_RecentItemMaxValue = 5;
+    if (originData.dm_RecentItemMaxValue < 5) originData.dm_RecentItemMaxValue = 5;
     originData.dm_autoSaveDelayMs = NormalizeAutoSaveDelayMs(config.ReadLong("Scintilla/AutoSaveDelayMs", 1000));
     config.Read("Scintilla/ClipboardBlackList", &originData.dm_ClipboardBlackList);
     config.Read("MainWindow/GlobalHotkey", &originData.dm_hotkey, L"Ctrl+Shift+F1");
@@ -381,7 +381,7 @@ void SettingDialog::LoadConfig() {
     originData.dm_stcFont = ReadFontFromConfig();
     wxString linkValue;
     for (int i = 0; i < 5; i++) {
-        if (!config.Read(wxString::Format("Scintilla/Link%d", i + 1), &linkValue))continue;
+        if (!config.Read(wxString::Format("Scintilla/Link%d", i + 1), &linkValue)) continue;
 
         int linkId = 0;
         wxString linkName = wxEmptyString;
@@ -416,7 +416,7 @@ void SettingDialog::LoadConfig() {
 
 void SettingDialog::SaveConfig() const {
     auto App = GetMyAppInstance();
-    wxFileConfig config{ wxEmptyString,wxEmptyString,App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE };
+    wxFileConfig config{wxEmptyString, wxEmptyString, App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE};
 
     config.Write("Scintilla/ClipboardGetMoreInfo", changedData.dm_ClipboardGetMoreInfo);
     config.Write("MainWindow/CloseToTray", changedData.dm_CloseToTray);
@@ -494,7 +494,7 @@ void SettingDialog::GetControlState() {
         changedData.dm_themeMode = 0;
     }
     changedData.dm_darkmode = (changedData.dm_themeMode == 2) ||
-        (changedData.dm_themeMode == 0 && IsWindowsSystemDarkMode());
+                              (changedData.dm_themeMode == 0 && IsWindowsSystemDarkMode());
     changedData.dm_hideNavbar = m_hideNavbar->GetValue();
     changedData.dm_link[0] = m_link1->GetSelection();
     changedData.dm_link[1] = m_link2->GetSelection();
@@ -531,7 +531,7 @@ void SettingDialog::GetControlState() {
 
 void SettingDialog::OnOK(wxCommandEvent& event) {
     // 主动同步并校验数字输入框，任一非法即阻止关闭对话框
-    for (wxTextCtrl* ctrl : { m_ImagePreviewMaxSize, m_RecentItemMaxValue }) {
+    for (wxTextCtrl* ctrl : {m_ImagePreviewMaxSize, m_RecentItemMaxValue}) {
         if (ctrl) {
             if (wxValidator* validator = ctrl->GetValidator()) {
                 if (!validator->Validate(this)) {
@@ -545,7 +545,7 @@ void SettingDialog::OnOK(wxCommandEvent& event) {
     wxString tokenVal = m_token ? m_token->GetValue() : wxString();
     if (!IsValidNetToken(tokenVal)) {
         wxMessageBox(L"自定义 Token 不能为空，且仅允许英文字母、数字、下划线(_)与短横线(-)，长度不超过 128 位。",
-            L"参数错误", wxOK | wxICON_WARNING, this);
+                     L"参数错误", wxOK | wxICON_WARNING, this);
         if (m_token) m_token->SetFocus();
         return;
     }
@@ -602,7 +602,7 @@ void SettingDialog::OnNetApply(wxCommandEvent& event) {
     wxString newToken = m_token->GetValue();
     if (!IsValidNetToken(newToken)) {
         wxMessageBox(L"自定义 Token 不能为空，且仅允许英文字母、数字、下划线(_)与短横线(-)，长度不超过 128 位。",
-            L"参数错误", wxOK | wxICON_WARNING, this);
+                     L"参数错误", wxOK | wxICON_WARNING, this);
         m_token->SetFocus();
         event.Skip(false);
         return;
@@ -624,7 +624,7 @@ void SettingDialog::OnNetApply(wxCommandEvent& event) {
     changedData.dm_token = newToken;
     originData.dm_port = newPort;
     originData.dm_token = newToken;
-    wxFileConfig config{ wxEmptyString,wxEmptyString,App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE };
+    wxFileConfig config{wxEmptyString, wxEmptyString, App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE};
     config.Write("Network/Port", changedData.dm_port);
     config.Write("Network/APIToken", changedData.dm_token);
     config.Flush();

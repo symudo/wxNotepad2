@@ -3,7 +3,7 @@
 #include "mainFrame.h"
 #include "App.h"
 #include "events.h"
-#include "MyCardViewPanel.h" 
+#include "MyCardViewPanel.h"
 #include "MyTreeCtrl.h"
 #include "Dialogs.h"
 #include "Tray.h"
@@ -348,12 +348,11 @@ private:
     wxCheckBox* m_wholeCheck = nullptr;
 };
 
-
 void MainFrame::OnClipboardUpdate() {
-    if (!m_simplebook || m_simplebook->GetSelection() != ID_ScintillaPage)return;
-    if (!m_scintilla || m_scintilla->GetReadOnly())return;
+    if (!m_simplebook || m_simplebook->GetSelection() != ID_ScintillaPage) return;
+    if (!m_scintilla || m_scintilla->GetReadOnly()) return;
     HWND activeHwnd = ::GetForegroundWindow();
-    if (activeHwnd && activeHwnd == m_hMainFrame)return;
+    if (activeHwnd && activeHwnd == m_hMainFrame) return;
 
     wxString windowTitle;
     if (activeHwnd) {
@@ -378,7 +377,7 @@ void MainFrame::OnClipboardUpdate() {
 
     wxString textContent;
     ReadClipboardUnicodeText(m_hMainFrame, textContent);
-    if (textContent.IsEmpty())return;
+    if (textContent.IsEmpty()) return;
     wxString CurrentClipboardInfo;
 
     if (m_ClipboardGetMoreInfo) {
@@ -542,8 +541,7 @@ void MainFrame::CreatMenuBar() {
             auto it = this->m_tree->m_idToItem.find(targetId);
             if (it != this->m_tree->m_idToItem.end() && it->second.IsOk()) {
                 this->m_tree->SelectItem(it->second);
-            }
-            }, MENU_QUICK_SWITCH_BASE + i);
+            } }, MENU_QUICK_SWITCH_BASE + i);
         Bind(wxEVT_MENU, [this, i](wxCommandEvent&) {
             wxTreeItemId selectedItem = this->m_tree->GetSelection();
             if (selectedItem.IsOk()) {
@@ -551,9 +549,8 @@ void MainFrame::CreatMenuBar() {
                 if (data && data->GetID() > 0) {
                     this->m_quickSwitchMenuIds[i] = data->GetID();
                 }
-            }
-            }, MENU_ASSIGN_HOTKEY_BASE + i);
-        Bind(wxEVT_MENU, [this, i](wxCommandEvent&) {this->m_quickSwitchMenuIds[i] = 0; }, MENU_DELETE_HOTKEY_BASE + i);
+            } }, MENU_ASSIGN_HOTKEY_BASE + i);
+        Bind(wxEVT_MENU, [this, i](wxCommandEvent&) { this->m_quickSwitchMenuIds[i] = 0; }, MENU_DELETE_HOTKEY_BASE + i);
     }
     wxMenuItem* quckSwitchItem = new wxMenuItem(navMenu, MENU_QUICK_SWITCH, L"快速切换(&F)", L"快速切换到已分配热键的节点", wxITEM_NORMAL, quickSwitchMenu);
     wxMenuItem* assignHotkeyItem = new wxMenuItem(navMenu, MENU_ASSIGN_HOTKEY, L"分配热键(&A)", L"为当前所选节点分配一个热键", wxITEM_NORMAL, assignHotkeyMenu);
@@ -608,7 +605,7 @@ void MainFrame::CreatMenuBar() {
 void MainFrame::CreateMyToolBar() {
     wxConfigBase* config = wxConfigBase::Get();
     auto ToolbariconSize = config->ReadLong("Toolbar/IconSize", 32);
-    if (ToolbariconSize < 16 || ToolbariconSize>256)ToolbariconSize = 32;
+    if (ToolbariconSize < 16 || ToolbariconSize > 256) ToolbariconSize = 32;
     auto Size_i = wxSize(ToolbariconSize, ToolbariconSize);
 
     wxToolBar* toolBar = CreateToolBar();
@@ -652,7 +649,6 @@ void MainFrame::CreateMyToolBar() {
     toolBar->AddTool(MENU_COPY_ALL, L"复制全文", bundle, L"一键复制当前笔记全文 (Ctrl+Shift+C)");
     bundle = wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_replace_paste, color, 73), Size_i);
     toolBar->AddTool(MENU_REPLACE_PASTE, L"覆盖粘贴", bundle, L"清空当前笔记并替换为剪贴板内容 (Ctrl+Shift+V)");
-
 
     bool hideNavbar = config->ReadBool("Toolbar/HideNavbar", false);
     if (!hideNavbar) {
@@ -730,7 +726,7 @@ bool MainFrame::MSWHandleMessage(WXLRESULT* result, WXUINT message, WXWPARAM wPa
 }
 
 void MainFrame::RegisterGlobalHotkey() {
-    wxFileConfig config{ wxEmptyString,wxEmptyString,GetMyAppInstance()->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE };
+    wxFileConfig config{wxEmptyString, wxEmptyString, GetMyAppInstance()->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE};
     wxString hotkeyString;
     config.Read("MainWindow/GlobalHotkey", &hotkeyString, L"Ctrl+Shift+F1");
     if (hotkeyString.IsEmpty() || hotkeyString.CmpNoCase(L"None") == 0 || hotkeyString == L"无") {
@@ -756,8 +752,7 @@ void MainFrame::RegisterGlobalHotkey() {
                     wxString::Format(L"全局快捷键 [%s] 注册失败！可能已被其他程序占用。", hotkeyString),
                     L"快捷键注册错误",
                     wxOK | wxICON_ERROR,
-                    this
-                );
+                    this);
             } else {
                 wxLogDebug(L"全局快捷键注册成功: %s", hotkeyString);
             }
@@ -767,8 +762,7 @@ void MainFrame::RegisterGlobalHotkey() {
                 wxString::Format(L"快捷键 [%s] 中的主键无法识别或不支持。", hotkeyString),
                 L"快捷键解析错误",
                 wxOK | wxICON_WARNING,
-                this
-            );
+                this);
         }
     } else {
         // 字符串解析失败或没有找到主键
@@ -776,8 +770,7 @@ void MainFrame::RegisterGlobalHotkey() {
             wxString::Format(L"配置文件中的快捷键字符串 [%s] 格式错误。", hotkeyString),
             L"快捷键解析错误",
             wxOK | wxICON_WARNING,
-            this
-        );
+            this);
     }
 }
 
@@ -785,7 +778,8 @@ void MainFrame::UnregisterGlobalHotKey() {
     ::UnregisterHotKey((HWND)GetHWND(), HOTKEY_ID_GLOBAL_FUNC);
 }
 
-MainFrame::MainFrame(const wxString& title) : wxFrame(NULL, wxID_ANY, title) {
+MainFrame::MainFrame(const wxString& title)
+    : wxFrame(NULL, wxID_ANY, title) {
 #if (defined(_DEBUG) || defined(DEBUG)) && !defined(NDEBUG)
     wxLogWindow* logWindow = new wxLogWindow(this, "Log", true, false);
     wxLog::SetActiveTarget(logWindow);
@@ -800,7 +794,7 @@ MainFrame::MainFrame(const wxString& title) : wxFrame(NULL, wxID_ANY, title) {
     m_autoLineBreak = config->ReadBool("Scintilla/AutoLineBreak", true);
     m_showMatchesIndicator = config->ReadBool("Scintilla/ShowMatchesIndicator", true);
     m_recentMaxCount = config->ReadLong("Tree/RecentMaxCount", 10);
-    if (m_recentMaxCount < 5)m_recentMaxCount = 5;
+    if (m_recentMaxCount < 5) m_recentMaxCount = 5;
     m_autoSaveDelayMs = NormalizeAutoSaveDelayMs(config->ReadLong("Scintilla/AutoSaveDelayMs", 1000));
     for (int i = 0; i < 9; ++i) {
         m_quickSwitchMenuIds[i] = config->ReadLong("Shortcuts/Shortcut" + std::to_string(i + 1), 0);
@@ -819,7 +813,7 @@ MainFrame::MainFrame(const wxString& title) : wxFrame(NULL, wxID_ANY, title) {
     int height = config->ReadLong("MainWindow/Height", 600);
     if (width < 200) width = 800;
     if (height < 150) height = 600;
-    RECT savedRect{ x, y, x + width, y + height };
+    RECT savedRect{x, y, x + width, y + height};
     if (::MonitorFromRect(&savedRect, MONITOR_DEFAULTTONULL) != nullptr) {
         SetSize(x, y, width, height);
     } else {
@@ -885,7 +879,7 @@ void MainFrame::InitUI() {
 
     // 左侧：树形控件
     m_tree = new MyTreeCtrl(m_splitter, this, ID_TreeCtrl, wxDefaultPosition, wxDefaultSize,
-        wxTR_HIDE_ROOT | wxTR_EDIT_LABELS | wxTR_HAS_BUTTONS | wxTR_LINES_AT_ROOT | wxTR_TWIST_BUTTONS);
+                            wxTR_HIDE_ROOT | wxTR_EDIT_LABELS | wxTR_HAS_BUTTONS | wxTR_LINES_AT_ROOT | wxTR_TWIST_BUTTONS);
     m_tree->InitFunctions();
     // 右侧：Simplebook
     m_simplebook = new wxSimplebook(m_splitter, ID_Notebook);
@@ -919,11 +913,10 @@ void MainFrame::InitUI() {
     //m_statusBar = new MyStatBar(this);
     m_statusBar = new wxStatusBar(this);
     m_statusBar->SetFieldsCount(3);
-    int widths[3] = { -2, -1,-1 };
+    int widths[3] = {-2, -1, -1};
     m_statusBar->SetStatusWidths(3, widths);
     SetStatusBar(m_statusBar);
     m_trayIcon = new MyTrayIcon(this);
-
 }
 
 void MainFrame::InitBind() {
@@ -962,34 +955,34 @@ void MainFrame::InitBind() {
     Bind(wxEVT_MENU, &MyTreeCtrl::OnImportNote, m_tree, MENU_IMPORT_NOTE);
     //Bind(wxEVT_MENU, &MyTreeCtrl::OnProperties, this, MENU_PROPERTIES);
     Bind(wxEVT_MENU, &MyTreeCtrl::OnRemoveToTrash, m_tree, MENU_MOVE_TO_RECYCLE_BIN);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {OnRestart(); }, ID_Restart);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { OnRestart(); }, ID_Restart);
     Bind(wxEVT_MENU, &MainFrame::OnQuit, this, ID_Quit);
 
     //编辑菜单
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {if (!m_scintilla->CanUndo()) return; m_scintilla->Undo(); }, MENU_UNDO);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {if (!m_scintilla->CanRedo()) return; m_scintilla->Redo(); }, MENU_REDO);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_tree->RestoreNoteContent(); }, MENU_RESTORE);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->SelectAll(); }, MENU_SELECTALL);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_tree->RestoreNoteContent(); }, MENU_RESTORE);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_scintilla->SelectAll(); }, MENU_SELECTALL);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {if (!m_scintilla->CanCut()) { m_scintilla->LineCut(); return; } m_scintilla->Cut(); }, MENU_CUT);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->CopyAllowLine(); }, MENU_COPY);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_scintilla->CopyAllowLine(); }, MENU_COPY);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {if (!m_scintilla->CanPaste()) return; m_scintilla->Paste(); }, MENU_PASTE);
     Bind(wxEVT_MENU, &MainFrame::OnCopyAll, this, MENU_COPY_ALL);
     Bind(wxEVT_MENU, &MainFrame::OnReplacePaste, this, MENU_REPLACE_PASTE);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { OnCopyAsFile(L"txt"); }, MENU_COPY_AS_TXT);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { OnCopyAsFile(L"md"); }, MENU_COPY_AS_MD);
     Bind(wxEVT_MENU, &MainFrame::OnRepairEncoding, this, MENU_ENCODING_BASE, MENU_ENCODING_TOP);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {EnableClipboardListener(!m_EnableClipboardToSTC); }, MENU_APPEND_CLIPBOARD);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { EnableClipboardListener(!m_EnableClipboardToSTC); }, MENU_APPEND_CLIPBOARD);
     Bind(wxEVT_MENU, &MainFrame::OnSearchAndReplace, this, MENU_SEARCH_REPLACE);
     Bind(wxEVT_MENU, &MainFrame::OnFindSql, this, MENU_FIND_SQL);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->RemoveEmptyLines(); }, MENU_REMOVE_EMPTYLINE);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->CollapseEmptyLines(); }, MENU_COLLAPSE_EMPTYLINE);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->TrimLines(); }, MENU_TRIM_LINES);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->JoinLines(); }, MENU_JOIN_LINES);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->SwitchLine(true); }, MENU_LINE_UP);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->SwitchLine(false); }, MENU_LINE_DOWN);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_scintilla->RemoveEmptyLines(); }, MENU_REMOVE_EMPTYLINE);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_scintilla->CollapseEmptyLines(); }, MENU_COLLAPSE_EMPTYLINE);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_scintilla->TrimLines(); }, MENU_TRIM_LINES);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_scintilla->JoinLines(); }, MENU_JOIN_LINES);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_scintilla->SwitchLine(true); }, MENU_LINE_UP);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_scintilla->SwitchLine(false); }, MENU_LINE_DOWN);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { if (m_scintilla && !m_scintilla->GetReadOnly()) m_scintilla->LineDuplicate(); }, MENU_LINE_DUPLICATE);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { if (m_scintilla && !m_scintilla->GetReadOnly()) m_scintilla->LineDelete(); }, MENU_LINE_DELETE);
-    Bind(wxEVT_MENU, [this](wxCommandEvent& event) {m_scintilla->InsertDateTime(event.GetId() - MENU_INSERT_DATE_TIME1 + 1); }, MENU_INSERT_DATE_TIME1, MENU_INSERT_DATE_TIME3);
+    Bind(wxEVT_MENU, [this](wxCommandEvent& event) { m_scintilla->InsertDateTime(event.GetId() - MENU_INSERT_DATE_TIME1 + 1); }, MENU_INSERT_DATE_TIME1, MENU_INSERT_DATE_TIME3);
     Bind(wxEVT_MENU, [this](wxCommandEvent& event) {
         wxArrayString serials;
         switch (event.GetId()) {
@@ -1004,25 +997,24 @@ void MainFrame::InitBind() {
         case MENU_INSERT_SERIALS_4:
             serials = { L"a.",L"b.",L"c.",L"d.",L"e.",L"f.",L"g.",L"h.",L"i.",L"j.",L"k.",L"l.",L"m.",L"n.",L"o.",L"p.",L"q.",L"r.",L"s.",L"t.",L"u.",L"v.",L"w.",L"x.",L"y.",L"z." }; break;
         }
-        m_scintilla->InsertSerials(serials);
-        }, MENU_INSERT_SERIALS, MENU_INSERT_SERIALS_4);
-    Bind(wxEVT_MENU, [this](wxCommandEvent& event) {m_scintilla->SetStyleForSelected(event); }, MENU_SET_STYLE_DEFAULT, MENU_SET_STYLE_LEVEL2);
+        m_scintilla->InsertSerials(serials); }, MENU_INSERT_SERIALS, MENU_INSERT_SERIALS_4);
+    Bind(wxEVT_MENU, [this](wxCommandEvent& event) { m_scintilla->SetStyleForSelected(event); }, MENU_SET_STYLE_DEFAULT, MENU_SET_STYLE_LEVEL2);
     Bind(wxEVT_MENU, &MainFrame::OnEditTags, this, MENU_EDIT_TAGS);
     //导航菜单
     Bind(wxEVT_MENU, &MainFrame::OnToggleTree, this, MENU_TOGGLE_TREE);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { if (m_tree) m_tree->SelectPrevItem(); }, MENU_PREV_VIEW);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_tree->ExpandAll(); }, MENU_EXPAND_ALL);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_tree->CollapseAll(); }, MENU_COLLAPSE_ALL);
-    Bind(wxEVT_MENU, [this](wxCommandEvent& event) {if (m_showTags) { m_tree->OnHideTags(event); } else { m_tree->OnShowTags(event); }}, MENU_SHOW_TAGS);
-    Bind(wxEVT_MENU, [this](wxCommandEvent& event) {if (m_showRecent) { m_tree->OnHideRecent(event); } else { m_tree->OnShowRecent(event); }}, MENU_SHOW_RECENT);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_tree->ExpandAll(); }, MENU_EXPAND_ALL);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_tree->CollapseAll(); }, MENU_COLLAPSE_ALL);
+    Bind(wxEVT_MENU, [this](wxCommandEvent& event) {if (m_showTags) { m_tree->OnHideTags(event); } else { m_tree->OnShowTags(event); } }, MENU_SHOW_TAGS);
+    Bind(wxEVT_MENU, [this](wxCommandEvent& event) {if (m_showRecent) { m_tree->OnHideRecent(event); } else { m_tree->OnShowRecent(event); } }, MENU_SHOW_RECENT);
     Bind(wxEVT_MENU, &MyTreeCtrl::OnEmptyRecycleBin, m_tree, MENU_EMPTY_RECYCLE_BIN);
 
     //工具菜单
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {SetWindowStyleFlag(GetWindowStyleFlag() ^ wxSTAY_ON_TOP); m_PinToTop = !m_PinToTop; }, MENU_ALWAYS_TOP);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->SetWrapMode(2 * !m_autoLineBreak); m_autoLineBreak = !m_autoLineBreak; }, MENU_AUTO_LINEBREAK);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_showMatchesIndicator = !m_showMatchesIndicator; }, MENU_SHOW_MATCHES_INDICATOR);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->SetViewWhiteSpace(m_scintilla->GetViewWhiteSpace() ^ 1); }, MENU_SHOW_WHITESPACE);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->SetViewEOL(!m_scintilla->GetViewEOL()); }, MENU_SHOW_EOL);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_showMatchesIndicator = !m_showMatchesIndicator; }, MENU_SHOW_MATCHES_INDICATOR);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_scintilla->SetViewWhiteSpace(m_scintilla->GetViewWhiteSpace() ^ 1); }, MENU_SHOW_WHITESPACE);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_scintilla->SetViewEOL(!m_scintilla->GetViewEOL()); }, MENU_SHOW_EOL);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
         if (!m_enableNetServer) {
             m_enableNetServer = StartServer();
@@ -1031,8 +1023,7 @@ void MainFrame::InitBind() {
             if (m_server) {
                 m_server->Stop();
             }
-        }
-        }, MENU_NET_SERVER);
+        } }, MENU_NET_SERVER);
     Bind(wxEVT_MENU, &MainFrame::OnGlobalSettings, this, MENU_GLOBAL_SETTINGS);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {auto app = GetMyAppInstance(); wxLaunchDefaultApplication(app->GetConfigFilePath()); }, MENU_EDIT_CONFIGFILE);
     //帮助菜单
@@ -1040,22 +1031,20 @@ void MainFrame::InitBind() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
         wxFileName exePath(wxStandardPaths::Get().GetExecutablePath());
         wxString helpPath = exePath.GetPath() + wxFileName::GetPathSeparator() + L"wxNotepad2帮助.md";
-        wxLaunchDefaultApplication(helpPath);
-    }, MENU_HELP_TOPICS);
+        wxLaunchDefaultApplication(helpPath); }, MENU_HELP_TOPICS);
     Bind(wxEVT_MENU, &MainFrame::OnCheckUpdate, this, MENU_CHECK_UPDATE);
     //UpdateUI事件
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateQuickSwitchMenu, this, MENU_QUICK_SWITCH_BASE, MENU_ASSIGN_HOTKEY_BASE + 50);
-    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEditorMenu, this, MENU_UNDO, MENU_SET_STYLE_LEVEL2);//仅笔记节点（不包括回收站的），编辑菜单和sci显示设置
-    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateItemMenu, this, MENU_RENAME_ITEM, MENU_EXPORT_ITEM);//笔记和文件夹（不包括回收站的）
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEditorMenu, this, MENU_UNDO, MENU_SET_STYLE_LEVEL2); //仅笔记节点（不包括回收站的），编辑菜单和sci显示设置
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateItemMenu, this, MENU_RENAME_ITEM, MENU_EXPORT_ITEM); //笔记和文件夹（不包括回收站的）
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateBoolMenu, this, MENU_SHOW_TAGS, MENU_TOGGLE_TREE);
     //快捷键
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
         if (m_simplebook->GetSelection() != ID_ScintillaPage) return;
         wxString name = SanitizeName(m_scintilla->GetSelectedText());
         if (name.IsEmpty()) return;
-        m_tree->RenameCurrentItem(name);
-        }, ID_HOTKEY_SETNAME);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_tree->SetFocus(); }, ID_HOTKEY_FOCUSTREE);
+        m_tree->RenameCurrentItem(name); }, ID_HOTKEY_SETNAME);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { m_tree->SetFocus(); }, ID_HOTKEY_FOCUSTREE);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { if (m_simplebook->GetSelection() != ID_ScintillaPage) return; m_scintilla->SetFocus(); }, ID_HOTKEY_FOCUSEDITOR);
 
     Bind(wxEVT_CHAR_HOOK, &MainFrame::OnCharHook, this);
@@ -1074,12 +1063,12 @@ void MainFrame::switchToCardViewPanel() {
     wxString tmp = " ";
     SetStatusText(tmp, 1);
     SetStatusText(tmp, 2);
-    if (m_Choice)m_Choice->Disable();
+    if (m_Choice) m_Choice->Disable();
 }
 
 void MainFrame::switchToScintillaCtrl() {
     m_simplebook->SetSelection(ID_ScintillaPage);
-    if (m_Choice)m_Choice->Enable();
+    if (m_Choice) m_Choice->Enable();
 }
 
 bool MainFrame::PersistStateBeforeExit(bool closeDialogs) {
@@ -1112,7 +1101,7 @@ bool MainFrame::PersistStateBeforeExit(bool closeDialogs) {
 
     //使用临时config，避免覆盖程序运行过程中的对配置的手动修改
     auto App = GetMyAppInstance();
-    wxFileConfig config{ wxEmptyString,wxEmptyString,App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE };
+    wxFileConfig config{wxEmptyString, wxEmptyString, App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE};
 
     // 最小化时 Windows 会返回 (-32000, -32000) 坐标，必须跳过保存以防下次启动窗口飞出屏幕外
     if (!IsIconized()) {
@@ -1167,9 +1156,10 @@ void MainFrame::OnRestart() {
     wxString exeFile = wxStandardPaths::Get().GetExecutablePath();
     std::wstring appPath = exeFile.ToStdWstring();
     std::wstring cmdLine = wxString::Format(L"\"%s\"%s --wait-pid %lu",
-        exeFile,
-        GetMyAppInstance()->GetOriginalArgs(),
-        static_cast<unsigned long>(::GetCurrentProcessId())).ToStdWstring();
+                                            exeFile,
+                                            GetMyAppInstance()->GetOriginalArgs(),
+                                            static_cast<unsigned long>(::GetCurrentProcessId()))
+                               .ToStdWstring();
     std::vector<wchar_t> cmdBuf(cmdLine.begin(), cmdLine.end());
     cmdBuf.push_back(L'\0');
 
@@ -1395,15 +1385,15 @@ void MainFrame::OnUpdateEditorMenu(wxUpdateUIEvent& event) {
 }
 
 void MainFrame::OnUpdateQuickSwitchMenu(wxUpdateUIEvent& event) {
-    if (!m_tree || !GetMenuBar())return;
+    if (!m_tree || !GetMenuBar()) return;
 
     wxMenuBar* menuBar = GetMenuBar();
     int navIdx = menuBar->FindMenu(L"导航");
     if (navIdx == wxNOT_FOUND) return;
     wxMenu* navMenu = menuBar->GetMenu(navIdx);
-    if (!navMenu)return;
+    if (!navMenu) return;
 
-    wxMenuItem* quickSwitchItem, * deleteHotkeyItem, * assignHotkeyItem;
+    wxMenuItem *quickSwitchItem, *deleteHotkeyItem, *assignHotkeyItem;
     for (int i = 0; i < 9; ++i) {
         quickSwitchItem = navMenu->FindItem(MENU_QUICK_SWITCH_BASE + i);
         deleteHotkeyItem = navMenu->FindItem(MENU_DELETE_HOTKEY_BASE + i);
@@ -1420,7 +1410,7 @@ void MainFrame::OnUpdateQuickSwitchMenu(wxUpdateUIEvent& event) {
             assignHotkeyItem->SetItemLabel(wxString::Format("%d.", i + 1) + name);
 
         } else {
-            wxString name{ L"未分配" };
+            wxString name{L"未分配"};
             quickSwitchItem->SetItemLabel(name + wxString::Format("\tAlt-%d", i + 1));
             quickSwitchItem->Enable(false);
             deleteHotkeyItem->SetItemLabel(wxString::Format("%d.", i + 1) + name);
@@ -1471,14 +1461,14 @@ void MainFrame::OnUpdateBoolMenu(wxUpdateUIEvent& event) {
 #include <commctrl.h>
 void MainFrame::OnToolbarStyleButtonClicked(wxCommandEvent& event) {
     auto toolbar = GetToolBar();
-    if (!toolbar)return;
+    if (!toolbar) return;
     if (!m_stylePopup) {
         auto size = toolbar->GetToolSize();
         m_stylePopup = new FontStylePanel(this, size);
     }
 
     int i = toolbar->GetToolPos(event.GetId());
-    if (i == wxNOT_FOUND)return;
+    if (i == wxNOT_FOUND) return;
     RECT winRect;
     wxPoint screenPos;
     HWND hToolbar = (HWND)toolbar->GetHWND();
@@ -1524,9 +1514,9 @@ void MainFrame::OnCharHook(wxKeyEvent& event) {
 }
 
 void MainFrame::OnFocusChoice(wxMouseEvent& event) {
-    if (!m_Choice)return;
+    if (!m_Choice) return;
     _wxLogMessage(L"OnMouseEnterChoice");
-    if (!m_outlineNeedUpdate)return;
+    if (!m_outlineNeedUpdate) return;
     m_Choice->Clear();
     if (m_simplebook->GetSelection() != ID_ScintillaPage) {
         m_outlineList.clear();
@@ -1539,10 +1529,10 @@ void MainFrame::OnFocusChoice(wxMouseEvent& event) {
 }
 
 void MainFrame::OnOutlineSelect(wxCommandEvent& event) {
-    if (!m_Choice)return;
-    if (m_simplebook->GetSelection() != ID_ScintillaPage)return;
+    if (!m_Choice) return;
+    if (m_simplebook->GetSelection() != ID_ScintillaPage) return;
     int selection = event.GetSelection();
-    if (selection == wxNOT_FOUND)return;
+    if (selection == wxNOT_FOUND) return;
     void* clientData = m_Choice->GetClientData(selection);
     int position = static_cast<int>(reinterpret_cast<intptr_t>(clientData));
     m_scintilla->GotoPos(position);
@@ -1726,7 +1716,8 @@ static inline picojson::value GetNoteResponseByUrl(sqlite3* db, const wxString& 
             const unsigned char* text = sqlite3_column_text(stmt, 0);
             if (text) {
                 res_obj["status"] = picojson::value("ok");
-                res_obj["content"] = picojson::value(std::string(reinterpret_cast<const char*>(text)));;
+                res_obj["content"] = picojson::value(std::string(reinterpret_cast<const char*>(text)));
+                ;
             }
         }
         sqlite3_finalize(stmt);
@@ -1764,16 +1755,14 @@ void MainFrame::OnHttpRequest(wxThreadEvent& event) {
         CallAfter([this, task]() {
             if (!m_exiting && !IsBeingDeleted() && m_scintilla && m_simplebook &&
                 m_simplebook->GetSelection() == ID_ScintillaPage && !m_scintilla->GetReadOnly()) {
-                m_scintilla->AppendText("\n----------------------------------------\n"
-                    + task.title + "\n" + task.content
-                );
+                m_scintilla->AppendText("\n----------------------------------------\n" + task.title + "\n" + task.content);
                 if (m_server) {
                     m_server->SendResponse(task.requestId, "{\"status\":\"success\"}");
                 }
             } else if (m_server) {
                 m_server->SendResponse(task.requestId, "{\"status\":\"error\",\"message\":\"editor unavailable\"}");
             }
-            });
+        });
     } else {
         if (m_server) {
             m_server->SendResponse(task.requestId, "{\"status\":\"error\",\"message\":\"unknown action\"}");
@@ -1833,7 +1822,7 @@ void MainFrame::OnRepairEncoding(wxCommandEvent& event) {
     auto rawBytes = str.mb_str(wxConvISO8859_1);
     size_t rawLen = rawBytes.length();
     //size_t rawLen = strlen(rawBytes.data());
-    if (!rawLen)return;
+    if (!rawLen) return;
     int id = event.GetId();
     wxCSConv targetConv((wxFontEncoding)(id - MENU_ENCODING_BASE));
     wxString fixedContent(rawBytes, targetConv, rawLen);
@@ -1869,7 +1858,7 @@ void MainFrame::EnableClipboardListener(bool enable) {
 
 void MainFrame::SetClipboardBlackList() {
     auto App = GetMyAppInstance();
-    wxFileConfig config{ wxEmptyString,wxEmptyString,App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE };
+    wxFileConfig config{wxEmptyString, wxEmptyString, App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE};
     wxString combinedString = wxEmptyString;
     config.Read("Scintilla/ClipboardBlackList", &combinedString);
     auto SEP = ';';
@@ -1991,8 +1980,8 @@ void MainFrame::OnCopyAsFile(const wxString& ext) {
     size_t byteCount = 0;
     if (CopyTextAsFileToClipboard(m_hMainFrame, noteTitle, ext, text, fileName, byteCount)) {
         wxString sizeStr = (byteCount >= 1024)
-            ? wxString::Format(L"%.1f KB", byteCount / 1024.0)
-            : wxString::Format(L"%zu 字节", byteCount);
+                               ? wxString::Format(L"%.1f KB", byteCount / 1024.0)
+                               : wxString::Format(L"%zu 字节", byteCount);
         SetStatusText(wxString::Format(L"已复制为文件：%s（%s）", fileName, sizeStr), 0);
     } else {
         SetStatusText(L"复制为文件失败：无法写入临时文件或访问剪贴板", 0);
@@ -2096,7 +2085,7 @@ void MainFrame::OnShowNoteContent(wxTreeEvent& event) {
         }
     }
     m_outlineNeedUpdate = true;
-    if (m_Choice)m_Choice->Clear();
+    if (m_Choice) m_Choice->Clear();
     //m_scintilla->SetFocus();
     delete styleData;
     event.Skip();
@@ -2104,11 +2093,11 @@ void MainFrame::OnShowNoteContent(wxTreeEvent& event) {
 
 void MainFrame::OnEditTags(wxCommandEvent& event) {
     auto selectedItem = m_tree->GetSelection();
-    if (!selectedItem.IsOk())return;
+    if (!selectedItem.IsOk()) return;
     int type = m_tree->GetTreeItemType(selectedItem);
-    if (type != MyTreeCtrl::FolderItemID && type != MyTreeCtrl::WebCollectionItemID)return;
+    if (type != MyTreeCtrl::FolderItemID && type != MyTreeCtrl::WebCollectionItemID) return;
     MyTreeItemData* data = static_cast<MyTreeItemData*>(this->m_tree->GetItemData(selectedItem));
-    if (!data || data->IsFolder())return;
+    if (!data || data->IsFolder()) return;
 
     sqlite3* db = GetMyAppInstance()->db;
     auto currentTaglist = m_tree->GetNoteTagList(db, data->GetID());
@@ -2116,7 +2105,7 @@ void MainFrame::OnEditTags(wxCommandEvent& event) {
     if (tagDialog.ShowModal() == wxID_OK && !m_exiting && !IsBeingDeleted()) {
         const auto* deletedIds = tagDialog.GetDeletedTagIds();
         m_tree->ApplyNoteTagChanges(tagDialog.GetNewTagsString(),
-            deletedIds ? *deletedIds : std::vector<int>{});
+                                    deletedIds ? *deletedIds : std::vector<int>{});
     }
 }
 
@@ -2230,7 +2219,7 @@ void MainFrame::OnCheckUpdateResponse(wxWebRequestEvent& evt) {
 
             if (CompareSemVer(latestVersion, currentVersion) > 0) {
                 if (wxMessageBox(L"发现新版本: " + latestVersion + L"\n当前版本: v" + currentVersion + L"\n是否打开下载页面？",
-                    L"更新提示", wxYES_NO | wxICON_INFORMATION, this) == wxYES) {
+                                 L"更新提示", wxYES_NO | wxICON_INFORMATION, this) == wxYES) {
                     wxLaunchDefaultBrowser("https://github.com/symudo/wxNotepad2/releases");
                 }
             } else {
@@ -2241,7 +2230,7 @@ void MainFrame::OnCheckUpdateResponse(wxWebRequestEvent& evt) {
         }
     } else if (evt.GetState() == wxWebRequest::State_Failed) {
         wxMessageBox(L"无法连接到 GitHub 服务器：\n" + evt.GetErrorDescription(),
-            L"错误", wxOK | wxICON_ERROR, this);
+                     L"错误", wxOK | wxICON_ERROR, this);
     } else if (evt.GetState() == wxWebRequest::State_Unauthorized) {
         wxMessageBox(L"检查更新请求需要网络认证，无法完成检查。", L"错误", wxOK | wxICON_ERROR, this);
     }
@@ -2256,7 +2245,8 @@ void MainFrame::OnCheckUpdateResponse(wxWebRequestEvent& evt) {
     }
 }
 
-FontStylePanel::FontStylePanel(MainFrame* parent, wxSize size) :wxPopupTransientWindow((wxWindow*)parent), m_parent(parent), iconSize(size) {
+FontStylePanel::FontStylePanel(MainFrame* parent, wxSize size)
+    : wxPopupTransientWindow((wxWindow*)parent), m_parent(parent), iconSize(size) {
     bool isDark = GetMyAppInstance()->GetDarkMode();
     wxPanel* mainPanel = new wxPanel(this);
     if (isDark) {
@@ -2265,7 +2255,7 @@ FontStylePanel::FontStylePanel(MainFrame* parent, wxSize size) :wxPopupTransient
     wxGridSizer* sizer = new wxGridSizer(3, 4, 2, 2);
     wxConfigBase* config = wxConfigBase::Get();
     auto ToolbariconSize = config->ReadLong("Toolbar/IconSize", 32);
-    if (ToolbariconSize < 16 || ToolbariconSize>256)ToolbariconSize = 32;
+    if (ToolbariconSize < 16 || ToolbariconSize > 256) ToolbariconSize = 32;
     wxSize svgSize = wxSize(ToolbariconSize, ToolbariconSize);
 
     char buff[1024];
@@ -2282,11 +2272,11 @@ FontStylePanel::FontStylePanel(MainFrame* parent, wxSize size) :wxPopupTransient
     bundle[9] = wxBitmapBundle::FromSVG(icon_font_style_bold, svgSize);
     bundle[10] = wxBitmapBundle::FromSVG(icon_font_style_bold, svgSize);
 
-    wxString toolTips[11] = { L"清除格式",L"粗体",L"不醒目标记",L"红色",L"蓝色",L"黄色背景",L"洋红色背景",L"浅蓝色背景",L"标题",L"大纲级别一",L"大纲级别二" };
+    wxString toolTips[11] = {L"清除格式", L"粗体", L"不醒目标记", L"红色", L"蓝色", L"黄色背景", L"洋红色背景", L"浅蓝色背景", L"标题", L"大纲级别一", L"大纲级别二"};
 
     for (int i = 0; i < 11; i++) {
         wxBitmapButton* btn = new wxBitmapButton(mainPanel, MainFrame::MENU_SET_STYLE_DEFAULT + i,
-            bundle[i], wxDefaultPosition, iconSize);
+                                                 bundle[i], wxDefaultPosition, iconSize);
         btn->SetToolTip(toolTips[i]);
         sizer->Add(btn, 0, wxALL, 1);
     }
@@ -2300,5 +2290,5 @@ FontStylePanel::FontStylePanel(MainFrame* parent, wxSize size) :wxPopupTransient
             m_parent->ProcessWindowEvent(event);
         }
         Dismiss();
-        });
+    });
 }

@@ -3,11 +3,11 @@
 #include <wx/string.h>
 #include <wx/font.h>
 #include <wx/fontutil.h> // 【修复：引入 MSW 平台特定头文件，确保 wxNativeFontInfo 完整定义】
-#include <windows.h>      // 需要 LOGFONTW 定义
+#include <windows.h>     // 需要 LOGFONTW 定义
 #include <dwrite.h>
-#include <objbase.h>      // 需要 CoInitializeEx, CoUninitialize
+#include <objbase.h> // 需要 CoInitializeEx, CoUninitialize
 #include <string>
-#include <algorithm>      // 可能需要 std::min
+#include <algorithm> // 可能需要 std::min
 #include <wx/log.h>
 
 //由于一个已知的bug：wxFont只能使用字体显示名称作为Get/Set参数，而wxSTC使用字体英文名称作为参数
@@ -18,20 +18,26 @@
 
 // 简单的 COM 智能指针 (RAII)，用于自动释放 DirectWrite 接口
 template <class T>
-class ComPtr{
+class ComPtr {
 public:
-    ComPtr(): ptr_(nullptr){}
-    ComPtr(T* p): ptr_(p){ if (ptr_) ptr_->AddRef(); }
-    ~ComPtr(){ if (ptr_) ptr_->Release(); }
+    ComPtr()
+        : ptr_(nullptr) {}
+    ComPtr(T* p)
+        : ptr_(p) {
+        if (ptr_) ptr_->AddRef();
+    }
+    ~ComPtr() {
+        if (ptr_) ptr_->Release();
+    }
 
-    T* Get() const{ return ptr_; }
-    T* operator->() const{ return ptr_; }
-    T** operator&(){
+    T* Get() const { return ptr_; }
+    T* operator->() const { return ptr_; }
+    T** operator&() {
         if (ptr_) ptr_->Release();
         ptr_ = nullptr;
         return &ptr_;
     }
-    operator bool() const{ return ptr_ != nullptr; }
+    operator bool() const { return ptr_ != nullptr; }
 
 private:
     T* ptr_;
@@ -43,11 +49,11 @@ private:
 // DirectWrite Factory RAII 管理器 (单例)
 // -------------------------------------------------------------------
 
-class DirectWriteFactoryRAII{
+class DirectWriteFactoryRAII {
 public:
     // 获取单例实例 (懒惰初始化)
-    static IDWriteFactory* Get(){
-        if (s_pDWriteFactory == nullptr){
+    static IDWriteFactory* Get() {
+        if (s_pDWriteFactory == nullptr) {
             Initialize();
         }
         return s_pDWriteFactory;
@@ -58,33 +64,32 @@ private:
     static bool s_comInitialized;
 
     // 静态初始化函数
-    static void Initialize(){
-        if (!s_comInitialized){
+    static void Initialize() {
+        if (!s_comInitialized) {
             HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
             // S_OK / S_FALSE / RPC_E_CHANGED_MODE 均表示当前线程已有可用 COM 环境，可安全创建 DWriteFactory
-            if (SUCCEEDED(hr) || hr == RPC_E_CHANGED_MODE){
+            if (SUCCEEDED(hr) || hr == RPC_E_CHANGED_MODE) {
                 s_comInitialized = true;
             } else {
                 wxLogError(wxT("COM 初始化失败 (0x%X)。"), hr);
             }
         }
 
-        if (s_comInitialized && s_pDWriteFactory == nullptr){
+        if (s_comInitialized && s_pDWriteFactory == nullptr) {
             HRESULT hr = DWriteCreateFactory(
                 DWRITE_FACTORY_TYPE_SHARED,
                 __uuidof(IDWriteFactory),
-                (IUnknown**)&s_pDWriteFactory
-            );
-            if (FAILED(hr)){
+                (IUnknown**)&s_pDWriteFactory);
+            if (FAILED(hr)) {
                 wxLogError(wxT("DirectWrite Factory 创建失败 (0x%X)。"), hr);
             }
         }
     }
 
     // 静态析构函数：仅释放 Factory，避免进程退出期在 wxWidgets OleUninitialize 之后误调 CoUninitialize
-    struct Cleanup{
-        ~Cleanup(){
-            if (s_pDWriteFactory){
+    struct Cleanup {
+        ~Cleanup() {
+            if (s_pDWriteFactory) {
                 s_pDWriteFactory->Release();
                 s_pDWriteFactory = nullptr;
             }
@@ -99,7 +104,6 @@ private:
 inline IDWriteFactory* DirectWriteFactoryRAII::s_pDWriteFactory = nullptr;
 inline bool DirectWriteFactoryRAII::s_comInitialized = false;
 inline DirectWriteFactoryRAII::Cleanup DirectWriteFactoryRAII::cleanup;
-
 
 // -------------------------------------------------------------------
 // 核心接口：字体名称转换
@@ -208,8 +212,8 @@ inline wxString GetEnglishFontFaceName(const wxFont& font) {
  * @return wxFont 返回一个新的 wxFont 对象，其中 FaceName 已更新为标准英文名；
  * 如果输入已经是英文名或转换失败，则返回原始 wxFont 的拷贝。
  */
-inline wxFont ConvertLocalizedFontToEnglish(const wxFont& font){
-    if (!font.IsOk()){
+inline wxFont ConvertLocalizedFontToEnglish(const wxFont& font) {
+    if (!font.IsOk()) {
         return font;
     }
 
@@ -282,9 +286,9 @@ inline wxString ConvertEnglishFontToLocalized(const wxString& englishName) {
     // DirectWrite 提供了一个 FindLocaleName 方法，可以查找本地化名称。
 
     // 【方法一：查找当前线程的 UI 语言】
-    wchar_t localeName[LOCALE_NAME_MAX_LENGTH] = { 0 };
+    wchar_t localeName[LOCALE_NAME_MAX_LENGTH] = {0};
     // GetUserDefaultLocaleName 适用于 C++17 之后的标准语言环境查找，但在 wxWidgets/旧版本 VS 中可能略有不同
-    // 另一种更可靠的方式是使用 GetUserDefaultUILanguage 或 GetSystemDefaultUILanguage 
+    // 另一种更可靠的方式是使用 GetUserDefaultUILanguage 或 GetSystemDefaultUILanguage
     // 并将其转换为 BCP 47 格式 (如 "zh-CN")。
 
     // 简单高效的方式：直接使用 FindLocaleName，让 DirectWrite 查找最匹配当前系统的名称。
@@ -304,7 +308,6 @@ inline wxString ConvertEnglishFontToLocalized(const wxString& englishName) {
             nameIndex = 0;
         }
     }
-
 
     // 5. 提取名称字符串
     UINT32 length = 0;
