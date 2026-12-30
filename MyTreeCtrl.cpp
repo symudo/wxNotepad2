@@ -1364,7 +1364,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
         if (db && tagItemID >= 1){
             const char* sql =
                 "SELECT pt.PATH_ID, "
-                "       n.CONTENT, "
+                "       substr(n.CONTENT, 1, " MAX_PREVIEW_FETCH_LEN_STR "), "
                 "       n.MODIFY_TIME, "
                 "       (SELECT GROUP_CONCAT(t.TAG_NAME, ', ') "
                 "          FROM PATHS_TAGS pt2 "
@@ -1454,7 +1454,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
 
         if (db){
             wxString sql = wxString::Format(
-                "SELECT r.PATH_ID, n.CONTENT, r.TS "
+                "SELECT r.PATH_ID, substr(n.CONTENT, 1, " MAX_PREVIEW_FETCH_LEN_STR "), r.TS "
                 "FROM ("
                 "    SELECT NOTES.ID, NOTES.PATH_ID, %s AS TS "
                 "    FROM NOTES "
@@ -1575,7 +1575,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             wxString likePattern = "%" + escapedLike + "%";
 
             const char* sqlTitle =
-                "SELECT p.ID, n.CONTENT, n.MODIFY_TIME "
+                "SELECT p.ID, substr(n.CONTENT, 1, " MAX_PREVIEW_FETCH_LEN_STR "), n.MODIFY_TIME "
                 "FROM PATHS p "
                 "JOIN NOTES n ON n.PATH_ID = p.ID "
                 "WHERE p.NOTE_ID != -1 AND p.TRASHED = 0 AND p.NAME LIKE ? ESCAPE '\\' "
@@ -3071,7 +3071,7 @@ bool MyTreeCtrl::LoadFolderCardList(sqlite3* db, const wxTreeItemId& folderItem,
 
     const char* sql =
         "SELECT p.ID, "
-        "       n.CONTENT, "
+        "       substr(n.CONTENT, 1, " MAX_PREVIEW_FETCH_LEN_STR "), "
         "       n.MODIFY_TIME, "
         "       (SELECT GROUP_CONCAT(t.TAG_NAME, ', ') "
         "          FROM PATHS_TAGS pt "

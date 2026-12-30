@@ -152,6 +152,14 @@ namespace ThemeColours {
 
 #define MAX_PREVIEW_LEN 250 //预览最大长度;
 #define MAX_PREVIEW_LINES 10 //预览最大行数;
+#define MAX_PREVIEW_FETCH_LEN 1024 //数据库预览查询最大抓取字符数;
+#define PREVIEW_STR_HELPER(x) #x
+#define PREVIEW_STR(x) PREVIEW_STR_HELPER(x)
+#define MAX_PREVIEW_FETCH_LEN_STR PREVIEW_STR(MAX_PREVIEW_FETCH_LEN)
+
+static_assert(MAX_PREVIEW_FETCH_LEN >= MAX_PREVIEW_LEN + 1,
+              "MAX_PREVIEW_FETCH_LEN must be at least MAX_PREVIEW_LEN + 1");
+
 inline wxString CutStringForPreview(const wxString& str) {
     if (str.IsEmpty()) {
         return wxEmptyString;
@@ -160,37 +168,54 @@ inline wxString CutStringForPreview(const wxString& str) {
         return str;
     }
 
+    constexpr size_t limit = MAX_PREVIEW_LEN - 3;
     wxString result;
-    wxArrayString lines = wxSplit(str, '\n');
+    result.reserve(MAX_PREVIEW_LEN);
+
+    const size_t totalLen = str.Length();
+    size_t pos = 0;
     size_t currentLen = 0;
     size_t lineCount = 0;
+    bool hasMoreLines = false;
 
-    for (size_t i = 0; i < lines.GetCount() && lineCount < MAX_PREVIEW_LINES; ++i) {
-        const wxString& line = lines[i];
-        size_t lineLen = line.Length();
+    while (pos <= totalLen && lineCount < MAX_PREVIEW_LINES) {
+        const size_t nlPos = str.find('\n', pos);
+        const bool foundNl = (nlPos != wxString::npos);
+        const size_t lineLen = foundNl ? (nlPos - pos) : (totalLen - pos);
 
         const size_t sep = (lineCount > 0 ? 1 : 0);
-        const size_t limit = MAX_PREVIEW_LEN - 3;
         if (currentLen + lineLen + sep > limit) {
             if (currentLen + sep < limit) {
-                size_t remaining = limit - currentLen - sep;
-                if (sep > 0) result += "\n";
-                result += line.Left(remaining);
+                const size_t remaining = limit - currentLen - sep;
+                if (sep > 0) {
+                    result += "\n";
+                }
+                result += str.Mid(pos, remaining);
             }
             result += "...";
             return result;
         }
 
-        if (lineCount > 0) {
+        if (sep > 0) {
             result += "\n";
             currentLen++;
         }
-        result += line;
-        currentLen += lineLen;
+        if (lineLen > 0) {
+            result += str.Mid(pos, lineLen);
+            currentLen += lineLen;
+        }
         lineCount++;
+
+        if (!foundNl) {
+            break;
+        }
+        pos = nlPos + 1;
+        if (lineCount == MAX_PREVIEW_LINES) {
+            hasMoreLines = true;
+        }
     }
 
-    if (lines.GetCount() > MAX_PREVIEW_LINES) {
+    if (hasMoreLines) {
         result += "...";
     }
 
