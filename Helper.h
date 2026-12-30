@@ -23,6 +23,7 @@
 #include <wx/fileconf.h>
 #include <wx/app.h>
 #include "App.h"
+#include "CustomLinkHelper.h"
 #include <wx/iconbndl.h>
 
 inline wxIconBundle LoadAppIconBundle() {
@@ -581,6 +582,62 @@ inline wxString ReplaceFirstOccurrence(const wxString& input, const wxString& se
     if (pos == wxString::npos)return result;
     result.Replace(searchStr, replaceStr, false);
     return result;
+}
+
+inline std::string WxStringToUtf8StdString(const wxString& input) {
+    wxScopedCharBuffer utf8 = input.ToUTF8();
+    if (!utf8.data() || utf8.length() == 0) {
+        return {};
+    }
+    return std::string(utf8.data(), utf8.length());
+}
+
+inline wxString PercentEncodeUrlComponent(const wxString& input) {
+    std::string encoded = PercentEncodeUtf8(WxStringToUtf8StdString(input));
+    return wxString::FromUTF8(encoded.data(), encoded.size());
+}
+
+inline bool BuildCustomLinkUrlWx(
+    const wxString& urlTemplate,
+    const wxString& selected,
+    wxString& outUrl,
+    CustomLinkError& outError
+) {
+    std::string urlUtf8;
+    if (!BuildCustomLinkUrl(
+            WxStringToUtf8StdString(urlTemplate),
+            WxStringToUtf8StdString(selected),
+            urlUtf8,
+            outError)) {
+        outUrl.Clear();
+        return false;
+    }
+    outUrl = wxString::FromUTF8(urlUtf8.data(), urlUtf8.size());
+    return true;
+}
+
+inline bool BuildCustomCommandArgvWx(
+    const wxString& commandTemplate,
+    const wxString& selected,
+    std::vector<wxString>& outArgv,
+    bool& outRequiresConfirmation,
+    CustomLinkError& outError
+) {
+    outArgv.clear();
+    std::vector<std::string> argvUtf8;
+    if (!BuildCustomCommandArgv(
+            WxStringToUtf8StdString(commandTemplate),
+            WxStringToUtf8StdString(selected),
+            argvUtf8,
+            outRequiresConfirmation,
+            outError)) {
+        return false;
+    }
+    outArgv.reserve(argvUtf8.size());
+    for (const auto& arg : argvUtf8) {
+        outArgv.push_back(wxString::FromUTF8(arg.data(), arg.size()));
+    }
+    return true;
 }
 
 #include <chrono>
