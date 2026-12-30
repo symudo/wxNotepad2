@@ -15,9 +15,12 @@
 #pragma comment(lib, "dwmapi.lib")
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <random>
+#include <string>
 #include <vector>
 #include <wx/settings.h>
 #include <wx/fileconf.h>
@@ -693,10 +696,47 @@ inline std::pair<int, int> DecompressStyleInfoV1(UINT16 compressed) {
     return { actualStyle, pos };
 }
 
-inline const char* ChangeSVGColor(char* buff,const char* svgStr,const char* color,int index){
-    size_t svgStr_len = strlen(svgStr);
-    memcpy(buff, svgStr, svgStr_len + 1);
-    memcpy(buff + index, color, 6);
+inline std::string ChangeSVGColor(const char* svgStr, const char* oldColor, const char* newColor) {
+    if (!svgStr) return {};
+    std::string result(svgStr);
+    if (!oldColor || !newColor || *oldColor == '\0') return result;
+
+    const size_t oldLen = std::strlen(oldColor);
+    const size_t newLen = std::strlen(newColor);
+    size_t pos = 0;
+    while (pos + oldLen <= result.size()) {
+        bool match = true;
+        for (size_t i = 0; i < oldLen; ++i) {
+            if (std::tolower(static_cast<unsigned char>(result[pos + i])) !=
+                std::tolower(static_cast<unsigned char>(oldColor[i]))) {
+                match = false;
+                break;
+            }
+        }
+        if (match) {
+            result.replace(pos, oldLen, newColor, newLen);
+            pos += newLen;
+        } else {
+            ++pos;
+        }
+    }
+    return result;
+}
+
+inline const char* ChangeSVGColor(char* buff, const char* svgStr, const char* color, int index) {
+    size_t svgStr_len = std::strlen(svgStr);
+    std::memcpy(buff, svgStr, svgStr_len + 1);
+    if (!color || std::strlen(color) < 6) {
+        return (const char*)buff;
+    }
+    if (index > 0 && static_cast<size_t>(index) + 6 <= svgStr_len && buff[index - 1] == '#') {
+        std::memcpy(buff + index, color, 6);
+    } else {
+        char* fillPos = std::strstr(buff, "fill=\"#");
+        if (fillPos && static_cast<size_t>((fillPos - buff) + 7 + 6) <= svgStr_len) {
+            std::memcpy(fillPos + 7, color, 6);
+        }
+    }
     return (const char*)buff;
 }
 
