@@ -3,6 +3,7 @@
 
 #include <string>
 #include <vector>
+#include <wx/button.h>
 #include <wx/event.h>
 #include <wx/menu.h>
 #include <wx/panel.h>
@@ -11,6 +12,7 @@
 #include <wx/statbmp.h> 
 #include <wx/stattext.h>
 #include <wx/treebase.h>
+#include "CardViewPagination.h"
 
 // 定义卡片的数据结构
 struct CardData{
@@ -34,6 +36,7 @@ public:
 private:
     int Id = 0;
     int noteId = -1;
+    int m_lastWrapWidth = -1;
     wxTreeItemId m_treeItemId;
     wxString m_rawContentPreview;
     wxStaticBitmap* m_iconBitmap = nullptr;
@@ -56,12 +59,30 @@ public:
     wxBitmapBundle m_folderIcon;
     wxBitmapBundle m_noteIcon;
 private:
-    
+    struct PaginationBar {
+        wxPanel* panel = nullptr;
+        wxButton* firstBtn = nullptr;
+        wxButton* prevBtn = nullptr;
+        wxStaticText* infoText = nullptr;
+        wxButton* nextBtn = nullptr;
+        wxButton* lastBtn = nullptr;
+    };
+
     wxBoxSizer* m_mainSizer;
+    wxBoxSizer* m_cardsSizer;
     wxStaticText* m_emptyMessageText;
+    PaginationBar m_topPaginationBar;
+    PaginationBar m_bottomPaginationBar;
     std::vector<MyCard*> m_cardList;
     std::vector<CardData> m_currentCards;
     std::string m_cachedIconColor;
+    CardViewPaginator m_paginator;
+    CardViewResizeGuard m_resizeGuard;
+
+    PaginationBar CreatePaginationBar();
+    void ApplyPaginationBarTheme(const PaginationBar& bar, bool isDark);
+    void UpdatePaginationControls();
+    void RenderCurrentPage(bool resetScroll);
     void EnsureCardIcons();
     void OnShowFolderContent(wxTreeEvent& event);
     void OnSize2(wxSizeEvent& event);
