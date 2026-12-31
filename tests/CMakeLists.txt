@@ -17,3 +17,16 @@ else()
 endif()
 
 add_test(NAME custom_link_tests COMMAND custom_link_tests)
+
+find_package(SQLite3 REQUIRED)
+add_executable(note_revision_tests note_revision_tests.cpp)
+target_include_directories(note_revision_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_link_libraries(note_revision_tests PRIVATE SQLite::SQLite3)
+
+if(MSVC)
+    target_compile_options(note_revision_tests PRIVATE /utf-8 /W4)
+else()
+    target_compile_options(note_revision_tests PRIVATE -Wall -Wextra -Werror)
+endif()
+
+add_test(NAME note_revision_tests COMMAND note_revision_tests)

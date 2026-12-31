@@ -10,6 +10,7 @@
 #include "wx/simplebook.h"  
 #include <wx/webrequest.h>
 #include "MySTC.h"
+#include "NoteRevisionManager.h"
 
 class MyTreeCtrl;
 class MyCardViewPanel;
@@ -33,11 +34,11 @@ public:
     void OnRestart();
     void switchToCardViewPanel();
     void switchToScintillaCtrl();
-    bool SaveNoteContent(int noteID);
+    bool SaveNoteContent(int noteID, bool forceRevision = false);
     void ScheduleAutoSave();
-    void FlushAutoSave();
+    void FlushAutoSave(bool forceRevision = false);
     void ResetAutoSaveSession();
-    bool SaveCurrentNoteIfModified();
+    bool SaveCurrentNoteIfModified(bool forceRevision = false);
     int GetCurrentNoteID() const { return m_currentNoteID; }
     int GetCurrentSimplebookPageID() { return m_simplebook->GetSelection(); }
     void FreezeSplitter()const { m_splitter->Freeze(); }
@@ -94,6 +95,7 @@ public:
         MENU_UNDO,
         MENU_REDO,
         MENU_RESTORE,
+        MENU_NOTE_HISTORY,
         MENU_SELECTALL,
         MENU_CUT,
         MENU_COPY,
@@ -233,6 +235,7 @@ private:
     int m_savedSplitterPos = 400;
     int m_currentNoteID = -1;
     int m_autoSaveDelayMs = 1000;
+    NoteRevision::RevisionConfig m_revisionConfig;
     wxTimer m_autoSaveTimer;
     wxWebRequest m_updateRequest;
     HWND m_hMainFrame;
@@ -265,6 +268,7 @@ private:
     void OnAutoSaveTimer(wxTimerEvent& event);
     void OnActivate(wxActivateEvent& event);
     void OnShowNoteContent(wxTreeEvent& event);
+    void OnNoteHistory(wxCommandEvent& event);
     void OnEditTags(wxCommandEvent& event);
     void OnGlobalSettings(wxCommandEvent& event);
     void OnCheckUpdate(wxCommandEvent& event);

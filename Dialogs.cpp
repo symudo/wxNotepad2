@@ -1,6 +1,7 @@
 #include "pch.h"
 #include <algorithm>
 #include <wx/control.h>
+#include <wx/datetime.h>
 #include <wx/dc.h>
 #include <wx/vlbox.h>
 #include "Dialogs.h"
@@ -586,4 +587,196 @@ void QuickSwitchDialog::OnCharHook(wxKeyEvent& event) {
     }
     event.Skip();
 }
+
+// ----------------------------------------------------------------------
+// NoteHistoryDialog 实现
+// ----------------------------------------------------------------------
+namespace {
+
+wxString FormatRevisionTimestampLocal(const std::string& utcTimestamp) {
+    wxString raw = wxString::FromUTF8(utcTimestamp.data(), utcTimestamp.size());
+    wxDateTime dt;
+    if (dt.ParseISOCombined(raw, ' ')) {
+        dt.MakeFromTimezone(wxDateTime::UTC);
+        return dt.Format(L"%Y-%m-%d %H:%M:%S");
+    }
+    return raw;
+}
+
+wxString FormatRevisionByteSize(size_t bytes) {
+    if (bytes >= 1024 * 1024) {
+        return wxString::Format(L"%.1f MB", bytes / (1024.0 * 1024.0));
+    }
+    if (bytes >= 1024) {
+        return wxString::Format(L"%.1f KB", bytes / 1024.0);
+    }
+    return wxString::Format(L"%zu 字节", bytes);
+}
+
+} // namespace
+
+NoteHistoryDialog::NoteHistoryDialog(
+    wxWindow* parent,
+    sqlite3* db,
+    int noteId,
+    const wxString& noteTitle,
+    bool isReadOnly)
+    : wxDialog(
+          parent,
+          wxID_ANY,
+          noteTitle.IsEmpty() ? wxString(L"历史版本") : (L"历史版本 - " + noteTitle),
+          wxDefaultPosition,
+          wxDefaultSize,
+          wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
+      m_db(db),
+      m_noteId(noteId),
+      m_isReadOnly(isReadOnly) {
+    const bool isDark = GetMyAppInstance()->GetDarkMode();
+    m_revisions = NoteRevision::ListRevisions(m_db, m_noteId);
+
+    wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
+
+    wxString headerText = m_revisions.empty()
+        ? wxString(L"当前笔记暂无历史版本记录。")
+        : wxString::Format(L"共 %zu 个历史版本（按时间从新到旧排序）：", m_revisions.size());
+    m_headerLabel = new wxStaticText(this, wxID_ANY, headerText);
+    mainSizer->Add(m_headerLabel, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+
+    wxSplitterWindow* splitter = new wxSplitterWindow(
+        this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE | wxSP_3DSASH);
+    splitter->SetMinimumPaneSize(FromDIP(160));
+
+    m_revisionList = new wxListBox(splitter, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0, nullptr, wxLB_SINGLE);
+    for (const auto& rev : m_revisions) {
+        wxString label = wxString::Format(
+            L"%s  (%s)",
+            FormatRevisionTimestampLocal(rev.createTime),
+            FormatRevisionByteSize(rev.contentBytes));
+        m_revisionList->Append(label);
+    }
+
+    m_previewCtrl = new wxTextCtrl(
+        splitter,
+        wxID_ANY,
+        wxEmptyString,
+        wxDefaultPosition,
+        wxDefaultSize,
+        wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2);
+    m_previewCtrl->SetFont(ReadFontFromConfig());
+
+    splitter->SplitVertically(m_revisionList, m_previewCtrl, FromDIP(240));
+    mainSizer->Add(splitter, 1, wxEXPAND | wxALL, FromDIP(12));
+
+    wxBoxSizer* bottomSizer = new wxBoxSizer(wxHORIZONTAL);
+    m_statusLabel = new wxStaticText(this, wxID_ANY, wxEmptyString);
+    bottomSizer->Add(m_statusLabel, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(10));
+
+    m_copyBtn = new wxButton(this, wxID_ANY, L"复制内容");
+    m_restoreBtn = new wxButton(this, wxID_ANY, L"恢复此版本");
+    wxButton* closeBtn = new wxButton(this, wxID_CANCEL, L"关闭");
+
+    bottomSizer->Add(m_copyBtn, 0, wxRIGHT, FromDIP(8));
+    bottomSizer->Add(m_restoreBtn, 0, wxRIGHT, FromDIP(8));
+    bottomSizer->Add(closeBtn, 0);
+    mainSizer->Add(bottomSizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
+
+    SetSizer(mainSizer);
+    SetMinSize(FromDIP(wxSize(600, 400)));
+    SetSize(FromDIP(wxSize(780, 520)));
+
+    ApplyDialogTheme(this, isDark);
+    if (m_statusLabel) {
+        m_statusLabel->SetForegroundColour(isDark ? ThemeColours::DarkTextSecondary : ThemeColours::LightTextSecondary);
+    }
+    CenterOnParent();
+
+    m_revisionList->Bind(wxEVT_LISTBOX, &NoteHistoryDialog::OnRevisionSelected, this);
+    m_copyBtn->Bind(wxEVT_BUTTON, &NoteHistoryDialog::OnCopyClicked, this);
+    m_restoreBtn->Bind(wxEVT_BUTTON, &NoteHistoryDialog::OnRestoreClicked, this);
+    Bind(wxEVT_CHAR_HOOK, &NoteHistoryDialog::OnCharHook, this);
+
+    if (!m_revisions.empty()) {
+        m_revisionList->SetSelection(0);
+        LoadSelectedRevisionPreview();
+        m_copyBtn->Enable(true);
+        m_restoreBtn->Enable(!m_isReadOnly);
+        if (m_isReadOnly) {
+            m_statusLabel->SetLabel(L"当前笔记为只读，仅可预览或复制历史内容");
+        }
+    } else {
+        m_previewCtrl->SetValue(L"暂无历史版本记录。\n编辑笔记并触发保存、切换笔记或关闭程序后，系统将自动保存历史快照。");
+        m_copyBtn->Enable(false);
+        m_restoreBtn->Enable(false);
+    }
+}
+
+void NoteHistoryDialog::LoadSelectedRevisionPreview() {
+    if (!m_revisionList || !m_previewCtrl) return;
+    int sel = m_revisionList->GetSelection();
+    if (sel == wxNOT_FOUND || static_cast<size_t>(sel) >= m_revisions.size()) {
+        m_previewCtrl->Clear();
+        return;
+    }
+    NoteRevision::NoteRevisionRecord rec;
+    if (NoteRevision::GetRevisionById(m_db, m_revisions[static_cast<size_t>(sel)].id, rec)) {
+        m_previewCtrl->SetValue(wxString::FromUTF8(rec.content.data(), rec.content.size()));
+        m_previewCtrl->SetInsertionPoint(0);
+    } else {
+        m_previewCtrl->SetValue(L"无法读取该历史版本内容。");
+    }
+}
+
+void NoteHistoryDialog::OnRevisionSelected(wxCommandEvent&) {
+    LoadSelectedRevisionPreview();
+}
+
+void NoteHistoryDialog::OnCopyClicked(wxCommandEvent&) {
+    if (!m_previewCtrl) return;
+    wxString selected = m_previewCtrl->GetStringSelection();
+    const bool hasSelection = !selected.IsEmpty();
+    wxString textToCopy = hasSelection ? selected : m_previewCtrl->GetValue();
+    if (textToCopy.IsEmpty()) {
+        if (m_statusLabel) m_statusLabel->SetLabel(L"当前版本内容为空");
+        return;
+    }
+    if (WriteClipboardUnicodeText(reinterpret_cast<HWND>(GetHWND()), textToCopy)) {
+        if (m_statusLabel) {
+            m_statusLabel->SetLabel(wxString::Format(
+                hasSelection ? L"已复制选中内容 (%zu 字符)" : L"已复制完整预览内容 (%zu 字符)",
+                textToCopy.length()));
+        }
+    } else {
+        if (m_statusLabel) m_statusLabel->SetLabel(L"无法访问剪贴板");
+    }
+}
+
+void NoteHistoryDialog::OnRestoreClicked(wxCommandEvent&) {
+    if (m_isReadOnly || !m_revisionList) return;
+    int sel = m_revisionList->GetSelection();
+    if (sel == wxNOT_FOUND || static_cast<size_t>(sel) >= m_revisions.size()) {
+        return;
+    }
+    if (wxMessageBox(
+            L"确定要恢复到选中的历史版本吗？\n恢复前会自动将当前笔记内容保存为一条历史快照。",
+            L"确认恢复历史版本",
+            wxYES_NO | wxICON_QUESTION,
+            this) != wxYES) {
+        return;
+    }
+    m_selectedRevisionId = m_revisions[static_cast<size_t>(sel)].id;
+    if (IsModal()) {
+        EndModal(wxID_OK);
+    }
+}
+
+void NoteHistoryDialog::OnCharHook(wxKeyEvent& event) {
+    if (event.GetModifiers() == wxMOD_NONE && event.GetKeyCode() == WXK_ESCAPE) {
+        if (IsModal()) {
+            EndModal(wxID_CANCEL);
+        }
+        return;
+    }
+    event.Skip();
+}
+
 

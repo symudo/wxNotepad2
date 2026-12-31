@@ -1710,8 +1710,8 @@ void MyTreeCtrl::OnSelChanging(wxTreeEvent& event){
     }
     int itemType = GetTreeItemType(selectedItem);
     if (itemType == FolderItemID && itemData->GetNoteID() != -1 || itemType == WebCollectionItemID && itemData->GetNoteID() != -1){
-        //储存笔记内容
-        m_mainFrame->SaveNoteContent(itemData->GetNoteID());
+        //储存笔记内容（切换笔记时强制记录历史快照）
+        m_mainFrame->SaveNoteContent(itemData->GetNoteID(), true);
         //修改显示名称
         auto name = GetItemText(selectedItem);
         if (name.EndsWith("*")){
