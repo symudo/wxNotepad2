@@ -32,6 +32,13 @@ struct QuickSwitchEntry{
     int recentRank = -1;
 };
 
+struct NoteSelectionData{
+    wxString content;
+    wxString createTime;
+    wxString url;
+    wxString tags;
+};
+
 //常规节点，来自paths表
 class MyTreeItemData: public wxTreeItemData{
 public:
@@ -218,6 +225,7 @@ private:
     wxString MakePath(const wxTreeItemId& item);
     wxString MakePath(const wxTreeItemId& item, const wxTreeItemId& root);
     //获取笔记内容
+    bool LoadNoteForSelection(sqlite3* db, wxTreeItemId item, NoteSelectionData& outData, std::vector<uint32_t>& styleData);
     wxString GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<uint32_t>& styleData);
     wxString GetWebNoteUrl(sqlite3* db, wxTreeItemId& item);
 

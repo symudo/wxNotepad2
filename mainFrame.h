@@ -10,6 +10,7 @@
 #include "wx/simplebook.h"  
 #include <wx/webrequest.h>
 #include "MySTC.h"
+#include "NoteReadHelper.h"
 
 class MyTreeCtrl;
 class MyCardViewPanel;
@@ -36,6 +37,7 @@ public:
     bool SaveNoteContent(int noteID);
     void ScheduleAutoSave();
     void FlushAutoSave();
+    void FlushPendingAccessTime();
     void ResetAutoSaveSession();
     bool SaveCurrentNoteIfModified();
     int GetCurrentNoteID() const { return m_currentNoteID; }
@@ -192,6 +194,7 @@ public:
         ID_HOTKEY_FOCUSTREE,
         ID_HOTKEY_FOCUSEDITOR,
         ID_TIMER_AUTOSAVE,
+        ID_TIMER_ACCESS_TIME,
         //快速切换菜单，由OnUpdateQuickSwitchMenu管理
         MENU_QUICK_SWITCH_BASE = wxID_HIGHEST + 200, // 快速切换子菜单的基ID
         MENU_DELETE_HOTKEY_BASE = wxID_HIGHEST + 250,
@@ -234,6 +237,8 @@ private:
     int m_currentNoteID = -1;
     int m_autoSaveDelayMs = 1000;
     wxTimer m_autoSaveTimer;
+    wxTimer m_accessTimeTimer;
+    NoteReadHelper::AccessTimeDebouncer m_accessTimeDebouncer;
     wxWebRequest m_updateRequest;
     HWND m_hMainFrame;
     MongooseServer* m_server;
@@ -262,6 +267,8 @@ private:
     void OnNewNoteFromClipboard(wxCommandEvent& event);
     void OnToggleTree(wxCommandEvent& event);
     void TouchNoteAccessTime(int noteID);
+    void ScheduleTouchNoteAccessTime(int noteID);
+    void OnAccessTimeTimer(wxTimerEvent& event);
     void OnAutoSaveTimer(wxTimerEvent& event);
     void OnActivate(wxActivateEvent& event);
     void OnShowNoteContent(wxTreeEvent& event);

@@ -867,6 +867,7 @@ MainFrame::MainFrame(const wxString& title) : wxFrame(NULL, wxID_ANY, title) {
     m_tree->SelectItem(m_tree->GetCurrentItem());
 
     m_autoSaveTimer.SetOwner(this, ID_TIMER_AUTOSAVE);
+    m_accessTimeTimer.SetOwner(this, ID_TIMER_ACCESS_TIME);
     RegisterGlobalHotkey();
     //快捷键
     wxAcceleratorEntry entry[5];
@@ -889,6 +890,7 @@ MainFrame::MainFrame(const wxString& title) : wxFrame(NULL, wxID_ANY, title) {
 MainFrame::~MainFrame() {
     m_exiting = true;
     m_autoSaveTimer.Stop();
+    m_accessTimeTimer.Stop();
     if (m_updateRequest.IsOk()) {
         m_updateRequest.Cancel();
         m_updateRequest = wxWebRequest();
@@ -978,6 +980,7 @@ void MainFrame::InitBind() {
     Bind(wxEVT_ICONIZE, [this](wxIconizeEvent&) {if (IsIconized() && m_minimizeToTray) { if (m_tree) { m_tree->CommitPendingLabelEdit(); } FlushAutoSave(); Hide(); }; });
     Bind(wxEVT_ACTIVATE, &MainFrame::OnActivate, this);
     Bind(wxEVT_TIMER, &MainFrame::OnAutoSaveTimer, this, ID_TIMER_AUTOSAVE);
+    Bind(wxEVT_TIMER, &MainFrame::OnAccessTimeTimer, this, ID_TIMER_ACCESS_TIME);
     Bind(wxEVT_QUERY_END_SESSION, [this](wxCloseEvent& event) {
         PersistStateBeforeExit(false);
         event.Skip();
@@ -1126,6 +1129,7 @@ bool MainFrame::PersistStateBeforeExit(bool closeDialogs) {
         m_tree->CommitPendingLabelEdit();
     }
     FlushAutoSave();
+    FlushPendingAccessTime();
     ResetAutoSaveSession();
     // 快照遍历并按模态/非模态区分关闭所有对话框，避免活链表迭代器失效与非模态 EndModal 断言
     bool hadModalDialog = false;
@@ -1324,6 +1328,9 @@ bool MainFrame::SaveNoteContent(int noteID) {
 
     if (noteID == m_currentNoteID) {
         m_autoSaveTimer.Stop();
+    }
+    if (m_accessTimeDebouncer.ClearIfMatches(noteID)) {
+        m_accessTimeTimer.Stop();
     }
     if (contentModified || styleModified) {
         m_scintilla->SetSavePoint();
@@ -1972,6 +1979,7 @@ void MainFrame::OnClose(wxCloseEvent& event) {
             m_tree->CommitPendingLabelEdit();
         }
         FlushAutoSave();
+        FlushPendingAccessTime();
         Hide();
         event.Veto();
     } else {
@@ -2140,14 +2148,23 @@ void MainFrame::OnToggleTree(wxCommandEvent& WXUNUSED(event)) {
 void MainFrame::TouchNoteAccessTime(int noteID) {
     if (noteID <= 0) return;
     sqlite3* db = GetMyAppInstance()->db;
-    if (!db) return;
-    sqlite3_stmt* stmt = nullptr;
-    const char* sql = "UPDATE NOTES SET ACCESS_TIME = CURRENT_TIMESTAMP WHERE ID = ?;";
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_int(stmt, 1, noteID);
-        sqlite3_step(stmt);
-        sqlite3_finalize(stmt);
-    }
+    NoteReadHelper::TouchNoteAccessTime(db, noteID);
+}
+
+void MainFrame::ScheduleTouchNoteAccessTime(int noteID) {
+    if (noteID <= 0) return;
+    m_accessTimeDebouncer.Schedule(noteID);
+    m_accessTimeTimer.Start(NoteReadHelper::kDefaultAccessTimeDebounceMs, wxTIMER_ONE_SHOT);
+}
+
+void MainFrame::FlushPendingAccessTime() {
+    m_accessTimeTimer.Stop();
+    sqlite3* db = GetMyAppInstance()->db;
+    m_accessTimeDebouncer.Flush(db);
+}
+
+void MainFrame::OnAccessTimeTimer(wxTimerEvent& WXUNUSED(event)) {
+    FlushPendingAccessTime();
 }
 
 void MainFrame::OnShowNoteContent(wxTreeEvent& event) {
@@ -2168,7 +2185,7 @@ void MainFrame::OnShowNoteContent(wxTreeEvent& event) {
         if (itemData && !itemData->IsFolder() && itemData->GetNoteID() != -1 &&
             (type == MyTreeCtrl::FolderItemID || type == MyTreeCtrl::WebCollectionItemID)) {
             m_currentNoteID = itemData->GetNoteID();
-            TouchNoteAccessTime(m_currentNoteID);
+            ScheduleTouchNoteAccessTime(m_currentNoteID);
         }
     }
     m_outlineNeedUpdate = true;

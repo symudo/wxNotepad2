@@ -5,6 +5,7 @@
 #include "mainFrame.h"
 #include "MyCardViewPanel.h"
 #include "MyTreeCtrl.h"
+#include "NoteReadHelper.h"
 #include "Helper.h"
 #include "SVG_ICON.h"
 #include <commctrl.h>
@@ -1049,7 +1050,12 @@ std::vector<int> MyTreeCtrl::GetRecentNotes(sqlite3* db, int type, int maxCount)
     switch (type){
     case 0: timeField = "CREATE_TIME"; break;
     case 1: timeField = "MODIFY_TIME"; break;
-    case 2: timeField = "ACCESS_TIME"; break;
+    case 2:
+        if (m_mainFrame){
+            m_mainFrame->FlushPendingAccessTime();
+        }
+        timeField = "ACCESS_TIME";
+        break;
     default: return pathIDs;
     }
 
@@ -1350,20 +1356,21 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             m_mainFrame->SetStatusText(info, 0);
             PostEventToCardViewPanel(currentItem);
         } else{
+            auto styleData = std::make_unique<std::vector<uint32_t>>();
+            NoteSelectionData noteData;
+            LoadNoteForSelection(db, currentItem, noteData, *styleData);
             if (itemType == WebCollectionItemID){
                 //为网摘节点生成网址的statustext
-                info = GetWebNoteUrl(db, currentItem);
+                info = noteData.url;
             } else{
-                info += L"\t\t标签: " + GetNoteTags(db, itemData->GetID()) + L"\t\t创建时间: " + GetNoteTimestamp(db, itemData->GetNoteID(), 0);
+                info += L"\t\t标签: " + noteData.tags + L"\t\t创建时间: " + noteData.createTime;
             }
             m_mainFrame->SetStatusText(info, 0);
             m_mainFrame->switchToScintillaCtrl();
-            auto styleData = new std::vector<uint32_t>();
-            wxString noteContent = GetNoteContent(db, currentItem, *styleData);
-            evt.SetString(noteContent); // 使用SetString传递字符串
+            evt.SetString(noteData.content); // 使用SetString传递字符串
             int state = itemData->GetStateIcon() << 1 | (itemType == TrashItemID ? 1 : 0);
             evt.SetInt(state);
-            evt.SetClientData(styleData);
+            evt.SetClientData(styleData.release());
             wxPostEvent(m_mainFrame, evt);
         }
         SetFocus();
@@ -1516,6 +1523,9 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             timeField = "NOTES.MODIFY_TIME";
             timePrefix = L"修改时间：";
         } else if (itemType == RecentAccessedID){
+            if (m_mainFrame){
+                m_mainFrame->FlushPendingAccessTime();
+            }
             timeField = "NOTES.ACCESS_TIME";
             timePrefix = L"访问时间：";
         } else{
@@ -2112,6 +2122,35 @@ wxString MyTreeCtrl::MakePath(const wxTreeItemId& Id, const wxTreeItemId& rootId
     }
 
     return path;
+}
+
+bool MyTreeCtrl::LoadNoteForSelection(sqlite3* db, wxTreeItemId item, NoteSelectionData& outData, std::vector<uint32_t>& styleData){
+    styleData.clear();
+    outData.content.clear();
+    outData.createTime.clear();
+    outData.url.clear();
+    outData.tags = L"无标签";
+
+    auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
+    if (!db || itemData == nullptr || itemData->GetNoteID() == -1){
+        return false;
+    }
+
+    NoteReadHelper::NoteRecord record;
+    std::string errMsg;
+    if (!NoteReadHelper::LoadNoteRecord(db, itemData->GetID(), itemData->GetNoteID(), record, &errMsg)){
+        _wxLogError("No note content found or query failed: %s", errMsg.c_str());
+        return false;
+    }
+
+    outData.content = wxString::FromUTF8(record.contentUtf8.data(), record.contentUtf8.size());
+    outData.createTime = CovertToLocalTime(record.createTimeUtc.c_str());
+    outData.url = wxString::FromUTF8(record.urlUtf8.data(), record.urlUtf8.size());
+    outData.tags = record.tagsUtf8.empty()
+        ? wxString(L"无标签")
+        : wxString::FromUTF8(record.tagsUtf8.data(), record.tagsUtf8.size());
+    styleData = std::move(record.styleData);
+    return true;
 }
 
 wxString MyTreeCtrl::GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<uint32_t>& styleData){
