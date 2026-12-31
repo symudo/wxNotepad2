@@ -2754,6 +2754,7 @@ void MyTreeCtrl::OnChangeIconStyle(wxCommandEvent& event){
             m_mainFrame->GetCurrentSimplebookPageID() == MainFrame::ID_ScintillaPage &&
             GetTreeItemType(item) != TrashItemID) {
             m_mainFrame->m_scintilla->SetReadOnly(false);
+            m_mainFrame->SyncFindBarReadOnlyState();
         }
         UpdateStateIcon(db, item);
         return;
@@ -2769,13 +2770,15 @@ void MyTreeCtrl::OnChangeIconStyle(wxCommandEvent& event){
     }
     SetItemImage(item, GetIconIndex(itemData->GetStateIcon()));
     //在这里手动发送一个事件通知stc切换可写状态
-    if (m_mainFrame->GetCurrentSimplebookPageID() == MainFrame::ID_ScintillaPage){
+    if (m_mainFrame && m_mainFrame->m_scintilla &&
+        m_mainFrame->GetCurrentSimplebookPageID() == MainFrame::ID_ScintillaPage){
         if (newStyle == TREE_ICON_STYLE_LOCKED){
             m_mainFrame->SaveNoteContent(itemData->GetNoteID());
             m_mainFrame->m_scintilla->SetReadOnly(true);
         } else{
             m_mainFrame->m_scintilla->SetReadOnly(false);
         }
+        m_mainFrame->SyncFindBarReadOnlyState();
     }
     UpdateStateIcon(db, item);
 }

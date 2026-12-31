@@ -26,7 +26,9 @@ public:
         m_findLabel = new wxStaticText(this, wxID_ANY, L"查找:");
         m_findCtrl = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(80), -1), wxTE_PROCESS_ENTER);
         m_prevBtn = new wxButton(this, wxID_ANY, L"上一个", wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+        m_prevBtn->SetToolTip(L"上一个匹配 (Shift+F3)");
         m_nextBtn = new wxButton(this, wxID_ANY, L"下一个", wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+        m_nextBtn->SetToolTip(L"下一个匹配 (F3)");
         m_closeBtn = new wxButton(this, wxID_ANY, L"✕", wxDefaultPosition, wxSize(FromDIP(26), -1), wxBU_EXACTFIT);
         m_closeBtn->SetToolTip(L"关闭查找栏 (Esc)");
 
@@ -82,6 +84,7 @@ public:
         m_closeBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { CloseBar(); });
 
         Bind(wxEVT_CHAR_HOOK, &FindReplaceBar::OnCharHook, this);
+        SyncReadOnlyState();
     }
 
     ~FindReplaceBar() override {
@@ -91,6 +94,44 @@ public:
     void InvalidateCache() {
         m_findDebounceTimer.Stop();
         m_matchCache.Invalidate();
+    }
+
+    void SyncReadOnlyState() {
+        const bool isReadOnly = m_stc && m_stc->GetReadOnly();
+        const bool canReplace = !isReadOnly;
+        auto applyReadOnlyControl = [canReplace, isReadOnly](wxWindow* ctrl) {
+            if (!ctrl) return;
+            ctrl->Enable(canReplace);
+            if (isReadOnly) {
+                ctrl->SetToolTip(L"当前笔记为只读模式，无法替换");
+            } else {
+                ctrl->UnsetToolTip();
+            }
+        };
+        applyReadOnlyControl(m_replaceCtrl);
+        applyReadOnlyControl(m_replaceBtn);
+        applyReadOnlyControl(m_replaceAllBtn);
+        if (m_replaceLabel) {
+            if (isReadOnly) {
+                m_replaceLabel->SetToolTip(L"当前笔记为只读模式，无法替换");
+            } else {
+                m_replaceLabel->UnsetToolTip();
+            }
+        }
+        if (isReadOnly && IsShown() && m_replaceCtrl && wxWindow::FindFocus() == m_replaceCtrl && m_findCtrl) {
+            m_findCtrl->SetFocus();
+        }
+    }
+
+    void OnDocumentChanged() {
+        InvalidateCache();
+        SyncReadOnlyState();
+        if (!m_statusLabel) return;
+        if (IsShown() && m_findCtrl && !m_findCtrl->GetValue().IsEmpty()) {
+            UpdateMatchCount();
+        } else {
+            m_statusLabel->SetLabel(wxEmptyString);
+        }
     }
 
     void Open(const wxString& initialText) {
@@ -104,6 +145,7 @@ public:
         if (!initialText.IsEmpty() && initialText.Find('\n') == wxNOT_FOUND && initialText.Find('\r') == wxNOT_FOUND) {
             m_findCtrl->ChangeValue(initialText);
         }
+        SyncReadOnlyState();
         m_findCtrl->SetFocus();
         m_findCtrl->SelectAll();
         UpdateMatchCount();
@@ -166,6 +208,37 @@ public:
         Refresh();
     }
 
+    void FindNext(bool forward) {
+        const bool hadPendingDebounce = m_findDebounceTimer.IsRunning();
+        m_findDebounceTimer.Stop();
+        if (!m_stc) return;
+        wxString findText = m_findCtrl->GetValue();
+        if (findText.IsEmpty()) {
+            m_matchCache.Invalidate();
+            m_statusLabel->SetLabel(wxEmptyString);
+            return;
+        }
+        const int flags = GetSearchFlags();
+        if (!EnsureMatchCache(findText, flags)) return;
+        const long docLen = m_stc->GetLength();
+        const long startPos = forward
+            ? (hadPendingDebounce ? m_stc->GetSelectionStart() : m_stc->GetSelectionEnd())
+            : m_stc->GetSelectionStart();
+        const long foundPos = m_matchCache.FindNextOffset(
+            startPos,
+            forward,
+            docLen,
+            [this](long minPos, long maxPos, const wxString& text, int searchFlags) {
+                return m_stc->FindText(minPos, maxPos, text, searchFlags);
+            });
+
+        if (foundPos != -1) {
+            m_stc->SetSelection(foundPos, foundPos + m_matchCache.queryByteLen);
+            m_stc->EnsureCaretVisible();
+        }
+        UpdateMatchCount();
+    }
+
 private:
     int GetSearchFlags() const {
         int flags = 0;
@@ -179,6 +252,13 @@ private:
         if (key == WXK_ESCAPE) {
             CloseBar();
             return;
+        }
+        if (key == WXK_F3 && IsShown()) {
+            const int mods = event.GetModifiers();
+            if (mods == wxMOD_NONE || mods == wxMOD_SHIFT) {
+                FindNext(mods != wxMOD_SHIFT);
+                return;
+            }
         }
         if (key == WXK_RETURN || key == WXK_NUMPAD_ENTER) {
             wxWindow* focused = wxWindow::FindFocus();
@@ -264,37 +344,6 @@ private:
         const long selStart = m_stc->GetSelectionStart();
         const long selEnd = m_stc->GetSelectionEnd();
         m_statusLabel->SetLabel(m_matchCache.FormatStatusLabel(selStart, selEnd));
-    }
-
-    void FindNext(bool forward) {
-        const bool hadPendingDebounce = m_findDebounceTimer.IsRunning();
-        m_findDebounceTimer.Stop();
-        if (!m_stc) return;
-        wxString findText = m_findCtrl->GetValue();
-        if (findText.IsEmpty()) {
-            m_matchCache.Invalidate();
-            m_statusLabel->SetLabel(wxEmptyString);
-            return;
-        }
-        const int flags = GetSearchFlags();
-        if (!EnsureMatchCache(findText, flags)) return;
-        const long docLen = m_stc->GetLength();
-        const long startPos = forward
-            ? (hadPendingDebounce ? m_stc->GetSelectionStart() : m_stc->GetSelectionEnd())
-            : m_stc->GetSelectionStart();
-        const long foundPos = m_matchCache.FindNextOffset(
-            startPos,
-            forward,
-            docLen,
-            [this](long minPos, long maxPos, const wxString& text, int searchFlags) {
-                return m_stc->FindText(minPos, maxPos, text, searchFlags);
-            });
-
-        if (foundPos != -1) {
-            m_stc->SetSelection(foundPos, foundPos + m_matchCache.queryByteLen);
-            m_stc->EnsureCaretVisible();
-        }
-        UpdateMatchCount();
     }
 
     void ReplaceCurrent() {
@@ -1529,6 +1578,12 @@ void MainFrame::OnToolbarStyleButtonClicked(wxCommandEvent& event) {
     m_stylePopup->Popup();
 }
 
+void MainFrame::SyncFindBarReadOnlyState() {
+    if (m_findBar) {
+        m_findBar->SyncReadOnlyState();
+    }
+}
+
 void MainFrame::OnSearchAndReplace(wxCommandEvent& event) {
     if (!m_scintilla || !m_findBar || m_simplebook->GetSelection() != ID_ScintillaPage) return;
     wxString selectedText = m_scintilla->GetSelectedText();
@@ -1576,11 +1631,30 @@ void MainFrame::OnFuzzyQuickSwitch(wxCommandEvent&) {
     }
 }
 
+static bool IsWindowOrDescendant(wxWindow* win, const wxWindow* ancestor) {
+    if (!win || !ancestor) return false;
+    for (wxWindow* cur = win; cur != nullptr; cur = cur->GetParent()) {
+        if (cur == ancestor) return true;
+    }
+    return false;
+}
+
 void MainFrame::OnCharHook(wxKeyEvent& event) {
     int key = event.GetKeyCode();
     if (key == WXK_ESCAPE && m_findBar && m_findBar->IsShown()) {
         m_findBar->CloseBar();
         return;
+    }
+    if (key == WXK_F3 && m_findBar && m_findBar->IsShown() &&
+        m_simplebook && m_simplebook->GetSelection() == ID_ScintillaPage) {
+        const int mods = event.GetModifiers();
+        if (mods == wxMOD_NONE || mods == wxMOD_SHIFT) {
+            wxWindow* focused = wxWindow::FindFocus();
+            if (IsWindowOrDescendant(focused, m_findBar) || IsWindowOrDescendant(focused, m_scintilla)) {
+                m_findBar->FindNext(mods != wxMOD_SHIFT);
+                return;
+            }
+        }
     }
     event.Skip();
 }
@@ -2160,6 +2234,9 @@ void MainFrame::OnShowNoteContent(wxTreeEvent& event) {
     } else {
         std::vector<uint32_t> emptyStyles;
         m_scintilla->LoadContent(content, i, emptyStyles);
+    }
+    if (m_findBar) {
+        m_findBar->OnDocumentChanged();
     }
     wxTreeItemId item = event.GetItem();
     if (item.IsOk() && m_tree) {
