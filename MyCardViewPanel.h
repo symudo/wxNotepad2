@@ -11,6 +11,9 @@
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/treebase.h>
+#include <wx/vlbox.h>
+
+class ShowFolderContentEvent;
 
 // 定义卡片的数据结构
 struct CardData{
@@ -41,11 +44,6 @@ struct CardViewContext {
     bool canCreateNote = false;
     bool canCreateTag = false;
     bool canEmptyTrash = false;
-};
-
-struct CardViewPayload {
-    CardViewContext context;
-    std::vector<CardData> cards;
 };
 
 class CardVListBox;
@@ -105,6 +103,6 @@ private:
     void ApplyHeaderAndEmptyTheme(bool isDark);
     void ExecuteAction(CardPanelAction action);
 
-    void OnShowFolderContent(wxTreeEvent& event);
+    void OnShowFolderContent(ShowFolderContentEvent& event);
     void OnCharHook(wxKeyEvent& event);
 };

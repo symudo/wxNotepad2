@@ -604,7 +604,7 @@ MyCardViewPanel::MyCardViewPanel(wxWindow* parent, wxWindowID id)
     m_emptyActionBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { ExecuteAction(m_emptyAction); });
 
     // 窗口事件
-    Bind(EVT_SHOW_NODE_CONTENT, &MyCardViewPanel::OnShowFolderContent, this);
+    Bind(EVT_SHOW_FOLDER_CONTENT, &MyCardViewPanel::OnShowFolderContent, this);
     Bind(wxEVT_CHAR_HOOK, &MyCardViewPanel::OnCharHook, this);
 }
 
@@ -935,17 +935,22 @@ void MyCardViewPanel::OpenSelectedCardContextMenu() {
     }
 }
 
-void MyCardViewPanel::OnShowFolderContent(wxTreeEvent& event) {
-    std::unique_ptr<CardViewPayload> payload(static_cast<CardViewPayload*>(event.GetClientData()));
-    if (!payload) return;
-
-    auto* mf = static_cast<MainFrame*>(wxGetTopLevelParent(this));
-    if (!mf || !mf->m_tree) return;
-    auto item1 = mf->m_tree->GetSelection();
-    auto item2 = event.GetItem();
-    if (item1 == item2) {
-        LoadCards(payload->cards, payload->context);
+void MyCardViewPanel::OnShowFolderContent(ShowFolderContentEvent& event) {
+    if (IsBeingDeleted()) {
+        return;
     }
+    auto* mf = static_cast<MainFrame*>(wxGetTopLevelParent(this));
+    if (!mf || mf->IsExiting() || mf->IsBeingDeleted() || !mf->m_tree) {
+        return;
+    }
+    if (event.GetGeneration() != mf->m_tree->GetSelectionGeneration()) {
+        return;
+    }
+    const auto& cardList = event.GetCards();
+    if (!cardList) {
+        return;
+    }
+    LoadCards(*cardList, event.GetContext());
 }
 
 void MyCardViewPanel::OnCharHook(wxKeyEvent& event) {
