@@ -28,6 +28,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Install SQLite3 development headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev
+
       - name: Configure and build standalone C++23 tests
         run: |
           cmake -S tests -B build-tests

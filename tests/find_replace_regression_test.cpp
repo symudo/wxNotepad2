@@ -228,9 +228,12 @@ public:
         : wxPanel(parent), m_stc(stc) {
         m_findCtrl = new wxTextCtrl(this, wxID_ANY);
         m_replaceCtrl = new wxTextCtrl(this, wxID_ANY);
+        m_replaceBtn = new wxButton(this, wxID_ANY, L"替换");
+        m_replaceAllBtn = new wxButton(this, wxID_ANY, L"全部替换");
         m_statusLabel = new wxStaticText(this, wxID_ANY, wxEmptyString);
         m_findDebounceTimer.Bind(wxEVT_TIMER, [this](wxTimerEvent&) { OnFindTextChanged(); });
         m_findCtrl->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { ScheduleFind(); });
+        SyncReadOnlyState();
     }
 
     ~TestFindBar() override {
@@ -250,6 +253,41 @@ public:
 
     void SetReplaceText(const wxString& text) {
         m_replaceCtrl->ChangeValue(text);
+    }
+
+    bool IsReplaceEnabled() const {
+        return m_replaceCtrl->IsEnabled() && m_replaceBtn->IsEnabled() && m_replaceAllBtn->IsEnabled();
+    }
+    bool IsReplaceDisabled() const {
+        return !m_replaceCtrl->IsEnabled() && !m_replaceBtn->IsEnabled() && !m_replaceAllBtn->IsEnabled();
+    }
+
+    void SyncReadOnlyState() {
+        const bool isReadOnly = m_stc && m_stc->GetReadOnly();
+        const bool canReplace = !isReadOnly;
+        auto applyReadOnlyControl = [canReplace, isReadOnly](wxWindow* ctrl) {
+            if (!ctrl) return;
+            ctrl->Enable(canReplace);
+            if (isReadOnly) {
+                ctrl->SetToolTip(L"当前笔记为只读模式，无法替换");
+            } else {
+                ctrl->UnsetToolTip();
+            }
+        };
+        applyReadOnlyControl(m_replaceCtrl);
+        applyReadOnlyControl(m_replaceBtn);
+        applyReadOnlyControl(m_replaceAllBtn);
+    }
+
+    void OnDocumentChanged() {
+        InvalidateCache();
+        SyncReadOnlyState();
+        if (!m_statusLabel) return;
+        if (IsShown() && m_findCtrl && !m_findCtrl->GetValue().IsEmpty()) {
+            UpdateMatchCount();
+        } else {
+            m_statusLabel->SetLabel(wxEmptyString);
+        }
     }
 
     void CloseBar() {
@@ -469,6 +507,8 @@ private:
     TestSTC* m_stc = nullptr;
     wxTextCtrl* m_findCtrl = nullptr;
     wxTextCtrl* m_replaceCtrl = nullptr;
+    wxButton* m_replaceBtn = nullptr;
+    wxButton* m_replaceAllBtn = nullptr;
     wxStaticText* m_statusLabel = nullptr;
     wxTimer m_findDebounceTimer;
     FindMatchCache m_matchCache;
@@ -724,6 +764,34 @@ public:
         assert(!stc->IsFrozen() && "ScopedBatchEdit must thaw on exception");
         std::cout << "[PASS] Test 5: ReplaceAll single-pass notifications (autoSave="
                   << 1 << ", matchInd=" << 1 << "), inline styles preserved, 1-step Undo, read-only & RAII verified\n";
+
+        // ------------------------------------------------------------------
+        // Test 6: Note switch syncs match count, cancels pending debounce, and syncs read-only controls
+        // ------------------------------------------------------------------
+        stc->LoadContent(L"alpha beta alpha", false);
+        bar->Show();
+        bar->OnDocumentChanged();
+        assert(bar->IsReplaceEnabled());
+        bar->TypeQuery(L"alpha");
+        assert(bar->IsDebounceRunning());
+        // Switch directly to a read-only Note B while debounce timer from Note A is still running
+        stc->LoadContent(L"alpha one alpha two alpha three", true);
+        bar->OnDocumentChanged();
+        assert(!bar->IsDebounceRunning() && "Pending debounce timer from Note A must be stopped");
+        assert(bar->IsReplaceDisabled() && "Read-only Note B must disable replace controls");
+        assert(bar->GetStatusLabel() == L"共 3 处" && "Status label must reflect Note B match count");
+        assert(stc->GetSelectionStart() == 0 && stc->GetSelectionEnd() == 0 && "Note switch must not alter selection/scroll");
+        // Live unlock toggles replace controls back on
+        stc->SetReadOnly(false);
+        bar->SyncReadOnlyState();
+        assert(bar->IsReplaceEnabled() && "Unlocking note must re-enable replace controls");
+        // Hidden find bar clears stale status label on note switch
+        bar->Hide();
+        stc->LoadContent(L"no match here", false);
+        bar->OnDocumentChanged();
+        assert(bar->GetStatusLabel().IsEmpty() && "Hidden find bar should clear status label on note switch");
+        bar->Show();
+        std::cout << "[PASS] Test 6: Note switch syncs match count, cancels debounce, and syncs read-only state\n";
 
         // ------------------------------------------------------------------
         // Benchmark: Before vs After on a large note (~320 KB, 1200 matches)

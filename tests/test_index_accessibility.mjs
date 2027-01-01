@@ -20,8 +20,25 @@ function decodeHtmlEntities(str) {
         .replaceAll('&amp;', '&');
 }
 
-function parseCssColor(raw) {
+function parseCssTokens(cssBlock) {
+    const tokens = {};
+    const re = /(--[a-zA-Z0-9-]+)\s*:\s*([^;]+);/g;
+    let m;
+    while ((m = re.exec(cssBlock)) !== null) {
+        tokens[m[1]] = m[2].trim();
+    }
+    return tokens;
+}
+
+function parseCssColor(raw, tokens = {}, depth = 0) {
     const value = raw.trim().toLowerCase();
+    const varMatch = /^var\(\s*(--[a-z0-9-]+)\s*(?:,\s*([^)]+))?\)$/i.exec(raw.trim());
+    if (varMatch) {
+        assert.ok(depth < 8, `Circular CSS variable reference: ${raw}`);
+        const resolved = tokens[varMatch[1]] ?? varMatch[2];
+        assert.ok(resolved, `Unresolved CSS variable: ${varMatch[1]}`);
+        return parseCssColor(resolved, tokens, depth + 1);
+    }
     if (value === 'white') return [255, 255, 255];
     if (value === 'black') return [0, 0, 0];
 
@@ -149,16 +166,29 @@ const userscriptStyleMatch = /style\.textContent\s*=\s*'([^']+)'/.exec(userscrip
 assert.ok(userscriptStyleMatch, 'Expected userscript style.textContent CSS');
 const userscriptCss = userscriptStyleMatch[1];
 
+const lightRootMatch = /:root\s*\{([^}]*)\}/.exec(pageCss);
+const pageLightTokens = lightRootMatch ? parseCssTokens(lightRootMatch[1]) : {};
+const darkRootMatch = /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/.exec(pageCss);
+const pageDarkTokens = darkRootMatch
+    ? { ...pageLightTokens, ...parseCssTokens(darkRootMatch[1]) }
+    : null;
+
+const hostMatch = /:host\s*\{([^}]*)\}/.exec(userscriptCss);
+const userscriptTokens = hostMatch ? parseCssTokens(hostMatch[1]) : {};
+
 const contrastTargets = [
-    { name: '.btn-copy', css: pageCss, selector: '.btn-copy' },
-    { name: '#ball', css: userscriptCss, selector: '#ball' },
-    { name: '#ball-close', css: userscriptCss, selector: '#ball-close' },
+    { name: '.btn-copy (light)', css: pageCss, selector: '.btn-copy', tokens: pageLightTokens },
+    ...(pageDarkTokens
+        ? [{ name: '.btn-copy (dark)', css: pageCss, selector: '.btn-copy', tokens: pageDarkTokens }]
+        : []),
+    { name: '#ball', css: userscriptCss, selector: '#ball', tokens: userscriptTokens },
+    { name: '#ball-close', css: userscriptCss, selector: '#ball-close', tokens: userscriptTokens },
 ];
 
 for (const target of contrastTargets) {
     const ruleBody = extractCssRule(target.css, target.selector);
-    const bgColor = parseCssColor(extractCssProperty(ruleBody, 'background'));
-    const fgColor = parseCssColor(extractCssProperty(ruleBody, 'color'));
+    const bgColor = parseCssColor(extractCssProperty(ruleBody, 'background'), target.tokens);
+    const fgColor = parseCssColor(extractCssProperty(ruleBody, 'color'), target.tokens);
     const ratio = contrastRatio(fgColor, bgColor);
     assert.ok(
         ratio >= 4.5,

@@ -41,6 +41,10 @@ private:
 
     std::vector<NoteResponse> m_responseQueue;                 // 待发送响应队列
     std::mutex m_responseMutex;
+    std::mutex m_wakeupMutex;
+    bool m_wakeupEnabled = false;
+    unsigned long m_listenerConnId = 0;
+    void WakePollLoop();
     static void EventHandler(struct mg_connection* c, int ev, void* ev_data);
     bool IsAllowedOrigin(std::string_view origin) const;
     int m_port = 8080;

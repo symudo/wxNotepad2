@@ -28,6 +28,7 @@
 #include "App.h"
 #include "CustomLinkHelper.h"
 #include "HelperCore.h"
+#include "NoteExportHelper.h"
 #include <wx/iconbndl.h>
 
 inline wxIconBundle LoadAppIconBundle() {
@@ -370,33 +371,30 @@ inline wxString SanitizeName(wxString str) {
     return result;
 }
 
+inline wxString SanitizeAndGetUniqueName(
+    const wxString& basePath,
+    const wxString& originalName,
+    bool isFolder,
+    std::unordered_set<std::wstring>& usedNames)
+{
+    const std::wstring uniqueName = MakeUniqueExportName(
+        originalName.ToStdWstring(),
+        isFolder,
+        usedNames,
+        [&basePath](const std::wstring& candidateName, bool folder) {
+            wxFileName checkFile(basePath, wxString(candidateName), folder ? "" : "txt");
+            const wxString fullPath = checkFile.GetFullPath();
+            if (folder) {
+                return wxFileName::DirExists(fullPath) || wxFileName::FileExists(fullPath);
+            }
+            return wxFileName::FileExists(fullPath) || wxFileName::DirExists(fullPath);
+        });
+    return wxString(uniqueName);
+}
+
 inline wxString SanitizeAndGetUniqueName(const wxString& basePath, const wxString& originalName, bool isFolder) {
-    // 1. 清理文件名中的控制字符、Windows 非法字符及保留设备名
-    wxString cleanedName(HelperCore::SanitizeFileName(originalName.ToStdWstring()));
-
-    // 2. 文件名去重
-    wxString finalName = cleanedName;
-    int counter = 1;
-    bool exists = true;
-
-    // 假设导出文件后缀名为 ".txt"
-    while (exists) {
-        // 构建完整的待检查路径
-        // 注意：wxFileName 构造函数可以处理目录和文件名
-        wxFileName checkFile(basePath, finalName, isFolder ? "" : "txt");
-        if (isFolder) {
-            exists = wxFileName::DirExists(checkFile.GetFullPath()) || wxFileName::FileExists(checkFile.GetFullPath());
-        } else {
-            exists = wxFileName::FileExists(checkFile.GetFullPath()) || wxFileName::DirExists(checkFile.GetFullPath());
-        }
-
-        if (exists) {
-            // 如果文件存在，则重命名： originalName(1), originalName(2)...
-            finalName = wxString::Format(L"%s(%d)", cleanedName, counter++);
-        }
-    }
-
-    return finalName; // 返回不含后缀的最终文件名
+    std::unordered_set<std::wstring> usedNames;
+    return SanitizeAndGetUniqueName(basePath, originalName, isFolder, usedNames);
 }
 
 
@@ -623,6 +621,53 @@ inline std::pair<int, int> DecompressStyleInfoV1(UINT16 compressed) {
     int mappedStyle = compressed >> 12;
     int actualStyle = (mappedStyle == 0) ? 0 : (mappedStyle + 39);
     return { actualStyle, pos };
+}
+
+inline std::vector<unsigned char> EncodeStyleBlob(const std::vector<uint32_t>& styleData) {
+    const INT32 elementCount = static_cast<INT32>(styleData.size());
+    if (elementCount == 0) {
+        return {};
+    }
+    // V2 格式：[INT32 magic=-2][INT32 elementCount][uint32_t * elementCount]
+    const INT32 magic = STYLE_BLOB_V2_MAGIC;
+    const size_t totalBytes = sizeof(INT32) * 2 + styleData.size() * sizeof(uint32_t);
+    std::vector<unsigned char> buffer(totalBytes);
+    std::memcpy(buffer.data(), &magic, sizeof(INT32));
+    std::memcpy(buffer.data() + sizeof(INT32), &elementCount, sizeof(INT32));
+    std::memcpy(buffer.data() + sizeof(INT32) * 2, styleData.data(), styleData.size() * sizeof(uint32_t));
+    return buffer;
+}
+
+inline void DecodeStyleBlob(const void* blobData, size_t totalBytes, std::vector<uint32_t>& styleData) {
+    styleData.clear();
+    if (!blobData || totalBytes < sizeof(INT32)) {
+        return;
+    }
+    const unsigned char* bytes = static_cast<const unsigned char*>(blobData);
+    INT32 header = 0;
+    std::memcpy(&header, bytes, sizeof(INT32));
+    if (header == STYLE_BLOB_V2_MAGIC && totalBytes >= sizeof(INT32) * 2) {
+        INT32 elementCount = 0;
+        std::memcpy(&elementCount, bytes + sizeof(INT32), sizeof(INT32));
+        const size_t payloadBytes = totalBytes - sizeof(INT32) * 2;
+        if (elementCount > 0 && static_cast<size_t>(elementCount) * sizeof(uint32_t) <= payloadBytes) {
+            styleData.resize(static_cast<size_t>(elementCount));
+            std::memcpy(styleData.data(), bytes + sizeof(INT32) * 2, static_cast<size_t>(elementCount) * sizeof(uint32_t));
+        }
+    } else if (header > 0) {
+        // 向后兼容旧版 16-bit V1 STYLEDATA 格式
+        const INT32 elementCount = header;
+        const size_t payloadBytes = totalBytes - sizeof(INT32);
+        if (static_cast<size_t>(elementCount) * sizeof(UINT16) <= payloadBytes) {
+            std::vector<UINT16> legacyData(static_cast<size_t>(elementCount));
+            std::memcpy(legacyData.data(), bytes + sizeof(INT32), static_cast<size_t>(elementCount) * sizeof(UINT16));
+            styleData.reserve(static_cast<size_t>(elementCount));
+            for (UINT16 entry : legacyData) {
+                auto [st, pos] = DecompressStyleInfoV1(entry);
+                styleData.push_back(CompressStyleInfo(st, pos));
+            }
+        }
+    }
 }
 
 inline std::string ChangeSVGColor(const char* svgStr, const char* oldColor, const char* newColor) {

@@ -52,6 +52,9 @@ public:
         int dm_ImagePreviewMaxSize;
         int dm_RecentItemMaxValue;
         int dm_autoSaveDelayMs;
+        int dm_revisionIntervalMinutes;
+        int dm_revisionMaxCount;
+        int dm_revisionRetentionDays;
         wxString dm_hotkey;
 
         bool operator==(const SettingsData& other) const {
@@ -78,6 +81,9 @@ public:
                 dm_ImagePreviewMaxSize == other.dm_ImagePreviewMaxSize &&
                 dm_RecentItemMaxValue == other.dm_RecentItemMaxValue &&
                 dm_autoSaveDelayMs == other.dm_autoSaveDelayMs &&
+                dm_revisionIntervalMinutes == other.dm_revisionIntervalMinutes &&
+                dm_revisionMaxCount == other.dm_revisionMaxCount &&
+                dm_revisionRetentionDays == other.dm_revisionRetentionDays &&
                 dm_hotkey == other.dm_hotkey;
         }
         bool operator!=(const SettingsData& other) {
@@ -123,6 +129,9 @@ private:
     wxSlider* m_toolbarIconSize;
     wxSlider* m_treeIconSize;
     wxSpinCtrl* m_AutoSaveDelaySpin;
+    wxSpinCtrl* m_RevisionIntervalSpin;
+    wxSpinCtrl* m_RevisionMaxCountSpin;
+    wxSpinCtrl* m_RevisionRetentionDaysSpin;
     wxSpinCtrl* m_portSpin;
     wxTextCtrl* m_ClipboardBlackList;
     wxTextCtrl* m_ImagePreviewMaxSize;

@@ -93,3 +93,9 @@ ctest --test-dir build-tests --output-on-failure
 - The workflow runs `ctest --test-dir build --output-on-failure` after verifying `build\wxNotepad2.exe`, gating artifact upload and tag release creation on passing tests.
 - Superseded runs on branches and pull requests are automatically cancelled via top-level `concurrency` control; `v*` tag releases are never cancelled.
 - The `Create GitHub Release on tag push` step is guarded by `if: startsWith(github.ref, 'refs/tags/v')` so it is skipped on pull requests and branch pushes.
+
+## Pull Request Triage Policy
+
+- **Valuable PRs (worth merging)**: Summarize findings and report to the user first; only merge after explicit user confirmation.
+- **PRs with objections/issues (fixable)**: Request changes directly on the PR and clearly state what must be revised before merging.
+- **PRs without merge value (duplicate, superseded, obsolete, or unnecessary)**: Close directly with a brief rationale.
