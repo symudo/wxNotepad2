@@ -15,6 +15,7 @@
 #include "MongooseServer.h"
 #include "FindMatchCache.h"
 #include "HttpAppendGuard.h"
+#include "SqliteGuard.h"
 #include "SqliteTransactionGuard.h"
 #include "ThemeHelper.h"
 #include "resource.h"
@@ -1043,7 +1044,6 @@ void MainFrame::InitBind() {
     Bind(EVT_SHOW_NOTE_CONTENT, &MainFrame::OnShowNoteContent, this);
     Bind(EVT_CARD_LEFT_DCLICK, &MyTreeCtrl::OnMyCardViewPanelDClick, m_tree);
     m_tree->InitBind();
-    Bind(wxEVT_SYS_COLOUR_CHANGED, &MainFrame::OnSysColorChange2, this);
     //工具栏控件事件
     if (m_Choice) {
         m_Choice->Bind(wxEVT_ENTER_WINDOW, &MainFrame::OnFocusChoice, this);
@@ -1346,7 +1346,6 @@ bool MainFrame::SaveNoteContent(int noteID, bool forceRevision) {
     }
 
     sqlite3* db = GetMyAppInstance()->db;
-    sqlite3_stmt* stmt = nullptr;
     bool success = false;
 
     std::vector<uint32_t> styleData;
@@ -1393,35 +1392,35 @@ bool MainFrame::SaveNoteContent(int noteID, bool forceRevision) {
 
         // 内容有改动，更新CONTENT、MODIFY_TIME和ACCESS_TIME
         const char* sql_update = "UPDATE NOTES SET CONTENT = ?, STYLEDATA = ?, MODIFY_TIME = CURRENT_TIMESTAMP, ACCESS_TIME = CURRENT_TIMESTAMP WHERE ID = ?;";
-        if (sqlite3_prepare_v2(db, sql_update, -1, &stmt, nullptr) != SQLITE_OK) {
+        SqliteStmt stmt(db, sql_update);
+        if (!stmt.ok()) {
             _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
             return false;
         }
 
-        sqlite3_bind_text(stmt, 1, newContentUtf8.data(), static_cast<int>(newContentUtf8.size()), SQLITE_TRANSIENT);
-        bindStyleBlob(stmt, 2);
-        sqlite3_bind_int(stmt, 3, noteID);
+        sqlite3_bind_text(stmt.get(), 1, newContentUtf8.data(), static_cast<int>(newContentUtf8.size()), SQLITE_TRANSIENT);
+        bindStyleBlob(stmt.get(), 2);
+        stmt.bindInt(3, noteID);
 
-        success = sqlite3_step(stmt) == SQLITE_DONE;
+        success = stmt.step() == SQLITE_DONE;
         if (!success) {
             _wxLogError(L"无法更新笔记内容: %s", sqlite3_errmsg(db));
         }
-        sqlite3_finalize(stmt);
     } else if (styleModified) {
         const char* sql_update = "UPDATE NOTES SET STYLEDATA = ?, MODIFY_TIME = CURRENT_TIMESTAMP, ACCESS_TIME = CURRENT_TIMESTAMP WHERE ID = ?;";
-        if (sqlite3_prepare_v2(db, sql_update, -1, &stmt, nullptr) != SQLITE_OK) {
+        SqliteStmt stmt(db, sql_update);
+        if (!stmt.ok()) {
             _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
             return false;
         }
 
-        bindStyleBlob(stmt, 1);
-        sqlite3_bind_int(stmt, 2, noteID);
+        bindStyleBlob(stmt.get(), 1);
+        stmt.bindInt(2, noteID);
 
-        success = sqlite3_step(stmt) == SQLITE_DONE;
+        success = stmt.step() == SQLITE_DONE;
         if (!success) {
             _wxLogError(L"无法更新样式内容: %s", sqlite3_errmsg(db));
         }
-        sqlite3_finalize(stmt);
     }
 
     if (!success) {
@@ -1971,19 +1970,18 @@ static inline picojson::value GetNoteResponseByUrl(sqlite3* db, const wxString& 
     res_obj["content"] = picojson::value("");
 
     const char* sql = "SELECT CONTENT FROM NOTES WHERE URL = ? ORDER BY ID DESC LIMIT 1;";
-    sqlite3_stmt* stmt = nullptr;
+    SqliteStmt stmt(db, sql);
 
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(stmt, 1, url.ToUTF8().data(), -1, SQLITE_TRANSIENT);
+    if (stmt.ok()) {
+        stmt.bindText(1, url.ToUTF8().data());
 
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            const unsigned char* text = sqlite3_column_text(stmt, 0);
+        if (stmt.step() == SQLITE_ROW) {
+            const unsigned char* text = sqlite3_column_text(stmt.get(), 0);
             if (text) {
                 res_obj["status"] = picojson::value("ok");
-                res_obj["content"] = picojson::value(std::string(reinterpret_cast<const char*>(text)));;
+                res_obj["content"] = picojson::value(std::string(reinterpret_cast<const char*>(text)));
             }
         }
-        sqlite3_finalize(stmt);
     }
 
     return picojson::value(res_obj);
@@ -2333,12 +2331,11 @@ void MainFrame::TouchNoteAccessTime(int noteID) {
     if (noteID <= 0) return;
     sqlite3* db = GetMyAppInstance()->db;
     if (!db) return;
-    sqlite3_stmt* stmt = nullptr;
     const char* sql = "UPDATE NOTES SET ACCESS_TIME = CURRENT_TIMESTAMP WHERE ID = ?;";
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_int(stmt, 1, noteID);
-        sqlite3_step(stmt);
-        sqlite3_finalize(stmt);
+    SqliteStmt stmt(db, sql);
+    if (stmt.ok()) {
+        stmt.bindInt(1, noteID);
+        stmt.step();
     }
 }
 

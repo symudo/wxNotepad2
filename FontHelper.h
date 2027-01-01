@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <wx/string.h>
 #include <wx/font.h>
@@ -65,7 +65,7 @@ private:
             if (SUCCEEDED(hr) || hr == RPC_E_CHANGED_MODE){
                 s_comInitialized = true;
             } else {
-                wxLogError(wxT("COM 初始化失败 (0x%X)。"), hr);
+                wxLogError(L"COM 初始化失败 (0x%X)。", hr);
             }
         }
 
@@ -76,7 +76,7 @@ private:
                 (IUnknown**)&s_pDWriteFactory
             );
             if (FAILED(hr)){
-                wxLogError(wxT("DirectWrite Factory 创建失败 (0x%X)。"), hr);
+                wxLogError(L"DirectWrite Factory 创建失败 (0x%X)。", hr);
             }
         }
     }

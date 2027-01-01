@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "mongoose.h"
 #include <thread>
 #include <atomic>
@@ -8,7 +8,6 @@
 #include <vector>
 #include <unordered_map>
 #include <mutex>
-#include <functional>
 class MainFrame;
 struct NoteTask{
     uint64_t requestId;  
@@ -52,7 +51,6 @@ private:
     struct mg_mgr m_mgr{};
     std::thread m_thread;
     std::atomic<bool> m_running{ false };
-    std::function<void(const std::string&)> m_onMessage;
     MainFrame* m_mainFrame;
     std::string m_host_127;
     std::string m_host_local;
