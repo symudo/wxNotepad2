@@ -43,6 +43,7 @@ public:
     bool IsExiting() const { return m_exiting; }
     int GetCurrentNoteID() const { return m_currentNoteID; }
     int GetCurrentSimplebookPageID() { return m_simplebook->GetSelection(); }
+    void SyncFindBarReadOnlyState();
     void FreezeSplitter()const { m_splitter->Freeze(); }
     void ThawSplitter()const { m_splitter->Thaw(); }
     bool RestartServer();
