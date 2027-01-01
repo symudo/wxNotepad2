@@ -102,7 +102,7 @@ public:
     void ApplyTheme(bool isDark);
 
     void AddWebCollection(const wxString& url, const wxString& title, const wxString& content);
-    void SwitchToWebCollectionNote();
+    int SwitchToWebCollectionNote();
 
     void ExecuteGlobalSearch(const wxString& findText);
     void RenameCurrentItem(wxString& newName);

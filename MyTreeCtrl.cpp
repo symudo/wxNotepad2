@@ -1989,11 +1989,27 @@ void MyTreeCtrl::AddWebCollection(const wxString& url, const wxString& title, co
     m_idToData[newItemID] = noteData;
 }
 
-void MyTreeCtrl::SwitchToWebCollectionNote(){
+int MyTreeCtrl::SwitchToWebCollectionNote(){
     //查找或新建目标笔记，并切换到，前台追加，因此不涉及数据库操作
+    auto it = m_idToItem.find(WebCollectionRootID);
+    if (it == m_idToItem.end() || !it->second.IsOk()){
+        return -1;
+    }
     auto targetName = wxString(L"收集簿");
-    auto target = FindOrCreateWebCollectionNote(m_idToItem[WebCollectionRootID], targetName);
+    auto target = FindOrCreateWebCollectionNote(it->second, targetName);
+    if (!target.IsOk()){
+        return -1;
+    }
+    auto* itemData = static_cast<MyTreeItemData*>(GetItemData(target));
+    if (!itemData || itemData->IsFolder()){
+        return -1;
+    }
+    const int noteID = itemData->GetNoteID();
+    if (noteID <= 0){
+        return -1;
+    }
     SelectItem(target);
+    return noteID;
 }
 
 void MyTreeCtrl::ExecuteGlobalSearch(const wxString& findText){
