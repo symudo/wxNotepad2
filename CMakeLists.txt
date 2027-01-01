@@ -23,11 +23,18 @@ set(SOURCE_FILES
     mainFrame.cpp
     MyCardViewPanel.cpp
     MySTC.cpp
+    MySTCIndicators.cpp
+    MySTCLinks.cpp
+    MySTCEditCommands.cpp
+    MySTCStyleOutline.cpp
+    WikiLinkPopup.cpp
+    ImagePreviewPopup.cpp
+    CompositeDropTarget.cpp
     MyTreeCtrl.cpp
     Tray.cpp
     Dialogs.cpp
-    SettingDialog.cpp 
- "MongooseServer.cpp")
+    SettingDialog.cpp
+    MongooseServer.cpp)
 
 set(RESOURCE_FILES
     app.rc
