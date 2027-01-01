@@ -327,6 +327,16 @@ void MySTC::initBind() {
     Bind(wxEVT_KEY_DOWN, &MySTC::OnKeyDown2, this);
     Bind(wxEVT_KEY_UP, &MySTC::OnKeyUp, this);
     Bind(wxEVT_KILL_FOCUS, &MySTC::OnKillFocus, this);
+    Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent& event) {
+        HideWikiLinkPopup();
+        event.Skip();
+    });
+    Bind(wxEVT_SHOW, [this](wxShowEvent& event) {
+        if (!event.IsShown()) {
+            HideWikiLinkPopup();
+        }
+        event.Skip();
+    });
     Bind(wxEVT_STC_MARGINCLICK, &MySTC::OnMarginClicked, this);
     Bind(wxEVT_TIMER, &MySTC::OnUpdatingTimer, this);
 }
@@ -1275,6 +1285,12 @@ void MySTC::OnMouseLeave(wxMouseEvent& event) {
 
 void MySTC::OnKeyDown2(wxKeyEvent& event) {
     if (m_wikiLinkPopup && m_wikiLinkPopup->IsShown()) {
+#ifdef __WXMSW__
+        if (event.GetRawKeyCode() == VK_PROCESSKEY) {
+            event.Skip();
+            return;
+        }
+#endif
         int key = event.GetKeyCode();
         int mods = event.GetModifiers();
         if (mods == wxMOD_NONE) {
@@ -1360,9 +1376,83 @@ void MySTC::OnKillFocus(wxFocusEvent& event) {
 }
 
 void MySTC::HideWikiLinkPopup() {
+    m_wikiLinkUpdatePending = false;
     if (m_wikiLinkPopup && m_wikiLinkPopup->IsShown()) {
         m_wikiLinkPopup->Hide();
     }
+}
+
+void MySTC::ScheduleWikiLinkPopupUpdate() {
+    if (m_wikiLinkUpdatePending || !m_wikiLinkPopup || !m_wikiLinkPopup->IsShown()) {
+        return;
+    }
+    m_wikiLinkUpdatePending = true;
+    CallAfter([this]() {
+        m_wikiLinkUpdatePending = false;
+        if (!IsBeingDeleted() && m_wikiLinkPopup && m_wikiLinkPopup->IsShown()) {
+            UpdateWikiLinkPopup(false);
+        }
+    });
+}
+
+bool MySTC::ApplyWikiLinkRenameInPlace(const wxString& oldTitle, const wxString& newTitle) {
+    if (GetReadOnly() || oldTitle.IsEmpty() || newTitle.IsEmpty() || oldTitle == newTitle) {
+        return false;
+    }
+    std::string oldTitleUtf8 = WxStringToUtf8StdString(oldTitle);
+    std::string newTitleUtf8 = WxStringToUtf8StdString(newTitle);
+    if (!NoteLinkHelper::IsSafeWikiLinkTitle(newTitleUtf8)) {
+        return false;
+    }
+
+    wxString currentWx = GetValue();
+    std::string currentUtf8 = WxStringToUtf8StdString(currentWx);
+    auto rewritten = NoteLinkHelper::RewriteWikiLinksForRename(currentUtf8, oldTitleUtf8, newTitleUtf8);
+    if (rewritten.replacementCount == 0 || rewritten.edits.empty()) {
+        return false;
+    }
+
+    const bool wasModified = GetModify();
+    const int savedPos = GetCurrentPos();
+    const int savedAnchor = GetAnchor();
+    const int savedFirstLine = GetFirstVisibleLine();
+
+    std::vector<std::string> replacements;
+    replacements.reserve(rewritten.edits.size());
+    int64_t delta = 0;
+    for (const auto& edit : rewritten.edits) {
+        size_t newStart = static_cast<size_t>(static_cast<int64_t>(edit.byteStart) + delta);
+        replacements.push_back(rewritten.content.substr(newStart, edit.newByteLen));
+        delta += static_cast<int64_t>(edit.newByteLen) - static_cast<int64_t>(edit.oldByteLen);
+    }
+
+    HideWikiLinkPopup();
+    if (!wasModified) {
+        SetInitializingState(true);
+    }
+    BeginUndoAction();
+    for (size_t idx = rewritten.edits.size(); idx > 0; --idx) {
+        const auto& edit = rewritten.edits[idx - 1];
+        const auto& replUtf8 = replacements[idx - 1];
+        wxString replWx = wxString::FromUTF8(replUtf8.data(), replUtf8.size());
+        SetTargetRange(static_cast<int>(edit.byteStart), static_cast<int>(edit.byteStart + edit.oldByteLen));
+        ReplaceTarget(replWx);
+    }
+    EndUndoAction();
+
+    if (!wasModified) {
+        SetSavePoint();
+        SetInitializingState(false);
+    }
+
+    int mappedPos = static_cast<int>(NoteLinkHelper::MapByteOffsetThroughEdits(
+        static_cast<size_t>(std::max(0, savedPos)), rewritten.edits));
+    int mappedAnchor = static_cast<int>(NoteLinkHelper::MapByteOffsetThroughEdits(
+        static_cast<size_t>(std::max(0, savedAnchor)), rewritten.edits));
+    SetSelection(mappedAnchor, mappedPos);
+    SetFirstVisibleLine(savedFirstLine);
+    UpdateNoteLinkIndicators();
+    return true;
 }
 
 void MySTC::UpdateWikiLinkPopup(bool forceRefreshEntries) {
@@ -2084,6 +2174,11 @@ void MySTC::OnStcUpdateUI(wxStyledTextEvent& event) {
             return;
         }
     }
+    if (updatedFlags & (wxSTC_UPDATE_V_SCROLL | wxSTC_UPDATE_H_SCROLL)) {
+        HideWikiLinkPopup();
+    } else if ((updatedFlags & wxSTC_UPDATE_SELECTION) && m_wikiLinkPopup && m_wikiLinkPopup->IsShown()) {
+        ScheduleWikiLinkPopupUpdate();
+    }
     if (updatedFlags & wxSTC_UPDATE_V_SCROLL) {
         UpdateRegionIndicators();
     } else {
@@ -2123,13 +2218,7 @@ void MySTC::OnStcModified(wxStyledTextEvent& event) {
             if (!GetReadOnly() && GetModify()) {
                 MarkCurrentNoteModified();
             }
-            if (m_wikiLinkPopup && m_wikiLinkPopup->IsShown()) {
-                CallAfter([this]() {
-                    if (!IsBeingDeleted() && m_wikiLinkPopup && m_wikiLinkPopup->IsShown()) {
-                        UpdateWikiLinkPopup(false);
-                    }
-                });
-            }
+            ScheduleWikiLinkPopupUpdate();
         }
     }
 
@@ -2331,17 +2420,14 @@ void MySTC::OnStcCharAdded(wxStyledTextEvent& event) {
     case '[':
     {
         int curPos = GetCurrentPos();
-        if (!GetReadOnly() && curPos >= 2 && GetCharAt(curPos - 1) == '[' && GetCharAt(curPos - 2) == '[') {
+        if (!GetReadOnly() && (!m_wikiLinkPopup || !m_wikiLinkPopup->IsShown()) &&
+            curPos >= 2 && GetCharAt(curPos - 1) == '[' && GetCharAt(curPos - 2) == '[') {
             UpdateWikiLinkPopup(true);
         }
         return;
     }
     default:
         break;
-    }
-
-    if (m_wikiLinkPopup && m_wikiLinkPopup->IsShown()) {
-        UpdateWikiLinkPopup(false);
     }
 }
 
@@ -2356,6 +2442,7 @@ void MySTC::OnMarginClicked(wxStyledTextEvent& event) {
 }
 
 void MySTC::OnSizeNew(wxSizeEvent& event) {
+    HideWikiLinkPopup();
     OnSize(event);
     UpdateRegionIndicators();
 }

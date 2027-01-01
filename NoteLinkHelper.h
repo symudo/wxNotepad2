@@ -222,12 +222,24 @@ inline std::optional<WikiLinkTrigger> FindWikiLinkAutocompleteQuery(
     return std::nullopt;
 }
 
+inline bool IsSafeWikiLinkTitle(std::string_view titleUtf8) {
+    if (TrimAsciiSpaces(titleUtf8).empty()) {
+        return false;
+    }
+    for (char c : titleUtf8) {
+        if (c == '|' || c == '[' || c == ']' || c == '\r' || c == '\n') {
+            return false;
+        }
+    }
+    return true;
+}
+
 inline RenameRewriteResult RewriteWikiLinksForRename(
     std::string_view contentUtf8,
     std::string_view oldTitleUtf8,
     std::string_view newTitleUtf8) {
     RenameRewriteResult result;
-    if (oldTitleUtf8.empty() || newTitleUtf8.empty() || oldTitleUtf8 == newTitleUtf8) {
+    if (oldTitleUtf8.empty() || !IsSafeWikiLinkTitle(newTitleUtf8) || oldTitleUtf8 == newTitleUtf8) {
         result.content = std::string(contentUtf8);
         return result;
     }

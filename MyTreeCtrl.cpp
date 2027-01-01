@@ -423,9 +423,22 @@ void MyTreeCtrl::OnEndLabelEdit(wxTreeEvent& event){
         return;
     }
 
-    if ((itemType == FolderItemID || itemType == WebCollectionItemID) && !data->IsFolder() && m_mainFrame){
-        m_mainFrame->SaveCurrentNoteIfModified();
-        fileModified = GetItemText(itemId).EndsWith("*");
+    if ((itemType == FolderItemID || itemType == WebCollectionItemID) && !data->IsFolder()){
+        if (newName.Find(L'|') != wxNOT_FOUND || newName.Find(L']') != wxNOT_FOUND || newName.Find(L'[') != wxNOT_FOUND){
+            int answer = wxMessageBox(
+                L"笔记标题包含双链语法保留字符（\"|\"、\"[\" 或 \"]\"），可能导致 [[...]] 内部链接无法正确解析。\n是否仍要重命名为该标题？",
+                L"双链标题字符提示",
+                wxYES_NO | wxNO_DEFAULT | wxICON_WARNING,
+                this);
+            if (answer != wxYES){
+                event.Veto();
+                return;
+            }
+        }
+        if (m_mainFrame){
+            m_mainFrame->SaveCurrentNoteIfModified();
+            fileModified = GetItemText(itemId).EndsWith("*");
+        }
     }
 
     //开始数据库事务
@@ -500,12 +513,11 @@ void MyTreeCtrl::OnEndLabelEdit(wxTreeEvent& event){
         ScheduleSetItemText(itemId, newName);
         if (m_mainFrame){
             int activePathId = m_mainFrame->GetCurrentPathID();
-            if (activePathId > 0 &&
+            if (activePathId > 0 && m_mainFrame->m_scintilla &&
                 std::find(modifiedPathIds.begin(), modifiedPathIds.end(), activePathId) != modifiedPathIds.end()){
-                RestoreNoteContent();
-            } else{
-                m_mainFrame->RefreshBacklinks();
+                m_mainFrame->m_scintilla->ApplyWikiLinkRenameInPlace(oldName, newName);
             }
+            m_mainFrame->RefreshBacklinks();
         }
         return;
     } else{
@@ -1854,8 +1866,20 @@ void MyTreeCtrl::RenameCurrentItem(wxString& newName){
     if (!itemData) return;
     auto oldName = itemData->GetName();
     if (oldName == name)return;
-    if (!itemData->IsFolder() && m_mainFrame){
-        m_mainFrame->SaveCurrentNoteIfModified();
+    if (!itemData->IsFolder()){
+        if (name.Find(L'|') != wxNOT_FOUND || name.Find(L']') != wxNOT_FOUND || name.Find(L'[') != wxNOT_FOUND){
+            int answer = wxMessageBox(
+                L"笔记标题包含双链语法保留字符（\"|\"、\"[\" 或 \"]\"），可能导致 [[...]] 内部链接无法正确解析。\n是否仍要重命名为该标题？",
+                L"双链标题字符提示",
+                wxYES_NO | wxNO_DEFAULT | wxICON_WARNING,
+                this);
+            if (answer != wxYES){
+                return;
+            }
+        }
+        if (m_mainFrame){
+            m_mainFrame->SaveCurrentNoteIfModified();
+        }
     }
     bool fileModified = GetItemText(selectedItem).EndsWith("*");
     auto id = itemData->GetID();
@@ -1919,12 +1943,11 @@ void MyTreeCtrl::RenameCurrentItem(wxString& newName){
     SetItemText(selectedItem, name);
     if (m_mainFrame){
         int activePathId = m_mainFrame->GetCurrentPathID();
-        if (activePathId > 0 &&
+        if (activePathId > 0 && m_mainFrame->m_scintilla &&
             std::find(modifiedPathIds.begin(), modifiedPathIds.end(), activePathId) != modifiedPathIds.end()){
-            RestoreNoteContent();
-        } else{
-            m_mainFrame->RefreshBacklinks();
+            m_mainFrame->m_scintilla->ApplyWikiLinkRenameInPlace(oldName, name);
         }
+        m_mainFrame->RefreshBacklinks();
     }
 }
 
@@ -2582,6 +2605,11 @@ bool MyTreeCtrl::CreateNoteWithContent(const wxString& initialTitle, const wxStr
             sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
             return false;
         }
+    }
+    if (!NoteLinkDb::RefreshTargetPathIdsForTitleInTxn(db, WxStringToUtf8StdString(newNoteName))){
+        _wxLogError("SQL error refreshing target links for new note: %s", sqlite3_errmsg(db));
+        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        return false;
     }
 
     // 2. 更新后续兄弟节点的数据库 NODE_ORDER（在 COMMIT 前完成，失败回滚不污染 UI/map）

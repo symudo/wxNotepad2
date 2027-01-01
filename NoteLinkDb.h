@@ -14,6 +14,9 @@
 
 namespace NoteLinkDb {
 
+// Matches TREE_ICON_STYLE_LOCKED in SVG_ICON.h without pulling in wxWidgets/Win32 headers.
+constexpr int kLockedStateIconStyle = 11;
+
 struct BacklinkItem {
     int sourcePathId = 0;
     std::string sourceTitle;
@@ -204,52 +207,74 @@ inline bool EnsureNoteLinksSchemaAndBackfill(sqlite3* db) {
         return true;
     }
 
-    // One-time backfill for all existing notes
-    struct NoteRow {
-        int pathId;
-        std::string content;
-    };
-    std::vector<NoteRow> rows;
+    // One-time streaming backfill for existing notes containing candidate link syntax
+    if (sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        return false;
+    }
 
     sqlite3_stmt* selStmt = nullptr;
     const char* selSql =
         "SELECT n.PATH_ID, n.CONTENT "
         "FROM NOTES n "
         "JOIN PATHS p ON p.ID = n.PATH_ID "
-        "WHERE n.CONTENT IS NOT NULL AND n.CONTENT != '';";
-    if (sqlite3_prepare_v2(db, selSql, -1, &selStmt, nullptr) == SQLITE_OK) {
-        while (sqlite3_step(selStmt) == SQLITE_ROW) {
-            int pathId = sqlite3_column_int(selStmt, 0);
-            const unsigned char* txt = sqlite3_column_text(selStmt, 1);
-            int txtLen = sqlite3_column_bytes(selStmt, 1);
-            if (pathId > 0 && txt && txtLen > 0) {
-                rows.push_back(NoteRow{
-                    pathId,
-                    std::string(reinterpret_cast<const char*>(txt), static_cast<size_t>(txtLen))
-                });
-            }
-        }
-        sqlite3_finalize(selStmt);
-    }
-
-    if (rows.empty()) {
-        return true;
-    }
-
-    if (sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        "WHERE n.CONTENT IS NOT NULL "
+        "  AND (n.CONTENT LIKE '%[[%' OR n.CONTENT LIKE '%note://%');";
+    if (sqlite3_prepare_v2(db, selSql, -1, &selStmt, nullptr) != SQLITE_OK) {
+        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
         return false;
     }
-    for (const auto& row : rows) {
-        if (!SyncOutgoingLinksInTxn(db, row.pathId, row.content)) {
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-            return false;
+
+    int stepRc = SQLITE_OK;
+    while ((stepRc = sqlite3_step(selStmt)) == SQLITE_ROW) {
+        int pathId = sqlite3_column_int(selStmt, 0);
+        const unsigned char* txt = sqlite3_column_text(selStmt, 1);
+        int txtLen = sqlite3_column_bytes(selStmt, 1);
+        if (pathId > 0 && txt && txtLen > 0) {
+            std::string_view contentView(reinterpret_cast<const char*>(txt), static_cast<size_t>(txtLen));
+            if (!SyncOutgoingLinksInTxn(db, pathId, contentView)) {
+                sqlite3_finalize(selStmt);
+                sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+                return false;
+            }
         }
     }
+    sqlite3_finalize(selStmt);
+
+    if (stepRc != SQLITE_DONE) {
+        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        return false;
+    }
+
     if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK) {
         sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
         return false;
     }
     return true;
+}
+
+// Re-resolves TARGET_PATH_ID for all wikilink rows matching titleUtf8 inside the caller's transaction.
+// Sets TARGET_PATH_ID to the unique active note ID if one exists, or NULL if missing/ambiguous.
+inline bool RefreshTargetPathIdsForTitleInTxn(sqlite3* db, std::string_view titleUtf8) {
+    if (!db || titleUtf8.empty()) {
+        return true;
+    }
+    const int resolvedId = ResolveUniqueActiveNoteIdByTitle(db, titleUtf8);
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql =
+        "UPDATE NOTE_LINKS SET TARGET_PATH_ID = ?1 "
+        "WHERE TARGET_TITLE = ?2;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        return false;
+    }
+    if (resolvedId > 0) {
+        sqlite3_bind_int(stmt, 1, resolvedId);
+    } else {
+        sqlite3_bind_null(stmt, 1);
+    }
+    sqlite3_bind_text(stmt, 2, titleUtf8.data(), static_cast<int>(titleUtf8.size()), SQLITE_TRANSIENT);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE;
 }
 
 inline std::string BuildBreadcrumbFromDb(
@@ -397,7 +422,7 @@ inline bool SyncLinksOnNoteRenameInTxn(
         sqlite3_finalize(chkStmt);
     }
 
-    // Collect referencing notes to rewrite
+    // Collect active, non-trashed, non-locked referencing notes to rewrite
     struct SourceNoteRow {
         int noteId = 0;
         int sourcePathId = 0;
@@ -406,17 +431,21 @@ inline bool SyncLinksOnNoteRenameInTxn(
     };
     std::vector<SourceNoteRow> candidates;
 
-    {
+    if (NoteLinkHelper::IsSafeWikiLinkTitle(newTitleUtf8)) {
         sqlite3_stmt* selStmt = nullptr;
         const char* selSql = otherNoteHasOldTitle
-            ? "SELECT DISTINCT n.ID, n.PATH_ID, n.CONTENT, n.STYLEDATA "
+            ? "SELECT DISTINCT n.ID, p.ID, n.CONTENT, n.STYLEDATA "
               "FROM NOTE_LINKS nl "
-              "JOIN NOTES n ON n.PATH_ID = nl.SOURCE_PATH_ID "
-              "WHERE nl.TARGET_PATH_ID = ?1 AND nl.TARGET_TITLE = ?2;"
-            : "SELECT DISTINCT n.ID, n.PATH_ID, n.CONTENT, n.STYLEDATA "
+              "JOIN PATHS p ON p.ID = nl.SOURCE_PATH_ID "
+              "JOIN NOTES n ON n.ID = p.NOTE_ID "
+              "WHERE p.TRASHED = 0 AND p.NOTE_ID != -1 AND (p.STATEICON & 15) != ?3 "
+              "  AND nl.TARGET_PATH_ID = ?1 AND nl.TARGET_TITLE = ?2;"
+            : "SELECT DISTINCT n.ID, p.ID, n.CONTENT, n.STYLEDATA "
               "FROM NOTE_LINKS nl "
-              "JOIN NOTES n ON n.PATH_ID = nl.SOURCE_PATH_ID "
-              "WHERE (nl.TARGET_PATH_ID = ?1 OR (nl.TARGET_PATH_ID IS NULL AND nl.TARGET_TITLE = ?2)) "
+              "JOIN PATHS p ON p.ID = nl.SOURCE_PATH_ID "
+              "JOIN NOTES n ON n.ID = p.NOTE_ID "
+              "WHERE p.TRASHED = 0 AND p.NOTE_ID != -1 AND (p.STATEICON & 15) != ?3 "
+              "  AND (nl.TARGET_PATH_ID = ?1 OR (nl.TARGET_PATH_ID IS NULL AND nl.TARGET_TITLE = ?2)) "
               "  AND nl.TARGET_TITLE = ?2;";
 
         if (sqlite3_prepare_v2(db, selSql, -1, &selStmt, nullptr) != SQLITE_OK) {
@@ -424,6 +453,7 @@ inline bool SyncLinksOnNoteRenameInTxn(
         }
         sqlite3_bind_int(selStmt, 1, renamedPathId);
         sqlite3_bind_text(selStmt, 2, oldTitleUtf8.data(), static_cast<int>(oldTitleUtf8.size()), SQLITE_TRANSIENT);
+        sqlite3_bind_int(selStmt, 3, kLockedStateIconStyle);
 
         while (sqlite3_step(selStmt) == SQLITE_ROW) {
             SourceNoteRow row;
@@ -445,57 +475,72 @@ inline bool SyncLinksOnNoteRenameInTxn(
         sqlite3_finalize(selStmt);
     }
 
-    sqlite3_stmt* updStmt = nullptr;
-    const char* updSql = "UPDATE NOTES SET CONTENT = ?, STYLEDATA = ? WHERE ID = ?;";
-    if (sqlite3_prepare_v2(db, updSql, -1, &updStmt, nullptr) != SQLITE_OK) {
-        return false;
-    }
-
-    for (const auto& row : candidates) {
-        auto rewritten = NoteLinkHelper::RewriteWikiLinksForRename(row.content, oldTitleUtf8, newTitleUtf8);
-        if (rewritten.replacementCount == 0) {
-            continue;
+    if (!candidates.empty()) {
+        sqlite3_stmt* updStmt = nullptr;
+        const char* updSql = "UPDATE NOTES SET CONTENT = ?, STYLEDATA = ?, MODIFY_TIME = CURRENT_TIMESTAMP WHERE ID = ?;";
+        if (sqlite3_prepare_v2(db, updSql, -1, &updStmt, nullptr) != SQLITE_OK) {
+            return false;
         }
 
-        std::vector<unsigned char> newStyleBlob;
-        if (!row.styleBlob.empty()) {
-            std::vector<uint32_t> decodedStyles;
-            if (NoteLinkHelper::DecodeStyleBlob(row.styleBlob.data(), row.styleBlob.size(), decodedStyles)) {
-                auto adjustedStyles = NoteLinkHelper::AdjustStyleRunsForEdits(
-                    decodedStyles,
-                    row.content.size(),
-                    rewritten.content.size(),
-                    rewritten.edits);
-                newStyleBlob = NoteLinkHelper::EncodeStyleBlobV2(adjustedStyles);
+        for (const auto& row : candidates) {
+            auto rewritten = NoteLinkHelper::RewriteWikiLinksForRename(row.content, oldTitleUtf8, newTitleUtf8);
+            if (rewritten.replacementCount == 0) {
+                continue;
+            }
+
+            bool preserveOriginalStyle = false;
+            std::vector<unsigned char> newStyleBlob;
+            if (!row.styleBlob.empty()) {
+                std::vector<uint32_t> decodedStyles;
+                if (NoteLinkHelper::DecodeStyleBlob(row.styleBlob.data(), row.styleBlob.size(), decodedStyles)) {
+                    auto adjustedStyles = NoteLinkHelper::AdjustStyleRunsForEdits(
+                        decodedStyles,
+                        row.content.size(),
+                        rewritten.content.size(),
+                        rewritten.edits);
+                    newStyleBlob = NoteLinkHelper::EncodeStyleBlobV2(adjustedStyles);
+                } else {
+                    preserveOriginalStyle = true;
+                }
+            }
+
+            sqlite3_bind_text(updStmt, 1, rewritten.content.data(), static_cast<int>(rewritten.content.size()), SQLITE_TRANSIENT);
+            if (preserveOriginalStyle) {
+                sqlite3_bind_blob(updStmt, 2, row.styleBlob.data(), static_cast<int>(row.styleBlob.size()), SQLITE_TRANSIENT);
+            } else if (newStyleBlob.empty()) {
+                sqlite3_bind_null(updStmt, 2);
+            } else {
+                sqlite3_bind_blob(updStmt, 2, newStyleBlob.data(), static_cast<int>(newStyleBlob.size()), SQLITE_TRANSIENT);
+            }
+            sqlite3_bind_int(updStmt, 3, row.noteId);
+
+            int rc = sqlite3_step(updStmt);
+            if (rc != SQLITE_DONE) {
+                sqlite3_finalize(updStmt);
+                return false;
+            }
+            sqlite3_reset(updStmt);
+            sqlite3_clear_bindings(updStmt);
+
+            if (!SyncOutgoingLinksInTxn(db, row.sourcePathId, rewritten.content)) {
+                sqlite3_finalize(updStmt);
+                return false;
+            }
+            if (outModifiedPathIds) {
+                outModifiedPathIds->push_back(row.sourcePathId);
             }
         }
 
-        sqlite3_bind_text(updStmt, 1, rewritten.content.data(), static_cast<int>(rewritten.content.size()), SQLITE_TRANSIENT);
-        if (newStyleBlob.empty()) {
-            sqlite3_bind_null(updStmt, 2);
-        } else {
-            sqlite3_bind_blob(updStmt, 2, newStyleBlob.data(), static_cast<int>(newStyleBlob.size()), SQLITE_TRANSIENT);
-        }
-        sqlite3_bind_int(updStmt, 3, row.noteId);
-
-        int rc = sqlite3_step(updStmt);
-        if (rc != SQLITE_DONE) {
-            sqlite3_finalize(updStmt);
-            return false;
-        }
-        sqlite3_reset(updStmt);
-        sqlite3_clear_bindings(updStmt);
-
-        if (!SyncOutgoingLinksInTxn(db, row.sourcePathId, rewritten.content)) {
-            sqlite3_finalize(updStmt);
-            return false;
-        }
-        if (outModifiedPathIds) {
-            outModifiedPathIds->push_back(row.sourcePathId);
-        }
+        sqlite3_finalize(updStmt);
     }
 
-    sqlite3_finalize(updStmt);
+    // Refresh previously NULL or now-ambiguous/re-bound TARGET_PATH_ID references for both titles
+    if (!RefreshTargetPathIdsForTitleInTxn(db, newTitleUtf8)) {
+        return false;
+    }
+    if (!RefreshTargetPathIdsForTitleInTxn(db, oldTitleUtf8)) {
+        return false;
+    }
     return true;
 }
 

@@ -27,6 +27,7 @@
 #include <wx/app.h>
 #include "App.h"
 #include "CustomLinkHelper.h"
+#include "NoteLinkHelper.h"
 #include <wx/iconbndl.h>
 
 inline wxIconBundle LoadAppIconBundle() {
@@ -720,27 +721,19 @@ inline wxString GetCurrentTimestampWithMs() {
 }
 
 // 样式与位置压缩/解压（V2：高 4bit 样式 + 低 28bit 位置，支持最大 256MB 笔记无截断；并向后兼容旧版 16bit V1 格式）
-constexpr INT32 STYLE_BLOB_V2_MAGIC = -2;
+// 与 NoteLinkHelper.h 共享同一编解码实现
+constexpr INT32 STYLE_BLOB_V2_MAGIC = NoteLinkHelper::kStyleBlobV2Magic;
 
 inline uint32_t CompressStyleInfo(int style, int pos) {
-    int mappedStyle = (style == 0) ? 0 : (style - 39);
-    uint32_t highStyle = (static_cast<uint32_t>(mappedStyle) & 0x0Fu) << 28;
-    uint32_t lowPos = static_cast<uint32_t>(pos < 0 ? 0 : pos) & 0x0FFFFFFFu;
-    return highStyle | lowPos;
+    return NoteLinkHelper::PackStyleEntry(style, pos);
 }
 
 inline std::pair<int, int> DecompressStyleInfo(uint32_t compressed) {
-    int pos = static_cast<int>(compressed & 0x0FFFFFFFu);
-    int mappedStyle = static_cast<int>(compressed >> 28);
-    int actualStyle = (mappedStyle == 0) ? 0 : (mappedStyle + 39);
-    return { actualStyle, pos };
+    return NoteLinkHelper::UnpackStyleEntry(compressed);
 }
 
 inline std::pair<int, int> DecompressStyleInfoV1(UINT16 compressed) {
-    int pos = compressed & 0x0FFF;
-    int mappedStyle = compressed >> 12;
-    int actualStyle = (mappedStyle == 0) ? 0 : (mappedStyle + 39);
-    return { actualStyle, pos };
+    return NoteLinkHelper::UnpackStyleEntryV1(compressed);
 }
 
 inline std::string ChangeSVGColor(const char* svgStr, const char* oldColor, const char* newColor) {

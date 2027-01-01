@@ -163,11 +163,16 @@ public:
         m_toggleBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
             SetExpanded(!m_expanded);
         });
-        m_listBox->Bind(wxEVT_LISTBOX, [this](wxCommandEvent&) {
-            OpenSelectedBacklink();
-        });
         m_listBox->Bind(wxEVT_LISTBOX_DCLICK, [this](wxCommandEvent&) {
             OpenSelectedBacklink();
+        });
+        m_listBox->Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& evt) {
+            int key = evt.GetKeyCode();
+            if ((key == WXK_RETURN || key == WXK_NUMPAD_ENTER) && evt.GetModifiers() == wxMOD_NONE) {
+                OpenSelectedBacklink();
+                return;
+            }
+            evt.Skip();
         });
 
         UpdateBodyVisibility();
@@ -1281,6 +1286,24 @@ void MainFrame::InitBind() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { OnCopyAsFile(L"md"); }, MENU_COPY_AS_MD);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { OnCopyNoteLink(true); }, MENU_COPY_WIKILINK);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { OnCopyNoteLink(false); }, MENU_COPY_NOTE_URI);
+    Bind(wxEVT_MOVE, [this](wxMoveEvent& event) {
+        if (m_scintilla) {
+            m_scintilla->HideWikiLinkPopup();
+        }
+        event.Skip();
+    });
+    Bind(wxEVT_ICONIZE, [this](wxIconizeEvent& event) {
+        if (m_scintilla) {
+            m_scintilla->HideWikiLinkPopup();
+        }
+        event.Skip();
+    });
+    Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& event) {
+        if (!event.GetActive() && m_scintilla) {
+            m_scintilla->HideWikiLinkPopup();
+        }
+        event.Skip();
+    });
     Bind(wxEVT_MENU, &MainFrame::OnRepairEncoding, this, MENU_ENCODING_BASE, MENU_ENCODING_TOP);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {EnableClipboardListener(!m_EnableClipboardToSTC); }, MENU_APPEND_CLIPBOARD);
     Bind(wxEVT_MENU, &MainFrame::OnSearchAndReplace, this, MENU_SEARCH_REPLACE);
@@ -1376,6 +1399,9 @@ void MainFrame::switchToCardViewPanel() {
             m_findBar->Hide();
             if (m_editorPage) m_editorPage->Layout();
         }
+    }
+    if (m_scintilla) {
+        m_scintilla->HideWikiLinkPopup();
     }
     if (m_backlinksPanel) {
         m_backlinksPanel->ClearBacklinks();
@@ -2584,11 +2610,7 @@ void MainFrame::NavigateToNoteLink(const wxString& rawLink) {
         this);
     if (answer == wxYES && !m_exiting && !IsBeingDeleted()) {
         FlushAutoSave();
-        wxString sanitizedTitle = SanitizeName(targetTitle);
-        if (sanitizedTitle.IsEmpty()) {
-            sanitizedTitle = targetTitle;
-        }
-        if (m_tree->CreateNoteWithContent(sanitizedTitle, wxEmptyString, false)) {
+        if (m_tree->CreateNoteWithContent(targetTitle, wxEmptyString, false)) {
             RefreshBacklinks();
             CallAfter([this]() {
                 if (!m_exiting && !IsBeingDeleted() && m_scintilla &&
@@ -2617,9 +2639,7 @@ void MainFrame::OnCopyNoteLink(bool asWikiLink) {
         ? wxString::Format(L"[[%s]]", data->GetName())
         : wxString::Format(L"note://%d", data->GetID());
 
-    if (wxTheClipboard->Open()) {
-        wxTheClipboard->SetData(new wxTextDataObject(linkText));
-        wxTheClipboard->Close();
+    if (WriteClipboardUnicodeText((HWND)GetHWND(), linkText)) {
         SetStatusText(L"已复制链接: " + linkText, 0);
     }
 }

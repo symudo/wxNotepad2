@@ -150,6 +150,18 @@ void TestRenameReplacement() {
     EXPECT_EQ(noMatch.replacementCount, 0u);
     EXPECT_EQ(noMatch.content, original);
     EXPECT_TRUE(noMatch.edits.empty());
+
+    // Unsafe target titles containing |, [, ] are rejected
+    EXPECT_TRUE(NoteLinkHelper::IsSafeWikiLinkTitle("My Project"));
+    EXPECT_TRUE(NoteLinkHelper::IsSafeWikiLinkTitle("工作计划 2026"));
+    EXPECT_FALSE(NoteLinkHelper::IsSafeWikiLinkTitle(""));
+    EXPECT_FALSE(NoteLinkHelper::IsSafeWikiLinkTitle("   "));
+    EXPECT_FALSE(NoteLinkHelper::IsSafeWikiLinkTitle("Bad|Title"));
+    EXPECT_FALSE(NoteLinkHelper::IsSafeWikiLinkTitle("Bad]Title"));
+    EXPECT_FALSE(NoteLinkHelper::IsSafeWikiLinkTitle("Bad[Title"));
+    auto unsafeRes = NoteLinkHelper::RewriteWikiLinksForRename(original, "Old Note", "Bad|Title");
+    EXPECT_EQ(unsafeRes.replacementCount, 0u);
+    EXPECT_EQ(unsafeRes.content, original);
 }
 
 void TestStyleDataOffsetAdjustment() {
@@ -355,11 +367,183 @@ void TestSqliteLinkGraphBackfillBacklinksAndRename() {
     auto backlinksAfterRename = NoteLinkDb::QueryBacklinksForNote(db, 1, "AlphaRenamed");
     EXPECT_EQ(backlinksAfterRename.size(), 2u);
 
-    // 4. Cascade delete: deleting Gamma (ID=3) removes its NOTE_LINKS rows automatically
+    // 4. Cascade delete: deleting source note Gamma (ID=3) removes its NOTE_LINKS rows automatically
     EXPECT_EQ(sqlite3_exec(db, "DELETE FROM PATHS WHERE ID = 3;", nullptr, nullptr, nullptr), SQLITE_OK);
     auto backlinksAfterDelete = NoteLinkDb::QueryBacklinksForNote(db, 1, "AlphaRenamed");
     EXPECT_EQ(backlinksAfterDelete.size(), 1u);
     EXPECT_EQ(backlinksAfterDelete[0].sourcePathId, 2);
+
+    sqlite3_close(db);
+}
+
+void TestDeleteRecreateTargetAndRenameSafety() {
+    sqlite3* db = nullptr;
+    EXPECT_EQ(sqlite3_open(":memory:", &db), SQLITE_OK);
+    EXPECT_TRUE(db != nullptr);
+
+    const char* initSql =
+        "PRAGMA foreign_keys = ON;"
+        SQLITE_CREATE_TABLE_PATHS
+        SQLITE_CREATE_TABLE_NOTES
+        SQLITE_CREATE_TABLE_TAGS
+        SQLITE_CREATE_TABLE_PATHS_TAGS;
+    EXPECT_EQ(sqlite3_exec(db, initSql, nullptr, nullptr, nullptr), SQLITE_OK);
+
+    // Seed:
+    // - ID=1: 'My Project' (spaced title target)
+    // - ID=2: 'ActiveSrc' linking to [[My Project]] and [[Future Target]] with old MODIFY_TIME
+    // - ID=3: 'TrashedSrc' (TRASHED=1) linking to [[My Project]]
+    // - ID=4: 'LockedSrc' (STATEICON = 0x80 | 11 = 139) linking to [[My Project]]
+    // - ID=5: 'UndecodableStyleSrc' linking to [[My Project]] with unrecognized STYLEDATA blob
+    // - ID=6: 'OtherNote' (plain note with no links)
+    const char* seedSql =
+        "INSERT INTO PATHS (ID, NAME, PARENT_ID, TYPE, NODE_ORDER, STATEICON, NOTE_ID, TRASHED) VALUES "
+        "(1, 'My Project', -2, 0, 0, 0, 201, 0),"
+        "(2, 'ActiveSrc', -2, 0, 1, 0, 202, 0),"
+        "(3, 'TrashedSrc', -3, 0, 0, 0, 203, 1),"
+        "(4, 'LockedSrc', -2, 0, 2, 139, 204, 0),"
+        "(5, 'UndecodableStyleSrc', -2, 0, 3, 0, 205, 0),"
+        "(6, 'OtherNote', -2, 0, 4, 0, 206, 0);"
+        "INSERT INTO NOTES (ID, PATH_ID, CONTENT, MODIFY_TIME) VALUES "
+        "(201, 1, 'Project body', '2020-01-01 00:00:00'),"
+        "(202, 2, 'See [[My Project]] and [[Future Target]]', '2020-01-01 00:00:00'),"
+        "(203, 3, 'Trashed ref [[My Project]]', '2020-01-01 00:00:00'),"
+        "(204, 4, 'Locked ref [[My Project]]', '2020-01-01 00:00:00'),"
+        "(205, 5, 'Styled ref [[My Project]]', '2020-01-01 00:00:00'),"
+        "(206, 6, 'No links here', '2020-01-01 00:00:00');";
+    EXPECT_EQ(sqlite3_exec(db, seedSql, nullptr, nullptr, nullptr), SQLITE_OK);
+
+    // Attach an unrecognized/undecodable STYLEDATA blob to note 205 (e.g. magic -99)
+    const std::vector<unsigned char> unknownBlob = { 0x9D, 0xFF, 0xFF, 0xFF, 0x01, 0x02, 0x03, 0x04 };
+    {
+        sqlite3_stmt* stmt = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(db, "UPDATE NOTES SET STYLEDATA = ? WHERE ID = 205;", -1, &stmt, nullptr), SQLITE_OK);
+        sqlite3_bind_blob(stmt, 1, unknownBlob.data(), static_cast<int>(unknownBlob.size()), SQLITE_TRANSIENT);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_DONE);
+        sqlite3_finalize(stmt);
+    }
+
+    // Backfill using streaming filtered query
+    EXPECT_TRUE(NoteLinkDb::EnsureNoteLinksSchemaAndBackfill(db));
+
+    // 1. Delete target 'My Project' (ID=1): ON DELETE SET NULL must preserve ActiveSrc's NOTE_LINKS row
+    EXPECT_EQ(sqlite3_exec(db, "DELETE FROM PATHS WHERE ID = 1;", nullptr, nullptr, nullptr), SQLITE_OK);
+    {
+        sqlite3_stmt* stmt = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(
+            db,
+            "SELECT TARGET_PATH_ID, TARGET_TITLE FROM NOTE_LINKS WHERE SOURCE_PATH_ID = 2 AND TARGET_TITLE = 'My Project';",
+            -1, &stmt, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+        EXPECT_EQ(sqlite3_column_type(stmt, 0), SQLITE_NULL);
+        EXPECT_EQ(std::string(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1))), "My Project");
+        sqlite3_finalize(stmt);
+    }
+
+    // 2. Recreate target 'My Project' with a new ID (ID=10) without re-saving ActiveSrc
+    const char* recreateSql =
+        "INSERT INTO PATHS (ID, NAME, PARENT_ID, TYPE, NODE_ORDER, STATEICON, NOTE_ID, TRASHED) VALUES "
+        "(10, 'My Project', -2, 0, 5, 0, 210, 0);"
+        "INSERT INTO NOTES (ID, PATH_ID, CONTENT) VALUES (210, 10, 'Recreated body');";
+    EXPECT_EQ(sqlite3_exec(db, recreateSql, nullptr, nullptr, nullptr), SQLITE_OK);
+
+    // Backlinks must be restored immediately even before RefreshTargetPathIdsForTitleInTxn
+    auto restoredBacklinks = NoteLinkDb::QueryBacklinksForNote(db, 10, "My Project");
+    EXPECT_EQ(restoredBacklinks.size(), 3u); // ActiveSrc(2), LockedSrc(4), UndecodableStyleSrc(5); TrashedSrc(3) excluded
+
+    // RefreshTargetPathIdsForTitleInTxn re-binds NULL TARGET_PATH_ID to 10
+    EXPECT_EQ(sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr), SQLITE_OK);
+    EXPECT_TRUE(NoteLinkDb::RefreshTargetPathIdsForTitleInTxn(db, "My Project"));
+    EXPECT_EQ(sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr), SQLITE_OK);
+    {
+        sqlite3_stmt* stmt = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(
+            db,
+            "SELECT TARGET_PATH_ID FROM NOTE_LINKS WHERE SOURCE_PATH_ID = 2 AND TARGET_TITLE = 'My Project';",
+            -1, &stmt, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+        EXPECT_EQ(sqlite3_column_int(stmt, 0), 10);
+        sqlite3_finalize(stmt);
+    }
+
+    // 3. Rename 'My Project' (ID=10) -> 'Future Target' (which ActiveSrc also had a NULL link to!)
+    //    Wait: first rename 'OtherNote' (ID=6) -> 'Future Target' to test refreshing previously NULL TARGET_PATH_ID
+    EXPECT_EQ(sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr), SQLITE_OK);
+    EXPECT_EQ(sqlite3_exec(db, "UPDATE PATHS SET NAME = 'Future Target' WHERE ID = 6;", nullptr, nullptr, nullptr), SQLITE_OK);
+    EXPECT_TRUE(NoteLinkDb::SyncLinksOnNoteRenameInTxn(db, 6, "OtherNote", "Future Target"));
+    EXPECT_EQ(sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr), SQLITE_OK);
+    {
+        sqlite3_stmt* stmt = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(
+            db,
+            "SELECT TARGET_PATH_ID FROM NOTE_LINKS WHERE SOURCE_PATH_ID = 2 AND TARGET_TITLE = 'Future Target';",
+            -1, &stmt, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+        EXPECT_EQ(sqlite3_column_int(stmt, 0), 6);
+        sqlite3_finalize(stmt);
+    }
+
+    // 4. Rename 'My Project' (ID=10) -> 'My Spaced Project'
+    EXPECT_EQ(sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr), SQLITE_OK);
+    EXPECT_EQ(sqlite3_exec(db, "UPDATE PATHS SET NAME = 'My Spaced Project' WHERE ID = 10;", nullptr, nullptr, nullptr), SQLITE_OK);
+    std::vector<int> modifiedPaths;
+    EXPECT_TRUE(NoteLinkDb::SyncLinksOnNoteRenameInTxn(db, 10, "My Project", "My Spaced Project", &modifiedPaths));
+    EXPECT_EQ(sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr), SQLITE_OK);
+
+    // ActiveSrc (2) and UndecodableStyleSrc (5) were rewritten; TrashedSrc (3) and LockedSrc (4) were skipped
+    EXPECT_EQ(modifiedPaths.size(), 2u);
+
+    // Verify ActiveSrc content AND MODIFY_TIME updated
+    {
+        sqlite3_stmt* stmt = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(db, "SELECT CONTENT, MODIFY_TIME FROM NOTES WHERE ID = 202;", -1, &stmt, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+        EXPECT_EQ(std::string(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0))),
+                  "See [[My Spaced Project]] and [[Future Target]]");
+        std::string modTime(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1)));
+        EXPECT_TRUE(modTime != "2020-01-01 00:00:00");
+        sqlite3_finalize(stmt);
+    }
+
+    // Verify TrashedSrc (203) was NOT rewritten
+    {
+        sqlite3_stmt* stmt = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(db, "SELECT CONTENT, MODIFY_TIME FROM NOTES WHERE ID = 203;", -1, &stmt, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+        EXPECT_EQ(std::string(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0))),
+                  "Trashed ref [[My Project]]");
+        EXPECT_EQ(std::string(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1))),
+                  "2020-01-01 00:00:00");
+        sqlite3_finalize(stmt);
+    }
+
+    // Verify LockedSrc (204) was NOT rewritten
+    {
+        sqlite3_stmt* stmt = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(db, "SELECT CONTENT, MODIFY_TIME FROM NOTES WHERE ID = 204;", -1, &stmt, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+        EXPECT_EQ(std::string(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0))),
+                  "Locked ref [[My Project]]");
+        EXPECT_EQ(std::string(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1))),
+                  "2020-01-01 00:00:00");
+        sqlite3_finalize(stmt);
+    }
+
+    // Verify UndecodableStyleSrc (205) content was rewritten AND its unrecognized STYLEDATA was preserved (not wiped to NULL)
+    {
+        sqlite3_stmt* stmt = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(db, "SELECT CONTENT, STYLEDATA FROM NOTES WHERE ID = 205;", -1, &stmt, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+        EXPECT_EQ(std::string(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0))),
+                  "Styled ref [[My Spaced Project]]");
+        const auto* blobPtr = static_cast<const unsigned char*>(sqlite3_column_blob(stmt, 1));
+        int blobLen = sqlite3_column_bytes(stmt, 1);
+        EXPECT_TRUE(blobPtr != nullptr);
+        EXPECT_EQ(static_cast<size_t>(blobLen), unknownBlob.size());
+        std::vector<unsigned char> actualBlob(blobPtr, blobPtr + blobLen);
+        EXPECT_EQ(actualBlob, unknownBlob);
+        sqlite3_finalize(stmt);
+    }
 
     sqlite3_close(db);
 }
@@ -376,6 +560,7 @@ int main() {
     TestSnippetExtraction();
 #ifdef NOTE_LINK_TESTS_WITH_SQLITE
     TestSqliteLinkGraphBackfillBacklinksAndRename();
+    TestDeleteRecreateTargetAndRenameSafety();
 #endif
 
     if (g_failures > 0) {

@@ -104,6 +104,8 @@ public:
     void ChangeEditorFont(const wxFont& rawFont);
     void UpdateLineNumberMarginWidth(bool force = false);
     void ApplyTheme(bool isDark);
+    void HideWikiLinkPopup();
+    bool ApplyWikiLinkRenameInPlace(const wxString& oldTitle, const wxString& newTitle);
 
     void SetPreviewPicLength(int length) { m_imagePreview->m_maxsize = length; }
     enum STYLE_TYPE {
@@ -140,6 +142,7 @@ private:
     // 悬停预览窗口实例
     ImagePreviewPopup* m_imagePreview = nullptr;
     WikiLinkPopup* m_wikiLinkPopup = nullptr;
+    bool m_wikiLinkUpdatePending = false;
 
     // 跟踪上一个悬停的位置，避免重复处理
     int m_lastHoverPos = -1;
@@ -203,7 +206,7 @@ private:
     void UpdateMatchesIndicator();
     void ShowImagePreview(int x, int y, wxString& url);
     void UpdateWikiLinkPopup(bool forceRefreshEntries = false);
-    void HideWikiLinkPopup();
+    void ScheduleWikiLinkPopupUpdate();
     void AcceptWikiLinkSelection(const wxString& noteTitle);
     //所有的可视范围内更新indicator都在同样的事件处理函数中调用。
     void UpdateRegionIndicators();
