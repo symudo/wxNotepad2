@@ -61,11 +61,25 @@ class GlobalSearchDialog : public wxDialog {
 public:
     GlobalSearchDialog(wxWindow* parent, const wxString& initialText = wxEmptyString)
         : wxDialog(parent, wxID_ANY, L"全局查找", wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE) {
+        const bool isDark = GetMyAppInstance()->GetDarkMode();
         wxBoxSizer* mainSizer = new wxBoxSizer(wxVERTICAL);
         mainSizer->Add(new wxStaticText(this, wxID_ANY, L"查找所有笔记（同时搜索标题与正文）："), 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
 
-        m_searchCtrl = new wxTextCtrl(this, wxID_ANY, initialText, wxDefaultPosition, wxSize(FromDIP(360), -1), wxTE_PROCESS_ENTER);
-        mainSizer->Add(m_searchCtrl, 0, wxEXPAND | wxALL, FromDIP(12));
+        m_searchCtrl = new wxTextCtrl(this, wxID_ANY, initialText, wxDefaultPosition, wxSize(FromDIP(400), -1), wxTE_PROCESS_ENTER);
+        mainSizer->Add(m_searchCtrl, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+
+        wxStaticText* hintLabel = new wxStaticText(
+            this,
+            wxID_ANY,
+            L"筛选语法：tag:标签  -tag:排除  folder:文件夹  title:标题\n"
+            L"created:YYYY-MM-DD  updated:>=YYYY-MM-DD  -排除词  \"短语\""
+        );
+        wxFont hintFont = hintLabel->GetFont();
+        if (hintFont.IsOk() && hintFont.GetPointSize() > 8) {
+            hintFont.SetPointSize(hintFont.GetPointSize() - 1);
+            hintLabel->SetFont(hintFont);
+        }
+        mainSizer->Add(hintLabel, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, FromDIP(12));
 
         wxBoxSizer* btnSizer = new wxBoxSizer(wxHORIZONTAL);
         btnSizer->AddStretchSpacer();
@@ -77,7 +91,8 @@ public:
         mainSizer->Add(btnSizer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
 
         SetSizerAndFit(mainSizer);
-        ApplyDialogTheme(this, GetMyAppInstance()->GetDarkMode());
+        ApplyDialogTheme(this, isDark);
+        hintLabel->SetForegroundColour(isDark ? ThemeColours::DarkTextSecondary : ThemeColours::LightTextSecondary);
         CenterOnParent();
 
         m_searchCtrl->SetFocus();
