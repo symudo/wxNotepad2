@@ -13,7 +13,11 @@
 #include <picojson/picojson.h>
 #include "MongooseServer.h"
 #include "FindMatchCache.h"
+#include "HttpAppendGuard.h"
+#include "SqliteTransactionGuard.h"
+#include "ThemeHelper.h"
 #include "resource.h"
+#include <cwchar>
 
 class FindReplaceBar : public wxPanel {
 public:
@@ -26,7 +30,9 @@ public:
         m_findLabel = new wxStaticText(this, wxID_ANY, L"查找:");
         m_findCtrl = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(80), -1), wxTE_PROCESS_ENTER);
         m_prevBtn = new wxButton(this, wxID_ANY, L"上一个", wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+        m_prevBtn->SetToolTip(L"上一个匹配 (Shift+F3)");
         m_nextBtn = new wxButton(this, wxID_ANY, L"下一个", wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+        m_nextBtn->SetToolTip(L"下一个匹配 (F3)");
         m_closeBtn = new wxButton(this, wxID_ANY, L"✕", wxDefaultPosition, wxSize(FromDIP(26), -1), wxBU_EXACTFIT);
         m_closeBtn->SetToolTip(L"关闭查找栏 (Esc)");
 
@@ -82,6 +88,7 @@ public:
         m_closeBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { CloseBar(); });
 
         Bind(wxEVT_CHAR_HOOK, &FindReplaceBar::OnCharHook, this);
+        SyncReadOnlyState();
     }
 
     ~FindReplaceBar() override {
@@ -91,6 +98,44 @@ public:
     void InvalidateCache() {
         m_findDebounceTimer.Stop();
         m_matchCache.Invalidate();
+    }
+
+    void SyncReadOnlyState() {
+        const bool isReadOnly = m_stc && m_stc->GetReadOnly();
+        const bool canReplace = !isReadOnly;
+        auto applyReadOnlyControl = [canReplace, isReadOnly](wxWindow* ctrl) {
+            if (!ctrl) return;
+            ctrl->Enable(canReplace);
+            if (isReadOnly) {
+                ctrl->SetToolTip(L"当前笔记为只读模式，无法替换");
+            } else {
+                ctrl->UnsetToolTip();
+            }
+        };
+        applyReadOnlyControl(m_replaceCtrl);
+        applyReadOnlyControl(m_replaceBtn);
+        applyReadOnlyControl(m_replaceAllBtn);
+        if (m_replaceLabel) {
+            if (isReadOnly) {
+                m_replaceLabel->SetToolTip(L"当前笔记为只读模式，无法替换");
+            } else {
+                m_replaceLabel->UnsetToolTip();
+            }
+        }
+        if (isReadOnly && IsShown() && m_replaceCtrl && wxWindow::FindFocus() == m_replaceCtrl && m_findCtrl) {
+            m_findCtrl->SetFocus();
+        }
+    }
+
+    void OnDocumentChanged() {
+        InvalidateCache();
+        SyncReadOnlyState();
+        if (!m_statusLabel) return;
+        if (IsShown() && m_findCtrl && !m_findCtrl->GetValue().IsEmpty()) {
+            UpdateMatchCount();
+        } else {
+            m_statusLabel->SetLabel(wxEmptyString);
+        }
     }
 
     void Open(const wxString& initialText) {
@@ -104,6 +149,7 @@ public:
         if (!initialText.IsEmpty() && initialText.Find('\n') == wxNOT_FOUND && initialText.Find('\r') == wxNOT_FOUND) {
             m_findCtrl->ChangeValue(initialText);
         }
+        SyncReadOnlyState();
         m_findCtrl->SetFocus();
         m_findCtrl->SelectAll();
         UpdateMatchCount();
@@ -166,6 +212,37 @@ public:
         Refresh();
     }
 
+    void FindNext(bool forward) {
+        const bool hadPendingDebounce = m_findDebounceTimer.IsRunning();
+        m_findDebounceTimer.Stop();
+        if (!m_stc) return;
+        wxString findText = m_findCtrl->GetValue();
+        if (findText.IsEmpty()) {
+            m_matchCache.Invalidate();
+            m_statusLabel->SetLabel(wxEmptyString);
+            return;
+        }
+        const int flags = GetSearchFlags();
+        if (!EnsureMatchCache(findText, flags)) return;
+        const long docLen = m_stc->GetLength();
+        const long startPos = forward
+            ? (hadPendingDebounce ? m_stc->GetSelectionStart() : m_stc->GetSelectionEnd())
+            : m_stc->GetSelectionStart();
+        const long foundPos = m_matchCache.FindNextOffset(
+            startPos,
+            forward,
+            docLen,
+            [this](long minPos, long maxPos, const wxString& text, int searchFlags) {
+                return m_stc->FindText(minPos, maxPos, text, searchFlags);
+            });
+
+        if (foundPos != -1) {
+            m_stc->SetSelection(foundPos, foundPos + m_matchCache.queryByteLen);
+            m_stc->EnsureCaretVisible();
+        }
+        UpdateMatchCount();
+    }
+
 private:
     int GetSearchFlags() const {
         int flags = 0;
@@ -179,6 +256,13 @@ private:
         if (key == WXK_ESCAPE) {
             CloseBar();
             return;
+        }
+        if (key == WXK_F3 && IsShown()) {
+            const int mods = event.GetModifiers();
+            if (mods == wxMOD_NONE || mods == wxMOD_SHIFT) {
+                FindNext(mods != wxMOD_SHIFT);
+                return;
+            }
         }
         if (key == WXK_RETURN || key == WXK_NUMPAD_ENTER) {
             wxWindow* focused = wxWindow::FindFocus();
@@ -264,37 +348,6 @@ private:
         const long selStart = m_stc->GetSelectionStart();
         const long selEnd = m_stc->GetSelectionEnd();
         m_statusLabel->SetLabel(m_matchCache.FormatStatusLabel(selStart, selEnd));
-    }
-
-    void FindNext(bool forward) {
-        const bool hadPendingDebounce = m_findDebounceTimer.IsRunning();
-        m_findDebounceTimer.Stop();
-        if (!m_stc) return;
-        wxString findText = m_findCtrl->GetValue();
-        if (findText.IsEmpty()) {
-            m_matchCache.Invalidate();
-            m_statusLabel->SetLabel(wxEmptyString);
-            return;
-        }
-        const int flags = GetSearchFlags();
-        if (!EnsureMatchCache(findText, flags)) return;
-        const long docLen = m_stc->GetLength();
-        const long startPos = forward
-            ? (hadPendingDebounce ? m_stc->GetSelectionStart() : m_stc->GetSelectionEnd())
-            : m_stc->GetSelectionStart();
-        const long foundPos = m_matchCache.FindNextOffset(
-            startPos,
-            forward,
-            docLen,
-            [this](long minPos, long maxPos, const wxString& text, int searchFlags) {
-                return m_stc->FindText(minPos, maxPos, text, searchFlags);
-            });
-
-        if (foundPos != -1) {
-            m_stc->SetSelection(foundPos, foundPos + m_matchCache.queryByteLen);
-            m_stc->EnsureCaretVisible();
-        }
-        UpdateMatchCount();
     }
 
     void ReplaceCurrent() {
@@ -432,6 +485,7 @@ void MainFrame::CreatMenuBar() {
     // fileMenu->Append(MENU_PROPERTIES, L"属性\tAlt-Enter");
     fileMenu->AppendSeparator();
     fileMenu->Append(MENU_MOVE_TO_RECYCLE_BIN, L"移动到回收站(&D)");
+    fileMenu->Append(MENU_RESTORE_FROM_TRASH, L"从回收站还原(&U)", L"将回收站中的选中项还原到根目录");
     fileMenu->Append(MENU_EXPORT_ITEM, L"导出(&E)...", L"导出当前文件夹或笔记");
     fileMenu->Append(MENU_IMPORT_FOLDER, L"导入文件夹(&I)...");
     fileMenu->Append(MENU_IMPORT_NOTE, L"导入笔记(&M)...");
@@ -444,6 +498,7 @@ void MainFrame::CreatMenuBar() {
     editMenu->Append(MENU_UNDO, L"撤销(&U)\tCtrl-Z");
     editMenu->Append(MENU_REDO, L"恢复(&R)\tCtrl-Y");
     editMenu->Append(MENU_RESTORE, L"还原初始内容(&A)", L"还原当前笔记的初始内容");
+    editMenu->Append(MENU_NOTE_HISTORY, L"历史版本(&H)...", L"查看、预览并恢复当前笔记的历史版本");
     editMenu->AppendSeparator();
     editMenu->Append(MENU_SELECTALL, L"全选(&S)\tCtrl-A");
     editMenu->Append(MENU_CUT, L"剪切(&T)\tCtrl-X");
@@ -757,6 +812,13 @@ bool MainFrame::MSWHandleMessage(WXLRESULT* result, WXUINT message, WXWPARAM wPa
         }
     }
 
+    if (message == WM_SETTINGCHANGE && lParam != 0) {
+        const wchar_t* settingName = reinterpret_cast<const wchar_t*>(lParam);
+        if (wcscmp(settingName, L"ImmersiveColorSet") == 0) {
+            SyncSystemThemeIfNeeded();
+        }
+    }
+
     return wxFrame::MSWHandleMessage(result, message, wParam, lParam);
 }
 
@@ -833,6 +895,12 @@ MainFrame::MainFrame(const wxString& title) : wxFrame(NULL, wxID_ANY, title) {
     m_recentMaxCount = config->ReadLong("Tree/RecentMaxCount", 10);
     if (m_recentMaxCount < 5)m_recentMaxCount = 5;
     m_autoSaveDelayMs = NormalizeAutoSaveDelayMs(config->ReadLong("Scintilla/AutoSaveDelayMs", 1000));
+    m_revisionConfig.snapshotIntervalMinutes = NoteRevision::NormalizeRevisionIntervalMinutes(
+        config->ReadLong("History/SnapshotIntervalMinutes", NoteRevision::kDefaultSnapshotIntervalMinutes));
+    m_revisionConfig.maxRevisionsPerNote = NoteRevision::NormalizeRevisionMaxCount(
+        config->ReadLong("History/MaxRevisionsPerNote", NoteRevision::kDefaultMaxRevisionsPerNote));
+    m_revisionConfig.retentionDays = NoteRevision::NormalizeRevisionRetentionDays(
+        config->ReadLong("History/RetentionDays", NoteRevision::kDefaultRetentionDays));
     for (int i = 0; i < 9; ++i) {
         m_quickSwitchMenuIds[i] = config->ReadLong("Shortcuts/Shortcut" + std::to_string(i + 1), 0);
     }
@@ -923,10 +991,20 @@ void MainFrame::InitUI() {
     // 右侧：Simplebook
     m_simplebook = new wxSimplebook(m_splitter, ID_Notebook);
     m_editorPage = new wxPanel(m_simplebook, wxID_ANY);
+    m_trashBanner = new wxPanel(m_editorPage, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_SIMPLE);
+    m_trashBannerLabel = new wxStaticText(m_trashBanner, wxID_ANY, L"此笔记位于回收站中（只读），还原后即可编辑。");
+    m_trashRestoreBtn = new wxButton(m_trashBanner, wxID_ANY, L"还原笔记", wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
+    wxBoxSizer* trashBannerSizer = new wxBoxSizer(wxHORIZONTAL);
+    trashBannerSizer->Add(m_trashBannerLabel, 1, wxALIGN_CENTER_VERTICAL | wxLEFT | wxTOP | wxBOTTOM, FromDIP(6));
+    trashBannerSizer->Add(m_trashRestoreBtn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, FromDIP(4));
+    m_trashBanner->SetSizer(trashBannerSizer);
+    m_trashBanner->Hide();
+
     m_scintilla = new MySTC(m_editorPage, this, ID_Scintilla);
     m_findBar = new FindReplaceBar(m_editorPage, m_scintilla);
     m_findBar->Hide();
     wxBoxSizer* editorSizer = new wxBoxSizer(wxVERTICAL);
+    editorSizer->Add(m_trashBanner, 0, wxEXPAND);
     editorSizer->Add(m_findBar, 0, wxEXPAND);
     editorSizer->Add(m_scintilla, 1, wxEXPAND);
     m_editorPage->SetSizer(editorSizer);
@@ -961,7 +1039,7 @@ void MainFrame::InitUI() {
 
 void MainFrame::InitBind() {
     //控件事件
-    Bind(EVT_SHOW_NODE_CONTENT, &MainFrame::OnShowNoteContent, this);
+    Bind(EVT_SHOW_NOTE_CONTENT, &MainFrame::OnShowNoteContent, this);
     Bind(EVT_CARD_LEFT_DCLICK, &MyTreeCtrl::OnMyCardViewPanelDClick, m_tree);
     m_tree->InitBind();
     Bind(wxEVT_SYS_COLOUR_CHANGED, &MainFrame::OnSysColorChange2, this);
@@ -997,6 +1075,14 @@ void MainFrame::InitBind() {
     Bind(wxEVT_MENU, &MyTreeCtrl::OnImportNote, m_tree, MENU_IMPORT_NOTE);
     //Bind(wxEVT_MENU, &MyTreeCtrl::OnProperties, this, MENU_PROPERTIES);
     Bind(wxEVT_MENU, &MyTreeCtrl::OnRemoveToTrash, m_tree, MENU_MOVE_TO_RECYCLE_BIN);
+    Bind(wxEVT_MENU, &MyTreeCtrl::OnRestoreFromTrash, m_tree, MENU_RESTORE_FROM_TRASH);
+    if (m_trashRestoreBtn) {
+        m_trashRestoreBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& evt) {
+            if (m_tree) {
+                m_tree->OnRestoreFromTrash(evt);
+            }
+        });
+    }
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {OnRestart(); }, ID_Restart);
     Bind(wxEVT_MENU, &MainFrame::OnQuit, this, ID_Quit);
 
@@ -1004,6 +1090,7 @@ void MainFrame::InitBind() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {if (!m_scintilla->CanUndo()) return; m_scintilla->Undo(); }, MENU_UNDO);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {if (!m_scintilla->CanRedo()) return; m_scintilla->Redo(); }, MENU_REDO);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_tree->RestoreNoteContent(); }, MENU_RESTORE);
+    Bind(wxEVT_MENU, &MainFrame::OnNoteHistory, this, MENU_NOTE_HISTORY);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->SelectAll(); }, MENU_SELECTALL);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {if (!m_scintilla->CanCut()) { m_scintilla->LineCut(); return; } m_scintilla->Cut(); }, MENU_CUT);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->CopyAllowLine(); }, MENU_COPY);
@@ -1099,8 +1186,19 @@ void MainFrame::InitBind() {
     Bind(wxEVT_THREAD, &MainFrame::OnHttpRequest, this, EVT_HTTP_REQUEST);
 }
 
+void MainFrame::UpdateTrashBanner(bool show) {
+    if (!m_trashBanner) return;
+    if (m_trashBanner->IsShown() != show) {
+        m_trashBanner->Show(show);
+        if (m_editorPage) {
+            m_editorPage->Layout();
+        }
+    }
+}
+
 void MainFrame::switchToCardViewPanel() {
     ResetAutoSaveSession();
+    UpdateTrashBanner(false);
     if (m_findBar) {
         m_findBar->InvalidateCache();
         if (m_findBar->IsShown()) {
@@ -1125,7 +1223,7 @@ bool MainFrame::PersistStateBeforeExit(bool closeDialogs) {
     if (m_tree) {
         m_tree->CommitPendingLabelEdit();
     }
-    FlushAutoSave();
+    FlushAutoSave(true);
     ResetAutoSaveSession();
     // 快照遍历并按模态/非模态区分关闭所有对话框，避免活链表迭代器失效与非模态 EndModal 断言
     bool hadModalDialog = false;
@@ -1231,7 +1329,7 @@ void MainFrame::OnRestart() {
     }
 }
 
-bool MainFrame::SaveNoteContent(int noteID) {
+bool MainFrame::SaveNoteContent(int noteID, bool forceRevision) {
     if (!m_scintilla || noteID == -1) {
         return false;
     }
@@ -1250,41 +1348,56 @@ bool MainFrame::SaveNoteContent(int noteID) {
     sqlite3_stmt* stmt = nullptr;
     bool success = false;
 
-    auto bindStyleBlob = [this](sqlite3_stmt* targetStmt, int paramIndex) {
-        std::vector<uint32_t> styleData;
-        m_scintilla->GetStyleData(styleData);
-        INT32 elementCount = static_cast<INT32>(styleData.size());
-        if (elementCount == 0) {
+    std::vector<uint32_t> styleData;
+    m_scintilla->GetStyleData(styleData);
+    const std::vector<unsigned char> styleBuffer = EncodeStyleBlob(styleData);
+
+    auto bindStyleBlob = [&styleBuffer](sqlite3_stmt* targetStmt, int paramIndex) {
+        if (styleBuffer.empty()) {
             sqlite3_bind_null(targetStmt, paramIndex);
             return;
         }
-        // V2 格式：[INT32 magic=-2][INT32 elementCount][uint32_t * elementCount]
-        const INT32 magic = STYLE_BLOB_V2_MAGIC;
-        size_t totalBytes = sizeof(INT32) * 2 + styleData.size() * sizeof(uint32_t);
-        std::vector<unsigned char> buffer(totalBytes);
-        memcpy(buffer.data(), &magic, sizeof(INT32));
-        memcpy(buffer.data() + sizeof(INT32), &elementCount, sizeof(INT32));
-        memcpy(buffer.data() + sizeof(INT32) * 2, styleData.data(), styleData.size() * sizeof(uint32_t));
-        sqlite3_bind_blob(targetStmt, paramIndex, buffer.data(), static_cast<int>(totalBytes), SQLITE_TRANSIENT);
+        sqlite3_bind_blob(targetStmt, paramIndex, styleBuffer.data(), static_cast<int>(styleBuffer.size()), SQLITE_TRANSIENT);
     };
 
-    if (sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr) != SQLITE_OK) {
-        _wxLogError("SQL begin transaction failed: %s", sqlite3_errmsg(db));
+    SqliteTransactionGuard tx(db);
+    if (!tx.IsActive()) {
+        _wxLogError("SQL begin transaction failed: %s", tx.LastErrorMessage().c_str());
         return false;
     }
 
     // 检查内容是否被修改
     if (contentModified) {
+        wxString currentContent = m_scintilla->GetValue();
+        wxScopedCharBuffer utf8Buf = currentContent.ToUTF8();
+        const std::string newContentUtf8(
+            utf8Buf.data() ? utf8Buf.data() : "",
+            utf8Buf.data() ? utf8Buf.length() : 0);
+
+        // 在覆盖 NOTES 前按节流策略（或切换/退出强制）记录历史快照
+        bool revOk = true;
+        NoteRevision::MaybeCaptureRevisionInTx(
+            db,
+            noteID,
+            newContentUtf8,
+            styleBuffer,
+            forceRevision,
+            m_revisionConfig,
+            {},
+            &revOk);
+        if (!revOk) {
+            _wxLogError("SQL capture revision failed: %s", sqlite3_errmsg(db));
+            return false;
+        }
+
         // 内容有改动，更新CONTENT、MODIFY_TIME和ACCESS_TIME
         const char* sql_update = "UPDATE NOTES SET CONTENT = ?, STYLEDATA = ?, MODIFY_TIME = CURRENT_TIMESTAMP, ACCESS_TIME = CURRENT_TIMESTAMP WHERE ID = ?;";
         if (sqlite3_prepare_v2(db, sql_update, -1, &stmt, nullptr) != SQLITE_OK) {
             _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
             return false;
         }
 
-        wxString currentContent = m_scintilla->GetValue();
-        sqlite3_bind_text(stmt, 1, currentContent.utf8_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 1, newContentUtf8.data(), static_cast<int>(newContentUtf8.size()), SQLITE_TRANSIENT);
         bindStyleBlob(stmt, 2);
         sqlite3_bind_int(stmt, 3, noteID);
 
@@ -1297,7 +1410,6 @@ bool MainFrame::SaveNoteContent(int noteID) {
         const char* sql_update = "UPDATE NOTES SET STYLEDATA = ?, MODIFY_TIME = CURRENT_TIMESTAMP, ACCESS_TIME = CURRENT_TIMESTAMP WHERE ID = ?;";
         if (sqlite3_prepare_v2(db, sql_update, -1, &stmt, nullptr) != SQLITE_OK) {
             _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
             return false;
         }
 
@@ -1312,13 +1424,11 @@ bool MainFrame::SaveNoteContent(int noteID) {
     }
 
     if (!success) {
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
         return false;
     }
 
-    if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK) {
-        _wxLogError("SQL commit failed: %s", sqlite3_errmsg(db));
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+    if (!tx.Commit()) {
+        _wxLogError("SQL commit failed: %s", tx.LastErrorMessage().c_str());
         return false;
     }
 
@@ -1365,19 +1475,19 @@ void MainFrame::ResetAutoSaveSession() {
     m_currentNoteID = -1;
 }
 
-bool MainFrame::SaveCurrentNoteIfModified() {
+bool MainFrame::SaveCurrentNoteIfModified(bool forceRevision) {
     if (m_currentNoteID == -1 || !m_scintilla || m_scintilla->GetReadOnly()) {
         return false;
     }
     if (!m_scintilla->GetModify() && !m_scintilla->m_styleModified) {
         return false;
     }
-    return SaveNoteContent(m_currentNoteID);
+    return SaveNoteContent(m_currentNoteID, forceRevision);
 }
 
-void MainFrame::FlushAutoSave() {
+void MainFrame::FlushAutoSave(bool forceRevision) {
     m_autoSaveTimer.Stop();
-    SaveCurrentNoteIfModified();
+    SaveCurrentNoteIfModified(forceRevision);
 }
 
 void MainFrame::OnAutoSaveTimer(wxTimerEvent& WXUNUSED(event)) {
@@ -1411,7 +1521,7 @@ void MainFrame::OnUpdateEditorMenu(wxUpdateUIEvent& event) {
     }
     int id = event.GetId();
     if (m_scintilla->GetReadOnly()) {
-        bool allowedInReadOnly = (id == MENU_SELECTALL || id == MENU_COPY || id == MENU_COPY_ALL ||
+        bool allowedInReadOnly = (id == MENU_NOTE_HISTORY || id == MENU_SELECTALL || id == MENU_COPY || id == MENU_COPY_ALL ||
                                   id == MENU_COPY_AS_TXT || id == MENU_COPY_AS_MD || id == MENU_SEARCH_REPLACE ||
                                   id == MENU_AUTO_LINEBREAK || id == MENU_SHOW_MATCHES_INDICATOR ||
                                   id == MENU_SHOW_SYMBOL || id == MENU_SHOW_WHITESPACE || id == MENU_SHOW_EOL);
@@ -1480,6 +1590,8 @@ void MainFrame::OnUpdateItemMenu(wxUpdateUIEvent& event) {
         event.Enable(type == MyTreeCtrl::FolderItemID || type == MyTreeCtrl::TagItemID || type == MyTreeCtrl::WebCollectionItemID);
     } else if (id == MENU_EXPORT_ITEM) {
         event.Enable(type == MyTreeCtrl::FolderItemID || type == MyTreeCtrl::FolderRootID || type == MyTreeCtrl::WebCollectionRootID || type == MyTreeCtrl::WebCollectionItemID);
+    } else if (id == MENU_RESTORE_FROM_TRASH) {
+        event.Enable(type == MyTreeCtrl::TrashItemID);
     } else {
         event.Enable(type == MyTreeCtrl::FolderItemID || type == MyTreeCtrl::WebCollectionItemID);
     }
@@ -1529,6 +1641,12 @@ void MainFrame::OnToolbarStyleButtonClicked(wxCommandEvent& event) {
     m_stylePopup->Popup();
 }
 
+void MainFrame::SyncFindBarReadOnlyState() {
+    if (m_findBar) {
+        m_findBar->SyncReadOnlyState();
+    }
+}
+
 void MainFrame::OnSearchAndReplace(wxCommandEvent& event) {
     if (!m_scintilla || !m_findBar || m_simplebook->GetSelection() != ID_ScintillaPage) return;
     wxString selectedText = m_scintilla->GetSelectedText();
@@ -1576,11 +1694,30 @@ void MainFrame::OnFuzzyQuickSwitch(wxCommandEvent&) {
     }
 }
 
+static bool IsWindowOrDescendant(wxWindow* win, const wxWindow* ancestor) {
+    if (!win || !ancestor) return false;
+    for (wxWindow* cur = win; cur != nullptr; cur = cur->GetParent()) {
+        if (cur == ancestor) return true;
+    }
+    return false;
+}
+
 void MainFrame::OnCharHook(wxKeyEvent& event) {
     int key = event.GetKeyCode();
     if (key == WXK_ESCAPE && m_findBar && m_findBar->IsShown()) {
         m_findBar->CloseBar();
         return;
+    }
+    if (key == WXK_F3 && m_findBar && m_findBar->IsShown() &&
+        m_simplebook && m_simplebook->GetSelection() == ID_ScintillaPage) {
+        const int mods = event.GetModifiers();
+        if (mods == wxMOD_NONE || mods == wxMOD_SHIFT) {
+            wxWindow* focused = wxWindow::FindFocus();
+            if (IsWindowOrDescendant(focused, m_findBar) || IsWindowOrDescendant(focused, m_scintilla)) {
+                m_findBar->FindNext(mods != wxMOD_SHIFT);
+                return;
+            }
+        }
     }
     event.Skip();
 }
@@ -1622,7 +1759,22 @@ void MainFrame::OnOutlineSelect(wxCommandEvent& event) {
     m_scintilla->SetFocus();
 }
 
+void MainFrame::SyncSystemThemeIfNeeded() {
+    if (m_exiting || IsBeingDeleted()) {
+        return;
+    }
+    auto* app = GetMyAppInstance();
+    if (!app) {
+        return;
+    }
+    const bool sysDark = IsWindowsSystemDarkMode();
+    if (ShouldSyncSystemTheme(app->GetThemeMode(), app->GetDarkMode(), sysDark)) {
+        ApplyTheme(sysDark, false);
+    }
+}
+
 void MainFrame::OnSysColorChange2(wxSysColourChangedEvent& event) {
+    SyncSystemThemeIfNeeded();
     event.Skip();
 }
 
@@ -1713,6 +1865,30 @@ void MainFrame::ApplyTheme(bool isDark, bool isStartup) {
     }
     if (m_findBar) {
         m_findBar->ApplyTheme(isDark);
+    }
+    if (m_trashBanner) {
+        const wxColour bannerBg = isDark ? wxColour(0x3B, 0x33, 0x22) : wxColour(0xFF, 0xF4, 0xCE);
+        const wxColour bannerFg = isDark ? wxColour(0xF5, 0xD0, 0x8A) : wxColour(0x5C, 0x3D, 0x00);
+        const wxColour btnBg = isDark ? ThemeColours::DarkBgSecondary : ThemeColours::LightBgSecondary;
+        const wxColour btnFg = isDark ? ThemeColours::DarkTextPrimary : ThemeColours::LightTextPrimary;
+
+        m_trashBanner->SetBackgroundColour(bannerBg);
+        m_trashBanner->SetForegroundColour(bannerFg);
+        if (m_trashBannerLabel) {
+            if (HWND labelHwnd = (HWND)m_trashBannerLabel->GetHWND()) {
+                ::SetWindowTheme(labelHwnd, isDark ? L"DarkMode_Explorer" : L"Explorer", NULL);
+            }
+            m_trashBannerLabel->SetBackgroundColour(bannerBg);
+            m_trashBannerLabel->SetForegroundColour(bannerFg);
+        }
+        if (m_trashRestoreBtn) {
+            if (HWND btnHwnd = (HWND)m_trashRestoreBtn->GetHWND()) {
+                ::SetWindowTheme(btnHwnd, isDark ? L"DarkMode_Explorer" : L"Explorer", NULL);
+            }
+            m_trashRestoreBtn->SetBackgroundColour(btnBg);
+            m_trashRestoreBtn->SetForegroundColour(btnFg);
+        }
+        m_trashBanner->Refresh();
     }
     if (m_scintilla && !isStartup) {
         m_scintilla->ApplyTheme(isDark);
@@ -1834,13 +2010,25 @@ void MainFrame::OnHttpRequest(wxThreadEvent& event) {
             m_server->SendResponse(task.requestId, responseJson);
         }
     } else if (task.action == L"append_to_note") {
-        if (m_tree) {
-            m_tree->SwitchToWebCollectionNote();
+        const int targetNoteID = m_tree ? m_tree->SwitchToWebCollectionNote() : -1;
+        if (!HttpAppendGuard::CanScheduleAppend(m_tree != nullptr, targetNoteID)) {
+            if (m_server) {
+                m_server->SendResponse(task.requestId, "{\"status\":\"error\",\"message\":\"target note unavailable\"}");
+            }
+            return;
         }
-        //用CallAfter异步执行，按值捕获 task 并校验窗口与编辑页有效状态
-        CallAfter([this, task]() {
-            if (!m_exiting && !IsBeingDeleted() && m_scintilla && m_simplebook &&
-                m_simplebook->GetSelection() == ID_ScintillaPage && !m_scintilla->GetReadOnly()) {
+        //用CallAfter异步执行，按值捕获 task 和 targetNoteID 并校验窗口、编辑页及目标笔记状态
+        CallAfter([this, task, targetNoteID]() {
+            const HttpAppendGuard::AppendEligibilityState state{
+                m_exiting,
+                IsBeingDeleted(),
+                m_scintilla != nullptr,
+                m_simplebook != nullptr && m_simplebook->GetSelection() == ID_ScintillaPage,
+                m_scintilla != nullptr && m_scintilla->GetReadOnly(),
+                targetNoteID,
+                m_currentNoteID,
+            };
+            if (HttpAppendGuard::CanAppendToActiveNote(state)) {
                 m_scintilla->AppendText("\n----------------------------------------\n"
                     + task.title + "\n" + task.content
                 );
@@ -1848,7 +2036,10 @@ void MainFrame::OnHttpRequest(wxThreadEvent& event) {
                     m_server->SendResponse(task.requestId, "{\"status\":\"success\"}");
                 }
             } else if (m_server) {
-                m_server->SendResponse(task.requestId, "{\"status\":\"error\",\"message\":\"editor unavailable\"}");
+                const char* errorMsg = (m_currentNoteID != targetNoteID)
+                    ? "{\"status\":\"error\",\"message\":\"target note mismatch\"}"
+                    : "{\"status\":\"error\",\"message\":\"editor unavailable\"}";
+                m_server->SendResponse(task.requestId, errorMsg);
             }
             });
     } else {
@@ -1971,7 +2162,7 @@ void MainFrame::OnClose(wxCloseEvent& event) {
         if (m_tree) {
             m_tree->CommitPendingLabelEdit();
         }
-        FlushAutoSave();
+        FlushAutoSave(true);
         Hide();
         event.Veto();
     } else {
@@ -2150,32 +2341,122 @@ void MainFrame::TouchNoteAccessTime(int noteID) {
     }
 }
 
-void MainFrame::OnShowNoteContent(wxTreeEvent& event) {
-    wxString content = event.GetString();
-    int i = event.GetInt();
-    auto styleData = static_cast<std::vector<uint32_t>*>(event.GetClientData());
+void MainFrame::OnShowNoteContent(ShowNoteContentEvent& event) {
+    if (m_exiting || IsBeingDeleted() || !m_tree || !m_scintilla) {
+        return;
+    }
+    if (event.GetGeneration() != m_tree->GetSelectionGeneration()) {
+        return;
+    }
+    auto payload = event.GetPayload();
+    if (!payload) {
+        return;
+    }
     ResetAutoSaveSession();
-    if (styleData) {
-        m_scintilla->LoadContent(content, i, *styleData);
-    } else {
-        std::vector<uint32_t> emptyStyles;
-        m_scintilla->LoadContent(content, i, emptyStyles);
+    m_scintilla->LoadContent(payload->content, payload->indicatorState, payload->styleData);
+    if (m_findBar) {
+        m_findBar->OnDocumentChanged();
     }
-    wxTreeItemId item = event.GetItem();
-    if (item.IsOk() && m_tree) {
-        int type = m_tree->GetTreeItemType(item);
-        auto itemData = static_cast<MyTreeItemData*>(m_tree->GetItemData(item));
-        if (itemData && !itemData->IsFolder() && itemData->GetNoteID() != -1 &&
-            (type == MyTreeCtrl::FolderItemID || type == MyTreeCtrl::WebCollectionItemID)) {
-            m_currentNoteID = itemData->GetNoteID();
-            TouchNoteAccessTime(m_currentNoteID);
-        }
+    bool isTrashed = (payload->itemType == MyTreeCtrl::TrashItemID);
+    if (!payload->isFolder && payload->noteID != -1 &&
+        (payload->itemType == MyTreeCtrl::FolderItemID ||
+         payload->itemType == MyTreeCtrl::WebCollectionItemID)) {
+        m_currentNoteID = payload->noteID;
+        TouchNoteAccessTime(m_currentNoteID);
     }
+    UpdateTrashBanner(isTrashed);
     m_outlineNeedUpdate = true;
     RefreshOutlineChoice();
-    //m_scintilla->SetFocus();
-    delete styleData;
-    event.Skip();
+}
+
+void MainFrame::OnNoteHistory(wxCommandEvent& WXUNUSED(event)) {
+    if (m_exiting || IsBeingDeleted()) return;
+    if (!m_simplebook || m_simplebook->GetSelection() != ID_ScintillaPage || m_currentNoteID == -1 || !m_scintilla) {
+        return;
+    }
+
+    sqlite3* db = GetMyAppInstance()->db;
+    if (!db) return;
+
+    wxString noteTitle;
+    int noteState = 0;
+    wxTreeItemId selItem;
+    if (m_tree) {
+        selItem = m_tree->GetSelection();
+        if (selItem.IsOk()) {
+            auto selData = static_cast<MyTreeItemData*>(m_tree->GetItemData(selItem));
+            if (selData) {
+                noteTitle = selData->GetName();
+                int type = m_tree->GetTreeItemType(selItem);
+                noteState = (selData->GetStateIcon() << 1) | (type == MyTreeCtrl::TrashItemID ? 1 : 0);
+            }
+            if (noteTitle.IsEmpty()) {
+                noteTitle = m_tree->GetItemText(selItem);
+                if (noteTitle.EndsWith(L"*")) {
+                    noteTitle.RemoveLast(1);
+                }
+            }
+        }
+    }
+
+    const bool isReadOnly = m_scintilla->GetReadOnly();
+    const int targetNoteId = m_currentNoteID;
+    NoteHistoryDialog dlg(this, db, targetNoteId, noteTitle, isReadOnly);
+    if (dlg.ShowModal() != wxID_OK || m_exiting || IsBeingDeleted()) {
+        return;
+    }
+
+    const int64_t selectedRevisionId = dlg.GetSelectedRevisionId();
+    if (selectedRevisionId <= 0 || isReadOnly || m_currentNoteID != targetNoteId) {
+        return;
+    }
+
+    // 捕获当前编辑器中的内容和样式作为恢复前的安全快照
+    wxString currentText = m_scintilla->GetValue();
+    wxScopedCharBuffer utf8Buf = currentText.ToUTF8();
+    const std::string currentContentUtf8(
+        utf8Buf.data() ? utf8Buf.data() : "",
+        utf8Buf.data() ? utf8Buf.length() : 0);
+    std::vector<uint32_t> currentStyles;
+    m_scintilla->GetStyleData(currentStyles);
+    const std::vector<unsigned char> currentStyleBlob = EncodeStyleBlob(currentStyles);
+
+    NoteRevision::NoteRevisionRecord restored;
+    if (!NoteRevision::RestoreRevision(
+            db,
+            targetNoteId,
+            selectedRevisionId,
+            currentContentUtf8,
+            currentStyleBlob,
+            m_revisionConfig,
+            restored)) {
+        wxMessageBox(L"恢复历史版本失败，请稍后重试。", L"恢复失败", wxOK | wxICON_ERROR, this);
+        return;
+    }
+
+    m_autoSaveTimer.Stop();
+    wxString restoredText = wxString::FromUTF8(restored.content.data(), restored.content.size());
+    std::vector<uint32_t> restoredStyles;
+    if (!restored.styleData.empty()) {
+        DecodeStyleBlob(restored.styleData.data(), restored.styleData.size(), restoredStyles);
+    }
+    m_scintilla->LoadContent(restoredText, noteState, restoredStyles);
+
+    if (m_tree && selItem.IsOk()) {
+        auto selData = static_cast<MyTreeItemData*>(m_tree->GetItemData(selItem));
+        if (selData && selData->GetNoteID() == targetNoteId) {
+            wxString name = m_tree->GetItemText(selItem);
+            if (name.EndsWith(L"*")) {
+                name.RemoveLast(1);
+                m_tree->SetItemText(selItem, name);
+            }
+        }
+    }
+
+    m_outlineNeedUpdate = true;
+    RefreshOutlineChoice();
+    m_scintilla->SetFocus();
+    SetStatusText(L"已恢复历史版本（当前内容已自动保存为历史快照）", 0);
 }
 
 void MainFrame::OnEditTags(wxCommandEvent& event) {
@@ -2214,6 +2495,9 @@ void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
         m_ClipboardGetMoreInfo = settingsDialog.changedData.dm_ClipboardGetMoreInfo;
         m_recentMaxCount = settingsDialog.changedData.dm_RecentItemMaxValue;
         m_autoSaveDelayMs = settingsDialog.changedData.dm_autoSaveDelayMs;
+        m_revisionConfig.snapshotIntervalMinutes = settingsDialog.changedData.dm_revisionIntervalMinutes;
+        m_revisionConfig.maxRevisionsPerNote = settingsDialog.changedData.dm_revisionMaxCount;
+        m_revisionConfig.retentionDays = settingsDialog.changedData.dm_revisionRetentionDays;
         if (m_autoSaveDelayMs <= 0) {
             m_autoSaveTimer.Stop();
         } else if (m_autoSaveTimer.IsRunning()) {
@@ -2223,9 +2507,38 @@ void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
 
         m_scintilla->InitHotLinks();
 
-        if (settingsDialog.originData.dm_useCustomEditorColors != settingsDialog.changedData.dm_useCustomEditorColors ||
-            settingsDialog.originData.dm_stcBGcolor != settingsDialog.changedData.dm_stcBGcolor ||
-            settingsDialog.originData.dm_stcFGcolor != settingsDialog.changedData.dm_stcFGcolor) {
+        const ThemeSettingsSnapshot beforeTheme{
+            settingsDialog.originData.dm_themeMode,
+            settingsDialog.originData.dm_darkmode,
+            settingsDialog.originData.dm_DefaultThemeColor.GetAsString(wxC2S_HTML_SYNTAX).ToStdString(),
+            settingsDialog.originData.dm_DarkModeThemeColor.GetAsString(wxC2S_HTML_SYNTAX).ToStdString(),
+            settingsDialog.originData.dm_toolbarIconSize,
+            settingsDialog.originData.dm_treeIconSize,
+            settingsDialog.originData.dm_hideNavbar
+        };
+        const ThemeSettingsSnapshot afterTheme{
+            settingsDialog.changedData.dm_themeMode,
+            settingsDialog.changedData.dm_darkmode,
+            settingsDialog.changedData.dm_DefaultThemeColor.GetAsString(wxC2S_HTML_SYNTAX).ToStdString(),
+            settingsDialog.changedData.dm_DarkModeThemeColor.GetAsString(wxC2S_HTML_SYNTAX).ToStdString(),
+            settingsDialog.changedData.dm_toolbarIconSize,
+            settingsDialog.changedData.dm_treeIconSize,
+            settingsDialog.changedData.dm_hideNavbar
+        };
+        const ThemeSettingsDiff themeDiff = ClassifyThemeAndRestartChanges(beforeTheme, afterTheme);
+
+        if (themeDiff.liveThemeChanged) {
+            auto* app = GetMyAppInstance();
+            const ThemeMode newMode = NormalizeThemeMode(settingsDialog.changedData.dm_themeMode);
+            app->SetThemeMode(newMode);
+            const bool targetDark = ResolveEffectiveDarkMode(newMode, IsWindowsSystemDarkMode());
+            ApplyTheme(targetDark, false);
+        }
+
+        if (!themeDiff.liveThemeChanged &&
+            (settingsDialog.originData.dm_useCustomEditorColors != settingsDialog.changedData.dm_useCustomEditorColors ||
+             settingsDialog.originData.dm_stcBGcolor != settingsDialog.changedData.dm_stcBGcolor ||
+             settingsDialog.originData.dm_stcFGcolor != settingsDialog.changedData.dm_stcFGcolor)) {
             m_scintilla->ApplyTheme(GetMyAppInstance()->GetDarkMode());
         }
 
@@ -2241,17 +2554,8 @@ void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
             RestartServer();
         }
 
-        bool needRestart = (settingsDialog.originData.dm_themeMode != settingsDialog.changedData.dm_themeMode ||
-                            settingsDialog.originData.dm_darkmode != settingsDialog.changedData.dm_darkmode ||
-                            settingsDialog.originData.dm_DarkModeThemeColor != settingsDialog.changedData.dm_DarkModeThemeColor ||
-                            settingsDialog.originData.dm_DefaultThemeColor != settingsDialog.changedData.dm_DefaultThemeColor ||
-                            settingsDialog.originData.dm_toolbarIconSize != settingsDialog.changedData.dm_toolbarIconSize ||
-                            settingsDialog.originData.dm_treeIconSize != settingsDialog.changedData.dm_treeIconSize ||
-                            settingsDialog.originData.dm_hideNavbar != settingsDialog.changedData.dm_hideNavbar);
-        if (needRestart) {
-            auto app = GetMyAppInstance();
-            app->SetThemeMode(static_cast<ThemeMode>(settingsDialog.changedData.dm_themeMode));
-            if (wxMessageBox(L"部分设置（如外观模式、图标尺寸或工具栏大纲跳转栏）需要重启软件后生效。\n是否立即重启？",
+        if (themeDiff.needsRestart) {
+            if (wxMessageBox(L"部分设置（如图标尺寸或工具栏大纲跳转栏）需要重启软件后生效。\n是否立即重启？",
                              L"设置已更新", wxYES_NO | wxICON_QUESTION, this) == wxYES) {
                 OnRestart();
                 return;

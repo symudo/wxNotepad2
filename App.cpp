@@ -2,6 +2,7 @@
 #include "App.h"
 #include "MainFrame.h" 
 #include "SQLdefs.h"
+#include "SqliteTransactionGuard.h"
 #include "wx/cmdline.h"
 #include "Helper.h"
 #include "SVG_ICON.h"
@@ -149,6 +150,7 @@ bool MyApp::OnInit() {
         "BEGIN TRANSACTION;"
         SQLITE_CREATE_TABLE_PATHS
         SQLITE_CREATE_TABLE_NOTES
+        SQLITE_CREATE_TABLE_NOTE_REVISIONS
         //SQLITE_NOTES_ADD_URL
         SQLITE_CREATE_TABLE_TAGS
         SQLITE_CREATE_TABLE_PATHS_TAGS
@@ -198,11 +200,43 @@ bool MyApp::OnInit() {
             sqlite3_finalize(trgStmt);
         }
         if (needUpgradeAu) {
-            sqlite3_exec(db, "BEGIN TRANSACTION; DROP TRIGGER IF EXISTS TRIGGER_NOTES_AU; " SQLITE_CREATE_TRIGGER_NOTES_AU " COMMIT;", nullptr, nullptr, nullptr);
+            SqliteTransactionGuard tx(db);
+            if (!tx.IsActive()) {
+                fprintf(stderr, "Failed to begin TRIGGER_NOTES_AU upgrade transaction: %s\n", tx.LastErrorMessage().c_str());
+                _wxLogError("Failed to begin TRIGGER_NOTES_AU upgrade transaction: %s", tx.LastErrorMessage().c_str());
+            } else {
+                char* trgErr = nullptr;
+                int trgRc = sqlite3_exec(db, "DROP TRIGGER IF EXISTS TRIGGER_NOTES_AU; " SQLITE_CREATE_TRIGGER_NOTES_AU, nullptr, nullptr, &trgErr);
+                if (trgRc != SQLITE_OK) {
+                    const char* errText = trgErr ? trgErr : sqlite3_errmsg(db);
+                    fprintf(stderr, "Failed to upgrade TRIGGER_NOTES_AU: %s\n", errText);
+                    _wxLogError("Failed to upgrade TRIGGER_NOTES_AU: %s", errText);
+                    sqlite3_free(trgErr);
+                } else if (!tx.Commit()) {
+                    fprintf(stderr, "Failed to commit TRIGGER_NOTES_AU upgrade: %s\n", tx.LastErrorMessage().c_str());
+                    _wxLogError("Failed to commit TRIGGER_NOTES_AU upgrade: %s", tx.LastErrorMessage().c_str());
+                }
+            }
         }
         if (needUpgradeAd) {
             // 修复删除触发器并重建 FTS5，彻底清除历史残留的已删除笔记幽灵索引
-            sqlite3_exec(db, "BEGIN TRANSACTION; DROP TRIGGER IF EXISTS TRIGGER_NOTES_AD; " SQLITE_CREATE_TRIGGER_NOTES_AD " INSERT INTO NOTES_FTS(NOTES_FTS) VALUES('rebuild'); COMMIT;", nullptr, nullptr, nullptr);
+            SqliteTransactionGuard tx(db);
+            if (!tx.IsActive()) {
+                fprintf(stderr, "Failed to begin TRIGGER_NOTES_AD upgrade transaction: %s\n", tx.LastErrorMessage().c_str());
+                _wxLogError("Failed to begin TRIGGER_NOTES_AD upgrade transaction: %s", tx.LastErrorMessage().c_str());
+            } else {
+                char* trgErr = nullptr;
+                int trgRc = sqlite3_exec(db, "DROP TRIGGER IF EXISTS TRIGGER_NOTES_AD; " SQLITE_CREATE_TRIGGER_NOTES_AD " INSERT INTO NOTES_FTS(NOTES_FTS) VALUES('rebuild');", nullptr, nullptr, &trgErr);
+                if (trgRc != SQLITE_OK) {
+                    const char* errText = trgErr ? trgErr : sqlite3_errmsg(db);
+                    fprintf(stderr, "Failed to upgrade TRIGGER_NOTES_AD: %s\n", errText);
+                    _wxLogError("Failed to upgrade TRIGGER_NOTES_AD: %s", errText);
+                    sqlite3_free(trgErr);
+                } else if (!tx.Commit()) {
+                    fprintf(stderr, "Failed to commit TRIGGER_NOTES_AD upgrade: %s\n", tx.LastErrorMessage().c_str());
+                    _wxLogError("Failed to commit TRIGGER_NOTES_AD upgrade: %s", tx.LastErrorMessage().c_str());
+                }
+            }
         }
     }
 

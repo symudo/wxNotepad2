@@ -10,9 +10,11 @@
 #include "wx/simplebook.h"  
 #include <wx/webrequest.h>
 #include "MySTC.h"
+#include "NoteRevisionManager.h"
 
 class MyTreeCtrl;
 class MyCardViewPanel;
+class ShowNoteContentEvent;
 class wxTreeEvent;
 class MyTrayIcon;
 class TagDialog;
@@ -33,13 +35,15 @@ public:
     void OnRestart();
     void switchToCardViewPanel();
     void switchToScintillaCtrl();
-    bool SaveNoteContent(int noteID);
+    bool SaveNoteContent(int noteID, bool forceRevision = false);
     void ScheduleAutoSave();
-    void FlushAutoSave();
+    void FlushAutoSave(bool forceRevision = false);
     void ResetAutoSaveSession();
-    bool SaveCurrentNoteIfModified();
+    bool SaveCurrentNoteIfModified(bool forceRevision = false);
+    bool IsExiting() const { return m_exiting; }
     int GetCurrentNoteID() const { return m_currentNoteID; }
     int GetCurrentSimplebookPageID() { return m_simplebook->GetSelection(); }
+    void SyncFindBarReadOnlyState();
     void FreezeSplitter()const { m_splitter->Freeze(); }
     void ThawSplitter()const { m_splitter->Thaw(); }
     bool RestartServer();
@@ -94,6 +98,7 @@ public:
         MENU_UNDO,
         MENU_REDO,
         MENU_RESTORE,
+        MENU_NOTE_HISTORY,
         MENU_SELECTALL,
         MENU_CUT,
         MENU_COPY,
@@ -152,6 +157,7 @@ public:
         //笔记和文件夹（不包括回收站的）
         MENU_ASSIGN_HOTKEY,
         MENU_MOVE_TO_RECYCLE_BIN,
+        MENU_RESTORE_FROM_TRASH,
         MENU_EXPORT_ITEM,
 
         //非updateui管理
@@ -212,6 +218,9 @@ private:
     wxSplitterWindow* m_splitter;
     wxSimplebook* m_simplebook;
     wxPanel* m_editorPage = nullptr;
+    wxPanel* m_trashBanner = nullptr;
+    wxStaticText* m_trashBannerLabel = nullptr;
+    wxButton* m_trashRestoreBtn = nullptr;
     FindReplaceBar* m_findBar = nullptr;
     MyTrayIcon* m_trayIcon = nullptr;
     wxArrayString* m_ClipboardBlackList = nullptr;
@@ -233,6 +242,7 @@ private:
     int m_savedSplitterPos = 400;
     int m_currentNoteID = -1;
     int m_autoSaveDelayMs = 1000;
+    NoteRevision::RevisionConfig m_revisionConfig;
     wxTimer m_autoSaveTimer;
     wxWebRequest m_updateRequest;
     HWND m_hMainFrame;
@@ -249,6 +259,7 @@ private:
     void CreateMyToolBar();
     void InitUI();
     void InitBind();
+    void UpdateTrashBanner(bool show);
     bool StartServer();
 
     void OnQuit(wxCommandEvent& event);
@@ -264,7 +275,8 @@ private:
     void TouchNoteAccessTime(int noteID);
     void OnAutoSaveTimer(wxTimerEvent& event);
     void OnActivate(wxActivateEvent& event);
-    void OnShowNoteContent(wxTreeEvent& event);
+    void OnShowNoteContent(ShowNoteContentEvent& event);
+    void OnNoteHistory(wxCommandEvent& event);
     void OnEditTags(wxCommandEvent& event);
     void OnGlobalSettings(wxCommandEvent& event);
     void OnCheckUpdate(wxCommandEvent& event);
@@ -283,6 +295,7 @@ private:
     void OnFocusChoice(wxMouseEvent& event);
     void OnChoiceSetFocus(wxFocusEvent& event);
     void OnOutlineSelect(wxCommandEvent& event);
+    void SyncSystemThemeIfNeeded();
     void OnSysColorChange2(wxSysColourChangedEvent& event);//解决黑暗模式时主题切换时toolbar恢复白色背景的bug
     void OnHttpRequest(wxThreadEvent& event);
     void OnRepairEncoding(wxCommandEvent& event);

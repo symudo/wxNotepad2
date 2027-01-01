@@ -8,10 +8,13 @@
 #include <vector>
 #include <unordered_set>
 #include <wx/hyperlink.h>
+#include <wx/listbox.h>
+#include <wx/splitter.h>
 #include <wx/statline.h>
 #include <wx/radiobut.h>
 #include <wx/checkbox.h>
 #include "Helper.h"
+#include "NoteRevisionManager.h"
 #include "SVG_ICON.h"
 #include "QuickSwitchMatcher.h"
 #include "ExportSerializer.h"
@@ -100,7 +103,7 @@ public:
 
 private:
     std::vector<QuickSwitchEntry> m_entries;
-    std::vector<QuickSwitchCandidate> m_candidates;
+    QuickSwitchMatcher::PreparedIndex m_preparedIndex;
     std::vector<size_t> m_filteredIndices;
     wxTextCtrl* m_searchCtrl = nullptr;
     QuickSwitchListBox* m_listBox = nullptr;
@@ -113,6 +116,38 @@ private:
     void OnSearchText(wxCommandEvent& event);
     void OnCharHook(wxKeyEvent& event);
     void OnListDoubleClick(wxCommandEvent& event);
+};
+
+class NoteHistoryDialog : public wxDialog {
+public:
+    NoteHistoryDialog(
+        wxWindow* parent,
+        sqlite3* db,
+        int noteId,
+        const wxString& noteTitle,
+        bool isReadOnly);
+
+    int64_t GetSelectedRevisionId() const { return m_selectedRevisionId; }
+
+private:
+    sqlite3* m_db = nullptr;
+    int m_noteId = -1;
+    bool m_isReadOnly = false;
+    int64_t m_selectedRevisionId = -1;
+    std::vector<NoteRevision::NoteRevisionSummary> m_revisions;
+
+    wxListBox* m_revisionList = nullptr;
+    wxTextCtrl* m_previewCtrl = nullptr;
+    wxStaticText* m_headerLabel = nullptr;
+    wxStaticText* m_statusLabel = nullptr;
+    wxButton* m_copyBtn = nullptr;
+    wxButton* m_restoreBtn = nullptr;
+
+    void LoadSelectedRevisionPreview();
+    void OnRevisionSelected(wxCommandEvent& event);
+    void OnCopyClicked(wxCommandEvent& event);
+    void OnRestoreClicked(wxCommandEvent& event);
+    void OnCharHook(wxKeyEvent& event);
 };
 
 class AboutDialog : public wxDialog {
