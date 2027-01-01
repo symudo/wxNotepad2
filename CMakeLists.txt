@@ -40,21 +40,21 @@ target_include_directories(wxNotepad2 SYSTEM PRIVATE ${PICOJSON_INCLUDE_DIRS})
 
 if(MSVC)
     target_compile_options(wxNotepad2 PRIVATE
-        /W4
-        /permissive-
-        /external:anglebrackets
-        /external:W0
+        $<$<COMPILE_LANGUAGE:CXX>:/W4>
+        $<$<COMPILE_LANGUAGE:CXX>:/permissive->
+        $<$<COMPILE_LANGUAGE:CXX>:/external:anglebrackets>
+        $<$<COMPILE_LANGUAGE:CXX>:/external:W0>
     )
     if(WXNOTEPAD2_WARNINGS_AS_ERRORS)
-        target_compile_options(wxNotepad2 PRIVATE /WX)
+        target_compile_options(wxNotepad2 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/WX>)
     endif()
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(wxNotepad2 PRIVATE
-        -Wall
-        -Wextra
+        $<$<COMPILE_LANGUAGE:CXX>:-Wall>
+        $<$<COMPILE_LANGUAGE:CXX>:-Wextra>
     )
     if(WXNOTEPAD2_WARNINGS_AS_ERRORS)
-        target_compile_options(wxNotepad2 PRIVATE -Werror)
+        target_compile_options(wxNotepad2 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Werror>)
     endif()
 endif()
 
