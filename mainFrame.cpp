@@ -9,6 +9,7 @@
 #include "Tray.h"
 #include "SettingDialog.h"
 #include "Helper.h"
+#include "StyleCodec.h"
 #include "SVG_ICON.h"
 #include <picojson/picojson.h>
 #include "MongooseServer.h"

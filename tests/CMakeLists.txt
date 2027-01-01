@@ -69,6 +69,9 @@ target_link_libraries(note_revision_tests PRIVATE ${SQLITE3_TEST_TARGET})
 add_wxnotepad2_test(global_search_title_match_test global_search_title_match_test.cpp KEEP_ASSERTS)
 target_link_libraries(global_search_title_match_test PRIVATE ${SQLITE3_TEST_TARGET})
 
+add_wxnotepad2_test(fts5_style_v2_regression_test fts5_style_v2_regression_test.cpp)
+target_link_libraries(fts5_style_v2_regression_test PRIVATE ${SQLITE3_TEST_TARGET})
+
 add_wxnotepad2_test(theme_helper_tests theme_helper_tests.cpp KEEP_ASSERTS)
 
 add_wxnotepad2_test(http_append_guard_tests test_http_append_guard.cpp KEEP_ASSERTS)
