@@ -111,6 +111,7 @@ sqlite3* OpenSchemaDb() {
     assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
     ExecSql(db, SQLITE_CREATE_TABLE_PATHS);
     ExecSql(db, SQLITE_CREATE_TABLE_NOTES);
+    ExecSql(db, SQLITE_CREATE_TABLE_NOTE_REVISIONS);
     ExecSql(db, SQLITE_CREATE_TABLE_TAGS);
     ExecSql(db, SQLITE_CREATE_TABLE_PATHS_TAGS);
     ExecSql(db, SQLITE_CREATE_CORE_INDEXES);
