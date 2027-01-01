@@ -13,6 +13,7 @@
 #include <picojson/picojson.h>
 #include "MongooseServer.h"
 #include "FindMatchCache.h"
+#include "ReplaceAllFastPath.h"
 #include "resource.h"
 
 class FindReplaceBar : public wxPanel {
@@ -329,14 +330,60 @@ private:
         if (findText.IsEmpty()) return;
         wxString replaceText = m_replaceCtrl->GetValue();
 
-        const long findByteLen = static_cast<long>(findText.ToUTF8().length());
-        const long replaceByteLen = static_cast<long>(replaceText.ToUTF8().length());
+        const wxScopedCharBuffer findUtf8Buf = findText.ToUTF8();
+        const wxScopedCharBuffer replaceUtf8Buf = replaceText.ToUTF8();
+        const long findByteLen = static_cast<long>(findUtf8Buf.length());
+        const long replaceByteLen = static_cast<long>(replaceUtf8Buf.length());
         if (findByteLen <= 0) return;
+
+        const std::string_view findUtf8(findUtf8Buf.data(), static_cast<size_t>(findByteLen));
+        const std::string_view replaceUtf8(
+            replaceUtf8Buf.data() ? replaceUtf8Buf.data() : "",
+            static_cast<size_t>(replaceByteLen));
 
         const int flags = GetSearchFlags();
         int replaceCount = 0;
+        bool usedFastPath = false;
 
-        {
+        if (!m_stc->HasCustomStyle() && ReplaceAllFastPath::IsEligibleForFastPath(findUtf8, flags)) {
+            const long docLen = m_stc->GetLength();
+            if (docLen <= 0) {
+                usedFastPath = true;
+            } else {
+                const char* rawBuf = reinterpret_cast<const char*>(
+                    m_stc->SendMsg(ReplaceAllFastPath::kSciGetCharacterPointer, 0, 0));
+                if (rawBuf != nullptr) {
+                    ReplaceAllFastPath::WordBoundaryClassifier classifier;
+                    const ReplaceAllFastPath::WordBoundaryClassifier* classifierPtr = nullptr;
+                    if ((flags & wxSTC_FIND_WHOLEWORD) != 0) {
+                        classifier.InitFromStc(m_stc);
+                        classifierPtr = &classifier;
+                    }
+
+                    // Build minimal [firstMatchPos, lastMatchEnd] span strictly before any mutation.
+                    const ReplaceAllFastPath::SpanResult span = ReplaceAllFastPath::BuildReplacementSpan(
+                        std::string_view(rawBuf, static_cast<size_t>(docLen)),
+                        findUtf8,
+                        replaceUtf8,
+                        flags,
+                        classifierPtr);
+
+                    replaceCount = span.replaceCount;
+                    if (replaceCount > 0) {
+                        MySTC::ScopedBatchEdit batchGuard(m_stc);
+                        m_stc->SetTargetStart(static_cast<int>(span.firstMatchPos));
+                        m_stc->SetTargetEnd(static_cast<int>(span.lastMatchEnd));
+                        m_stc->SendMsg(
+                            ReplaceAllFastPath::kSciReplaceTarget,
+                            static_cast<wxUIntPtr>(span.rebuiltSpan.size()),
+                            reinterpret_cast<wxIntPtr>(span.rebuiltSpan.c_str()));
+                    }
+                    usedFastPath = true;
+                }
+            }
+        }
+
+        if (!usedFastPath) {
             MySTC::ScopedBatchEdit batchGuard(m_stc);
             long currentPos = 0;
             long endPos = m_stc->GetLength();
