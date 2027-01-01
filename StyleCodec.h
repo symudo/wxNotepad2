@@ -47,21 +47,25 @@ inline std::vector<unsigned char> EncodeStyleBlobV2(const std::vector<uint32_t>&
     return buffer;
 }
 
-inline std::vector<uint32_t> DecodeStyleBlob(const void* blobData, int totalBytes) {
-    std::vector<uint32_t> styleData;
-    if (!blobData || totalBytes < static_cast<int>(sizeof(int32_t))) {
-        return styleData;
+inline std::vector<unsigned char> EncodeStyleBlob(const std::vector<uint32_t>& styleData) {
+    return EncodeStyleBlobV2(styleData);
+}
+
+inline void DecodeStyleBlob(const void* blobData, size_t totalBytes, std::vector<uint32_t>& styleData) {
+    styleData.clear();
+    if (!blobData || totalBytes < sizeof(int32_t)) {
+        return;
     }
     const unsigned char* bytes = static_cast<const unsigned char*>(blobData);
     int32_t header = 0;
     std::memcpy(&header, bytes, sizeof(int32_t));
     if (header == STYLE_BLOB_V2_MAGIC) {
-        if (totalBytes < static_cast<int>(sizeof(int32_t) * 2)) {
-            return styleData;
+        if (totalBytes < sizeof(int32_t) * 2) {
+            return;
         }
         int32_t elementCount = 0;
         std::memcpy(&elementCount, bytes + sizeof(int32_t), sizeof(int32_t));
-        const size_t payloadBytes = static_cast<size_t>(totalBytes) - sizeof(int32_t) * 2;
+        const size_t payloadBytes = totalBytes - sizeof(int32_t) * 2;
         if (elementCount > 0 && static_cast<size_t>(elementCount) <= payloadBytes / sizeof(uint32_t)) {
             styleData.resize(static_cast<size_t>(elementCount));
             std::memcpy(styleData.data(), bytes + sizeof(int32_t) * 2, static_cast<size_t>(elementCount) * sizeof(uint32_t));
@@ -69,7 +73,7 @@ inline std::vector<uint32_t> DecodeStyleBlob(const void* blobData, int totalByte
     } else if (header > 0) {
         // Backward compatibility with legacy 16-bit V1 STYLEDATA format
         const int32_t elementCount = header;
-        const size_t payloadBytes = static_cast<size_t>(totalBytes) - sizeof(int32_t);
+        const size_t payloadBytes = totalBytes - sizeof(int32_t);
         if (static_cast<size_t>(elementCount) <= payloadBytes / sizeof(uint16_t)) {
             std::vector<uint16_t> legacyData(static_cast<size_t>(elementCount));
             std::memcpy(legacyData.data(), bytes + sizeof(int32_t), static_cast<size_t>(elementCount) * sizeof(uint16_t));
@@ -80,5 +84,13 @@ inline std::vector<uint32_t> DecodeStyleBlob(const void* blobData, int totalByte
             }
         }
     }
+}
+
+inline std::vector<uint32_t> DecodeStyleBlob(const void* blobData, int totalBytes) {
+    std::vector<uint32_t> styleData;
+    if (totalBytes <= 0) {
+        return styleData;
+    }
+    DecodeStyleBlob(blobData, static_cast<size_t>(totalBytes), styleData);
     return styleData;
 }
