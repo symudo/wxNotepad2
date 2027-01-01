@@ -5,7 +5,11 @@
 #include <string>
 #include <vector>
 #include <wx/bmpbndl.h>
+#include <wx/button.h>
 #include <wx/event.h>
+#include <wx/panel.h>
+#include <wx/sizer.h>
+#include <wx/stattext.h>
 #include <wx/treebase.h>
 #include <wx/vlbox.h>
 
@@ -16,44 +20,89 @@ struct CardData{
     int type;        // 0: 文件夹, 1: 笔记
     wxString name;   // 标题
     wxString info;   // 信息，如文件路径或笔记标签
-    wxString date; // 日期，如笔记修改时间，文件夹不显示
+    wxString date;   // 日期，如笔记修改时间，文件夹不显示
     wxString contentPreview; // 内容预览或子项标题
     int id;          // 对应MyTreeItemData的id
     wxTreeItemId treeItemId; //子节点的句柄
     int noteId;      // 如果是笔记，关联的NoteID
+    bool hasHighlightMarkers = false; // 是否包含 FTS5 高亮标记
 };
 
-class MyCardViewPanel: public wxVListBox{
+enum class CardViewKind {
+    Folder,
+    Trash,
+    TagsRoot,
+    TagItem,
+    Recent,
+    Search
+};
+
+struct CardViewContext {
+    CardViewKind kind = CardViewKind::Folder;
+    wxString title;
+    wxString searchQuery;
+    bool canCreateNote = false;
+    bool canCreateTag = false;
+    bool canEmptyTrash = false;
+};
+
+class CardVListBox;
+
+class MyCardViewPanel: public wxPanel{
 public:
     MyCardViewPanel(wxWindow* parent, wxWindowID id = wxID_ANY);
     ~MyCardViewPanel() override;
 
-    void LoadCards(const std::vector<CardData>& cards);
+    void LoadCards(const std::vector<CardData>& cards, const CardViewContext& context = CardViewContext{});
     void ShowEmptyMessage();
     void ClearView();
     void ApplyTheme(bool isDark, bool reloadCards = true);
+    void SelectCardByIndex(int index, bool ensureVisible = true);
+    void ActivateSelectedCard();
+    void OpenSelectedCardContextMenu();
 
     wxBitmapBundle m_folderIcon;
     wxBitmapBundle m_noteIcon;
 
-protected:
-    void OnDrawItem(wxDC& dc, const wxRect& rect, size_t n) const override;
-    void OnDrawBackground(wxDC& dc, const wxRect& rect, size_t n) const override;
-    wxCoord OnMeasureItem(size_t n) const override;
-
 private:
+    enum class CardPanelAction {
+        None,
+        NewNote,
+        NewFolder,
+        NewTag,
+        NewSearch,
+        CloseSearch,
+        EmptyTrash,
+        ShowAllNotes
+    };
+
+    wxBoxSizer* m_mainSizer = nullptr;
+    wxPanel* m_headerPanel = nullptr;
+    wxStaticText* m_headerTitleText = nullptr;
+    wxStaticText* m_headerCountText = nullptr;
+    wxButton* m_headerPrimaryBtn = nullptr;
+    wxButton* m_headerSecondaryBtn = nullptr;
+    CardPanelAction m_headerPrimaryAction = CardPanelAction::None;
+    CardPanelAction m_headerSecondaryAction = CardPanelAction::None;
+
+    CardVListBox* m_cardListBox = nullptr;
+
+    wxPanel* m_emptyStatePanel = nullptr;
+    wxStaticText* m_emptyTitleText = nullptr;
+    wxStaticText* m_emptyHintText = nullptr;
+    wxButton* m_emptyActionBtn = nullptr;
+    CardPanelAction m_emptyAction = CardPanelAction::None;
+
     std::vector<CardData> m_currentCards;
+    CardViewContext m_currentContext;
     std::string m_cachedIconColor;
-    bool m_showEmptyMessage = false;
-    mutable CardViewLayout::CardLayoutCache m_layoutCache;
 
     void EnsureCardIcons();
-    CardViewLayout::CardLayoutMetrics ComputeLayoutMetrics(wxDC& dc) const;
-    const CardViewLayout::CachedCardLayout& GetOrComputeCardLayout(size_t index, wxDC& dc) const;
+    void UpdateHeaderBar();
+    void UpdateEmptyStateContent();
+    void ApplyHeaderAndEmptyTheme(bool isDark);
+    void ExecuteAction(CardPanelAction action);
 
     void OnShowFolderContent(ShowFolderContentEvent& event);
-    void OnSize(wxSizeEvent& event);
-    void OnDpiChanged(wxDPIChangedEvent& event);
-    void OnLeftDClick(wxMouseEvent& event);
-    void OnPaintEmpty(wxPaintEvent& event);
+    void OnCharHook(wxKeyEvent& event);
 };

@@ -57,6 +57,9 @@ else()
     set(SQLITE3_TEST_TARGET SQLite::SQLite3)
 endif()
 
+add_wxnotepad2_test(card_search_tests card_search_tests.cpp KEEP_ASSERTS)
+target_link_libraries(card_search_tests PRIVATE ${SQLITE3_TEST_TARGET})
+
 add_wxnotepad2_test(sqlite_transaction_guard_tests sqlite_transaction_guard_tests.cpp KEEP_ASSERTS)
 target_link_libraries(sqlite_transaction_guard_tests PRIVATE ${SQLITE3_TEST_TARGET})
 

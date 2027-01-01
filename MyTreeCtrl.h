@@ -111,8 +111,12 @@ public:
     int SwitchToWebCollectionNote();
 
     void ExecuteGlobalSearch(const wxString& findText);
+    void CloseGlobalSearch();
+    void SelectFolderRoot();
+    void OnHideSearch(wxCommandEvent& event);
     void RenameCurrentItem(wxString& newName);
     void OnMyCardViewPanelDClick(wxCommandEvent& event);
+    void OnMyCardViewPanelContextMenu(wxContextMenuEvent& event);
     void ApplyNoteTagChanges(const wxString& newTagsText, const std::vector<int>& deletedTagIds);
     inline int GetTreeItemType(wxTreeItemId item);
     void RestoreNoteContent();//通过重新发送事件来还原笔记内容
@@ -172,6 +176,7 @@ private:
     wxSize m_treeIconSize;
     wxTreeItemId m_hiddenRoot;
     wxTreeItemId m_currentItem;	//当前节点
+    wxTreeItemId m_contextMenuTarget;	//卡片右键菜单目标节点（不切换树选中项）
     wxTreeItemId m_draggedItem;	//拖动节点
     std::unordered_map<int, MyTreeItemData*> m_idToData;
     int m_IconCache[12][8] = { 0 };
@@ -202,6 +207,9 @@ private:
     //事件辅助，非数据库操作
     inline bool IsTreeItemDescendant(wxTreeItemId parent, wxTreeItemId child);
     bool IsTreeItemAlive(const wxTreeItemId& target) const;
+    wxTreeItemId ResolveCardTargetItem(int nodeId);
+    wxTreeItemId GetMenuActionTarget() const;
+    void ShowItemContextMenu(const wxTreeItemId& clickedItem, const wxPoint& popupPos, bool selectItem = true);
     //事件辅助，数据库操作
     bool SaveEditableNoteBeforeMutation(const wxTreeItemId& item, const wxString& failureStatusMessage = L"保存笔记失败，已取消操作", bool forceRevision = false);
     wxTreeItemId TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem, int flag);

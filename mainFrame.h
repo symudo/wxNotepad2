@@ -214,6 +214,7 @@ public:
     void ApplyToolBarTheme(bool isDark);
     void UpdateToolBarIcons();
     void ShowPreRendered();
+    void SetPendingSearchJump(const wxString& query, int pathId = -1);
 
 private:
     wxSplitterWindow* m_splitter;
@@ -231,6 +232,8 @@ private:
     FontStylePanel* m_stylePopup = nullptr;
     std::vector<OutlineItem> m_outlineList;
     wxString m_lastGlobalSearchText;
+    wxString m_pendingSearchQuery;
+    int m_pendingSearchPathId = -1;
     int m_quickSwitchMenuIds[9] = { 0 };
     bool m_EnableClipboardToSTC = false;
     bool m_closeToTray;

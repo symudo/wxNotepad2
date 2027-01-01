@@ -3,7 +3,8 @@
 #include "mainFrame.h"
 #include "App.h"
 #include "events.h"
-#include "MyCardViewPanel.h" 
+#include "MyCardViewPanel.h"
+#include "CardViewHelpers.h"
 #include "MyTreeCtrl.h"
 #include "Dialogs.h"
 #include "Tray.h"
@@ -152,6 +153,80 @@ public:
             m_findCtrl->ChangeValue(initialText);
         }
         SyncReadOnlyState();
+        m_findCtrl->SetFocus();
+        m_findCtrl->SelectAll();
+        UpdateMatchCount();
+    }
+
+    void OpenAndJumpToFirstMatch(const wxString& initialText) {
+        m_findDebounceTimer.Stop();
+        m_matchCache.Invalidate();
+        if (!IsShown()) {
+            Show();
+            if (GetParent()) {
+                GetParent()->Layout();
+            }
+        }
+        // FTS5 搜索不区分大小写且支持子串/分词命中，重置查找标志避免继承陈旧的区分大小写或全词匹配设置
+        if (m_caseCheck) {
+            m_caseCheck->SetValue(false);
+        }
+        if (m_wholeCheck) {
+            m_wholeCheck->SetValue(false);
+        }
+
+        wxString query = initialText;
+        query.Trim(true).Trim(false);
+        int nlPos = query.Find('\n');
+        if (nlPos != wxNOT_FOUND) {
+            query = query.Left(nlPos);
+        }
+        int crPos = query.Find('\r');
+        if (crPos != wxNOT_FOUND) {
+            query = query.Left(crPos);
+        }
+
+        if (!query.IsEmpty()) {
+            m_findCtrl->ChangeValue(query);
+        }
+
+        if (m_stc && !query.IsEmpty()) {
+            const int docLen = m_stc->GetLength();
+            constexpr int flags = 0;
+            int foundEnd = -1;
+            int foundPos = m_stc->FindText(0, docLen, query, flags, &foundEnd);
+
+            // 多词 FTS5 搜索若整串未连续出现，则回退定位到文档中最早命中的分词
+            if (foundPos == -1) {
+                const auto tokens = CardViewHelpers::ExtractSearchJumpTokens(WxStringToUtf8StdString(query));
+                if (tokens.size() > 1) {
+                    int earliestPos = -1;
+                    int earliestEnd = -1;
+                    for (const auto& tok : tokens) {
+                        wxString tokWx = wxString::FromUTF8(tok.data(), tok.size());
+                        int tokEnd = -1;
+                        int pos = m_stc->FindText(0, docLen, tokWx, flags, &tokEnd);
+                        if (pos != -1 && (earliestPos == -1 || pos < earliestPos)) {
+                            earliestPos = pos;
+                            earliestEnd = tokEnd;
+                        }
+                    }
+                    if (earliestPos != -1) {
+                        foundPos = earliestPos;
+                        foundEnd = earliestEnd;
+                    }
+                }
+            }
+
+            if (foundPos != -1 && foundEnd > foundPos) {
+                const int matchLine = m_stc->LineFromPosition(foundPos);
+                m_stc->EnsureVisible(matchLine);
+                m_stc->ScrollToLine(std::max(0, matchLine - 3));
+                m_stc->SetSelection(foundPos, foundEnd);
+                m_stc->EnsureCaretVisible();
+            }
+        }
+
         m_findCtrl->SetFocus();
         m_findCtrl->SelectAll();
         UpdateMatchCount();
@@ -1045,6 +1120,9 @@ void MainFrame::InitBind() {
     //控件事件
     Bind(EVT_SHOW_NOTE_CONTENT, &MainFrame::OnShowNoteContent, this);
     Bind(EVT_CARD_LEFT_DCLICK, &MyTreeCtrl::OnMyCardViewPanelDClick, m_tree);
+    Bind(EVT_CARD_CONTEXT_MENU, &MyTreeCtrl::OnMyCardViewPanelContextMenu, m_tree);
+    Bind(wxEVT_MENU, &MyTreeCtrl::OnNewTag, m_tree, MENU_NEW_TAG);
+    Bind(wxEVT_MENU, &MyTreeCtrl::OnHideSearch, m_tree, MENU_HIDE_SEARCH);
     m_tree->InitBind();
     //工具栏控件事件
     if (m_Choice) {
@@ -2361,6 +2439,11 @@ void MainFrame::OnAccessTimeTimer(wxTimerEvent& WXUNUSED(event)) {
     FlushPendingAccessTime();
 }
 
+void MainFrame::SetPendingSearchJump(const wxString& query, int pathId) {
+    m_pendingSearchQuery = query;
+    m_pendingSearchPathId = pathId;
+}
+
 void MainFrame::OnShowNoteContent(ShowNoteContentEvent& event) {
     if (m_exiting || IsBeingDeleted() || !m_tree || !m_scintilla) {
         return;
@@ -2387,6 +2470,16 @@ void MainFrame::OnShowNoteContent(ShowNoteContentEvent& event) {
     UpdateTrashBanner(isTrashed);
     m_outlineNeedUpdate = true;
     RefreshOutlineChoice();
+
+    if (!m_pendingSearchQuery.IsEmpty()) {
+        const bool targetMatches = (m_pendingSearchPathId <= 0 || payload->pathID == m_pendingSearchPathId);
+        wxString pendingQuery = std::move(m_pendingSearchQuery);
+        m_pendingSearchQuery.Clear();
+        m_pendingSearchPathId = -1;
+        if (targetMatches && m_findBar) {
+            m_findBar->OpenAndJumpToFirstMatch(pendingQuery);
+        }
+    }
 }
 
 void MainFrame::OnNoteHistory(wxCommandEvent& WXUNUSED(event)) {
