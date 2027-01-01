@@ -1,6 +1,6 @@
 #include "pch.h"
 #include "BacklinksPanel.h"
-#include "ThemeHelper.h"
+#include "Helper.h"
 
 #include <algorithm>
 #include <uxtheme.h>
