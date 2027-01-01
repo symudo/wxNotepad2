@@ -58,3 +58,6 @@ endif()
 
 add_wxnotepad2_test(sqlite_transaction_guard_tests sqlite_transaction_guard_tests.cpp KEEP_ASSERTS)
 target_link_libraries(sqlite_transaction_guard_tests PRIVATE ${SQLITE3_TEST_TARGET})
+
+add_wxnotepad2_test(note_export_tests note_export_tests.cpp KEEP_ASSERTS)
+target_link_libraries(note_export_tests PRIVATE ${SQLITE3_TEST_TARGET})
