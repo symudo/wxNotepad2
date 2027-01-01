@@ -76,3 +76,9 @@ if (-not (Test-Path "build\wxNotepad2.exe")) {
 - `.github/workflows/build.yml` (`Build Windows EXE`) runs automatically on `pull_request` events targeting `main` or `master`, `push` events on `main`, `master`, and `v*` tags, and manual `workflow_dispatch`.
 - Superseded runs on branches and pull requests are automatically cancelled via top-level `concurrency` control; `v*` tag releases are never cancelled.
 - The `Create GitHub Release on tag push` step is guarded by `if: startsWith(github.ref, 'refs/tags/v')` so it is skipped on pull requests and branch pushes.
+
+## Pull Request Triage Policy
+
+- **Valuable PRs (worth merging)**: Summarize findings and report to the user first; only merge after explicit user confirmation.
+- **PRs with objections/issues (fixable)**: Request changes directly on the PR and clearly state what must be revised before merging.
+- **PRs without merge value (duplicate, superseded, obsolete, or unnecessary)**: Close directly with a brief rationale.
