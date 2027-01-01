@@ -24,6 +24,11 @@ set(SOURCE_FILES
     MyCardViewPanel.cpp
     MySTC.cpp
     MyTreeCtrl.cpp
+    MyTreeCtrlPersistence.cpp
+    MyTreeCtrlMenus.cpp
+    MyTreeCtrlSearchTags.cpp
+    MyTreeCtrlImportExport.cpp
+    MyTreeCtrlDragDrop.cpp
     Tray.cpp
     Dialogs.cpp
     SettingDialog.cpp 
