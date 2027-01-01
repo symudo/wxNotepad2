@@ -376,6 +376,8 @@ void SettingDialog::SaveConfig() const {
             wxString::Format("%d;%s;%s", changedData.dm_link[i], changedData.dm_linkName[i], changedData.dm_linkContent[i]));
     }
     config.Flush();
+    // 同步刷新全局 wxConfigBase 缓存，确保运行期热切换主题时立即读取最新的主题色配置，同时保持未脏状态避免退出时覆写配置
+    delete wxConfigBase::Set(new wxFileConfig(wxEmptyString, wxEmptyString, App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE));
 }
 
 void SettingDialog::SetControlState() {

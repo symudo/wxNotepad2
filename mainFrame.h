@@ -290,6 +290,7 @@ private:
     void OnFocusChoice(wxMouseEvent& event);
     void OnChoiceSetFocus(wxFocusEvent& event);
     void OnOutlineSelect(wxCommandEvent& event);
+    void SyncSystemThemeIfNeeded();
     void OnSysColorChange2(wxSysColourChangedEvent& event);//解决黑暗模式时主题切换时toolbar恢复白色背景的bug
     void OnHttpRequest(wxThreadEvent& event);
     void OnRepairEncoding(wxCommandEvent& event);

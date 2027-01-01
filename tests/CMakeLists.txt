@@ -61,3 +61,5 @@ target_link_libraries(sqlite_transaction_guard_tests PRIVATE ${SQLITE3_TEST_TARG
 
 add_wxnotepad2_test(note_export_tests note_export_tests.cpp KEEP_ASSERTS)
 target_link_libraries(note_export_tests PRIVATE ${SQLITE3_TEST_TARGET})
+
+add_wxnotepad2_test(theme_helper_tests theme_helper_tests.cpp KEEP_ASSERTS)
