@@ -261,6 +261,39 @@ inline bool MaybeCaptureRevisionInTx(
         return false;
     }
 
+    const RevisionConfig cfg = NormalizeConfig(rawConfig);
+    const std::string nowUtc = nowUtcOverride.empty() ? CurrentUtcTimestamp() : nowUtcOverride;
+
+    // 0. Fast covering-index throttle pre-check before reading large NOTES/NOTE_REVISIONS blobs.
+    if (!forceRevision) {
+        sqlite3_stmt* stmt = nullptr;
+        const char* sql =
+            "SELECT CREATE_TIME "
+            "FROM NOTE_REVISIONS "
+            "WHERE NOTE_ID = ? "
+            "ORDER BY CREATE_TIME DESC, ID DESC "
+            "LIMIT 1;";
+        if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+            if (okOut) *okOut = false;
+            return false;
+        }
+        sqlite3_bind_int(stmt, 1, noteId);
+        const int rc = sqlite3_step(stmt);
+        if (rc == SQLITE_ROW) {
+            const std::string latestCreateTime = ReadColumnText(stmt, 0);
+            sqlite3_finalize(stmt);
+            if (!HasThrottleIntervalElapsed(latestCreateTime, nowUtc, cfg.snapshotIntervalMinutes)) {
+                return false;
+            }
+        } else if (rc == SQLITE_DONE) {
+            sqlite3_finalize(stmt);
+        } else {
+            sqlite3_finalize(stmt);
+            if (okOut) *okOut = false;
+            return false;
+        }
+    }
+
     // 1. Read existing NOTES row
     std::string prevContent;
     std::vector<unsigned char> prevStyleData;
@@ -294,9 +327,6 @@ inline bool MaybeCaptureRevisionInTx(
     if (prevContent == newContent && prevStyleData == newStyleData) {
         return false;
     }
-
-    const RevisionConfig cfg = NormalizeConfig(rawConfig);
-    const std::string nowUtc = nowUtcOverride.empty() ? CurrentUtcTimestamp() : nowUtcOverride;
 
     // 2. Check latest revision for duplicate suppression and throttling.
     bool hasLatest = false;
