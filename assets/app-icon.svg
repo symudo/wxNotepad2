@@ -1,100 +1,138 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
   <defs>
-    <!-- Neutral brushed titanium-graphite base -->
-    <linearGradient id="d2BgGrad" x1="16" y1="16" x2="240" y2="240" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4A4F57"/>
-      <stop offset="36%" stop-color="#32363D"/>
-      <stop offset="72%" stop-color="#23262B"/>
-      <stop offset="100%" stop-color="#1A1C20"/>
+    <!-- Notebook cover gradient (emerald-teal, harmonizes with wxNotepad2's signature green/teal theme) -->
+    <linearGradient id="coverGrad" x1="24" y1="16" x2="206" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14B8A6"/>
+      <stop offset="45%" stop-color="#0D9488"/>
+      <stop offset="100%" stop-color="#0F5E59"/>
     </linearGradient>
 
-    <!-- Diagonal brushed metallic / glass sheen sweep -->
-    <linearGradient id="d2MetalSheen" x1="16" y1="16" x2="220" y2="220" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
-      <stop offset="28%" stop-color="#E5E7EB" stop-opacity="0.06"/>
-      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.13"/>
-      <stop offset="68%" stop-color="#000000" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+    <!-- Left notebook spine gradient -->
+    <linearGradient id="spineGrad" x1="22" y1="16" x2="54" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F766E"/>
+      <stop offset="100%" stop-color="#09423E"/>
     </linearGradient>
 
-    <!-- Subtle ambient mint-cyan reflection under glyph -->
-    <radialGradient id="d2AmbientGlow" cx="36%" cy="32%" r="60%">
-      <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0"/>
-    </radialGradient>
-
-    <!-- Machined titanium chamfered specular rim -->
-    <linearGradient id="d2RimGrad" x1="18" y1="18" x2="238" y2="238" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F3F4F6" stop-opacity="0.82"/>
-      <stop offset="38%" stop-color="#9CA3AF" stop-opacity="0.42"/>
-      <stop offset="72%" stop-color="#6B7280" stop-opacity="0.32"/>
-      <stop offset="100%" stop-color="#D1D5DB" stop-opacity="0.58"/>
-    </linearGradient>
-
-    <!-- High-contrast luminous mint-cyan tree trunk & leaf -->
-    <linearGradient id="d2MintCyanGrad" x1="56" y1="54" x2="196" y2="204" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#5EEAD4"/>
-      <stop offset="50%" stop-color="#2DD4BF"/>
-      <stop offset="100%" stop-color="#22D3EE"/>
-    </linearGradient>
-
-    <!-- Crisp warm-amber accent -->
-    <linearGradient id="d2AmberGrad" x1="54" y1="50" x2="90" y2="86" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FDE68A"/>
-      <stop offset="48%" stop-color="#FBBF24"/>
-      <stop offset="100%" stop-color="#F59E0B"/>
-    </linearGradient>
-
-    <!-- Crisp bright titanium-white note bars -->
-    <linearGradient id="d2WhiteGrad" x1="108" y1="56" x2="204" y2="152" gradientUnits="userSpaceOnUse">
+    <!-- Crisp paper sheet gradient -->
+    <linearGradient id="paperGrad" x1="58" y1="28" x2="192" y2="228" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#E5E7EB"/>
+      <stop offset="100%" stop-color="#F1F5F9"/>
     </linearGradient>
 
-    <clipPath id="d2SquircleClip">
-      <rect x="16" y="16" width="224" height="224" rx="54"/>
-    </clipPath>
+    <!-- Subtle top sheen on cover -->
+    <linearGradient id="coverSheen" x1="22" y1="16" x2="22" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
 
-    <filter id="d2Shadow" x="-8%" y="-8%" width="118%" height="120%">
-      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#090A0C" flood-opacity="0.36"/>
+    <!-- Pen barrel gradient (warm amber-gold accent) -->
+    <linearGradient id="penBodyGrad" x1="-18" y1="-64" x2="18" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FCD34D"/>
+      <stop offset="45%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+
+    <!-- Pen barrel specular highlight -->
+    <linearGradient id="penHighlight" x1="-12" y1="-56" x2="2" y2="-56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Pen cap gradient (balanced mid-slate for clear visibility on both light and dark themes) -->
+    <linearGradient id="penCapGrad" x1="-16" y1="-88" x2="16" y2="-62" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#64748B"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+
+    <!-- Pen tip cone gradient -->
+    <linearGradient id="penTipGrad" x1="-16" y1="44" x2="16" y2="82" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEF3C7"/>
+      <stop offset="100%" stop-color="#FDE68A"/>
+    </linearGradient>
+
+    <!-- Soft drop shadow for notebook -->
+    <filter id="bookShadow" x="-8%" y="-6%" width="120%" height="118%">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#042F2E" flood-opacity="0.28"/>
     </filter>
-    <filter id="d2GlyphShadow" x="-12%" y="-12%" width="124%" height="128%">
-      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#090A0C" flood-opacity="0.42"/>
+
+    <!-- Crisp elevation shadow for pen -->
+    <filter id="penShadow" x="-30%" y="-20%" width="160%" height="150%">
+      <feDropShadow dx="-3" dy="6" stdDeviation="5" flood-color="#0F172A" flood-opacity="0.34"/>
     </filter>
+
+    <!-- Clip path for notebook cover -->
+    <clipPath id="coverClip">
+      <rect x="18" y="16" width="184" height="224" rx="30"/>
+    </clipPath>
   </defs>
 
-  <!-- Brushed Titanium-Graphite Squircle -->
-  <g filter="url(#d2Shadow)">
-    <g clip-path="url(#d2SquircleClip)">
-      <rect x="16" y="16" width="224" height="224" rx="54" fill="url(#d2BgGrad)"/>
-      <rect x="16" y="16" width="224" height="224" rx="54" fill="url(#d2MetalSheen)"/>
-      <rect x="16" y="16" width="224" height="224" rx="54" fill="url(#d2AmbientGlow)"/>
-      <!-- Subtle diagonal specular highlight ribbon -->
-      <path d="M-20 110 L130 -40 L215 -40 L-20 195 Z" fill="#FFFFFF" fill-opacity="0.055"/>
+  <!-- Main Notebook Body -->
+  <g filter="url(#bookShadow)">
+    <g clip-path="url(#coverClip)">
+      <!-- Cover background -->
+      <rect x="18" y="16" width="184" height="224" rx="30" fill="url(#coverGrad)"/>
+
+      <!-- Left spine -->
+      <rect x="18" y="16" width="32" height="224" fill="url(#spineGrad)"/>
+      <!-- Spine seam highlight -->
+      <rect x="49" y="16" width="2" height="224" fill="#5EEAD4" fill-opacity="0.32"/>
+
+      <!-- Subtle top sheen -->
+      <rect x="18" y="16" width="184" height="104" fill="url(#coverSheen)"/>
     </g>
-    <!-- Crisp chamfered titanium rim -->
-    <rect x="17.75" y="17.75" width="220.5" height="220.5" rx="52.25" stroke="url(#d2RimGrad)" stroke-width="3.2"/>
-    <!-- Subtle inner dark hairline for machined edge depth -->
-    <rect x="21" y="21" width="214" height="214" rx="49" stroke="#000000" stroke-opacity="0.28" stroke-width="1.2"/>
+
+    <!-- Outer crisp rim for light & dark theme separation -->
+    <rect x="19" y="17" width="182" height="222" rx="29" stroke="#FFFFFF" stroke-opacity="0.26" stroke-width="2"/>
+
+    <!-- Spine binding tabs -->
+    <rect x="29" y="54" width="10" height="28" rx="5" fill="#5EEAD4" fill-opacity="0.7"/>
+    <rect x="29" y="114" width="10" height="28" rx="5" fill="#5EEAD4" fill-opacity="0.7"/>
+    <rect x="29" y="174" width="10" height="28" rx="5" fill="#5EEAD4" fill-opacity="0.7"/>
+
+    <!-- Inner Paper Sheet -->
+    <rect x="60" y="32" width="128" height="192" rx="18" fill="url(#paperGrad)"/>
+    <rect x="60.75" y="32.75" width="126.5" height="190.5" rx="17.25" stroke="#0F766E" stroke-opacity="0.16" stroke-width="1.5"/>
+
+    <!-- Structured Tree-Note Content -->
+    <!-- Title bar -->
+    <rect x="76" y="52" width="94" height="16" rx="8" fill="#0D9488"/>
+
+    <!-- Tree hierarchy connector lines -->
+    <path d="M84 84 V170 M84 134 H98" stroke="#2DD4BF" stroke-opacity="0.72" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Row 1: Root node -->
+    <circle cx="84" cy="96" r="7" fill="#10B981"/>
+    <rect x="100" y="90" width="70" height="12" rx="6" fill="#475569"/>
+
+    <!-- Row 2: Indented child node -->
+    <circle cx="100" cy="134" r="6" fill="#14B8A6"/>
+    <rect x="114" y="128" width="54" height="12" rx="6" fill="#64748B"/>
+
+    <!-- Row 3: Sibling node -->
+    <circle cx="84" cy="172" r="7" fill="#10B981"/>
+    <rect x="100" y="166" width="46" height="12" rx="6" fill="#94A3B8"/>
   </g>
 
-  <!-- High-Contrast Mint-Cyan & Warm-Amber Tree-Note Glyph -->
-  <g filter="url(#d2GlyphShadow)">
-    <!-- Vertical trunk + right-angled branches -->
-    <path d="M72 68 V184 C72 190.627 77.373 196 84 196 H104 M72 132 H104"
-          stroke="url(#d2MintCyanGrad)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
-
-    <!-- Warm-Amber Root Node -->
-    <circle cx="72" cy="68" r="18.5" fill="url(#d2AmberGrad)"/>
-    <circle cx="72" cy="68" r="7" fill="#23262B"/>
-
-    <!-- Primary Note Bar (Top) -->
-    <rect x="108" y="56" width="92" height="24" rx="12" fill="url(#d2WhiteGrad)"/>
-
-    <!-- Indented Child Note Bar (Middle) -->
-    <rect x="116" y="120" width="84" height="24" rx="12" fill="url(#d2WhiteGrad)" fill-opacity="0.92"/>
-
-    <!-- Highlighted Leaf Note Bar (Bottom - luminous mint-cyan) -->
-    <rect x="116" y="184" width="66" height="24" rx="12" fill="url(#d2MintCyanGrad)"/>
+  <!-- Angled Modern Stylus / Pen -->
+  <g filter="url(#penShadow)">
+    <g transform="translate(180, 156) rotate(36)">
+      <!-- Pen Cap -->
+      <rect x="-15" y="-82" width="30" height="24" rx="10" fill="url(#penCapGrad)"/>
+      <rect x="-14" y="-81" width="28" height="22" rx="9" stroke="#CBD5E1" stroke-opacity="0.35" stroke-width="1.5"/>
+      <!-- Metallic Collar -->
+      <rect x="-15" y="-62" width="30" height="10" fill="#F1F5F9"/>
+      <rect x="-15" y="-54" width="30" height="2" fill="#94A3B8"/>
+      <!-- Pen Barrel -->
+      <rect x="-15" y="-52" width="30" height="94" fill="url(#penBodyGrad)"/>
+      <!-- Barrel Specular Highlight -->
+      <rect x="-11" y="-52" width="9" height="94" fill="url(#penHighlight)"/>
+      <!-- Tapered Tip Cone -->
+      <path d="M-15 42 L15 42 L3.5 76 Q0 83 -3.5 76 Z" fill="url(#penTipGrad)"/>
+      <!-- Sharp Slate Nib -->
+      <path d="M-6 66 L6 66 L2 78 Q0 82 -2 78 Z" fill="#0F172A"/>
+      <!-- Subtle crisp outline for high contrast -->
+      <path d="M-15 -72 C-15 -77.5 -10.5 -82 -5 -82 H5 C10.5 -82 15 -77.5 15 -72 V42 L3.5 76 Q0 83 -3.5 76 L-15 42 Z"
+            stroke="#0F172A" stroke-opacity="0.18" stroke-width="2" stroke-linejoin="round"/>
+    </g>
   </g>
 </svg>
