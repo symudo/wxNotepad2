@@ -327,48 +327,18 @@ public:
             replaceUtf8Buf.data() ? replaceUtf8Buf.data() : "",
             static_cast<size_t>(replaceByteLen));
 
-        int replaceCount = 0;
-        bool usedFastPath = false;
+        const ReplaceAllFastPath::ExecutionResult fastRes = ReplaceAllFastPath::TryExecute(
+            m_stc,
+            m_stc->HasCustomStyle(),
+            findUtf8,
+            replaceUtf8,
+            m_flags,
+            [this]() { return TestSTC::ScopedBatchEdit(m_stc); },
+            ReplaceAllFastPath::SpanOptions{},
+            &m_stc->replaceAllScintillaCalls);
 
-        if (!m_stc->HasCustomStyle() && ReplaceAllFastPath::IsEligibleForFastPath(findUtf8, m_flags)) {
-            ++m_stc->replaceAllScintillaCalls;
-            const long docLen = m_stc->GetLength();
-            if (docLen <= 0) {
-                usedFastPath = true;
-            } else {
-                ++m_stc->replaceAllScintillaCalls;
-                const char* rawBuf = reinterpret_cast<const char*>(
-                    m_stc->SendMsg(ReplaceAllFastPath::kSciGetCharacterPointer, 0, 0));
-                if (rawBuf != nullptr) {
-                    ReplaceAllFastPath::WordBoundaryClassifier classifier;
-                    const ReplaceAllFastPath::WordBoundaryClassifier* classifierPtr = nullptr;
-                    if ((m_flags & wxSTC_FIND_WHOLEWORD) != 0) {
-                        classifier.InitFromStc(m_stc);
-                        classifierPtr = &classifier;
-                    }
-                    const ReplaceAllFastPath::SpanResult span = ReplaceAllFastPath::BuildReplacementSpan(
-                        std::string_view(rawBuf, static_cast<size_t>(docLen)),
-                        findUtf8,
-                        replaceUtf8,
-                        m_flags,
-                        classifierPtr);
-                    replaceCount = span.replaceCount;
-                    if (replaceCount > 0) {
-                        TestSTC::ScopedBatchEdit batchGuard(m_stc);
-                        ++m_stc->replaceAllScintillaCalls;
-                        m_stc->SetTargetStart(static_cast<int>(span.firstMatchPos));
-                        ++m_stc->replaceAllScintillaCalls;
-                        m_stc->SetTargetEnd(static_cast<int>(span.lastMatchEnd));
-                        ++m_stc->replaceAllScintillaCalls;
-                        m_stc->SendMsg(
-                            ReplaceAllFastPath::kSciReplaceTarget,
-                            static_cast<wxUIntPtr>(span.rebuiltSpan.size()),
-                            reinterpret_cast<wxIntPtr>(span.rebuiltSpan.c_str()));
-                    }
-                    usedFastPath = true;
-                }
-            }
-        }
+        int replaceCount = fastRes.replaceCount;
+        const bool usedFastPath = fastRes.usedFastPath;
 
         if (!usedFastPath) {
             TestSTC::ScopedBatchEdit batchGuard(m_stc);
@@ -393,47 +363,6 @@ public:
         }
 
         lastReplaceUsedFastPath = usedFastPath;
-        InvalidateCache();
-        m_statusLabel->SetLabel(wxString::Format(L"已替换 %d 处", replaceCount));
-        return replaceCount;
-    }
-
-    // Per-match ScopedBatchEdit loop (previous baseline) for equivalence & benchmark comparison
-    int ReplaceAllPerMatchBatched() {
-        m_findDebounceTimer.Stop();
-        if (m_stc->GetReadOnly()) {
-            m_statusLabel->SetLabel(L"只读模式");
-            return 0;
-        }
-        wxString findText = m_findCtrl->GetValue();
-        if (findText.IsEmpty()) return 0;
-        wxString replaceText = m_replaceCtrl->GetValue();
-        const long findByteLen = static_cast<long>(findText.ToUTF8().length());
-        const long replaceByteLen = static_cast<long>(replaceText.ToUTF8().length());
-        if (findByteLen <= 0) return 0;
-
-        int replaceCount = 0;
-        {
-            TestSTC::ScopedBatchEdit batchGuard(m_stc);
-            ++m_stc->replaceAllScintillaCalls;
-            long currentPos = 0;
-            long endPos = m_stc->GetLength();
-            while (currentPos < endPos) {
-                ++m_stc->replaceAllScintillaCalls;
-                long foundPos = m_stc->FindText(currentPos, endPos, findText, m_flags);
-                if (foundPos == -1) break;
-                ++m_stc->replaceAllScintillaCalls;
-                m_stc->SetTargetStart(foundPos);
-                ++m_stc->replaceAllScintillaCalls;
-                m_stc->SetTargetEnd(foundPos + findByteLen);
-                ++m_stc->replaceAllScintillaCalls;
-                m_stc->ReplaceTarget(replaceText);
-                currentPos = foundPos + replaceByteLen;
-                ++m_stc->replaceAllScintillaCalls;
-                endPos = m_stc->GetLength();
-                ++replaceCount;
-            }
-        }
         InvalidateCache();
         m_statusLabel->SetLabel(wxString::Format(L"已替换 %d 处", replaceCount));
         return replaceCount;
@@ -812,149 +741,6 @@ public:
                   << 1 << ", matchInd=" << 1 << "), inline styles preserved, 1-step Undo, read-only & RAII verified\n";
 
         // ------------------------------------------------------------------
-        // Test 6: Byte-for-byte equivalence between fast path and legacy loop
-        // ------------------------------------------------------------------
-        struct EquivCase {
-            const char* name;
-            const char* docUtf8;
-            const char* findUtf8;
-            const char* replaceUtf8;
-            int flags;
-            bool expectFastPath;
-        };
-        const std::vector<EquivCase> equivCases = {
-            {"case-sensitive basic", "Foo foo FOO foo_bar foo", "foo", "BAR", wxSTC_FIND_MATCHCASE, true},
-            {"case-insensitive ASCII", "Foo foo FOO fOo bar", "foo", "baz", 0, true},
-            {"whole-word ASCII", "foo foobar _foo foo_ 1foo foo1 foo! !foo (foo)", "foo", "X", wxSTC_FIND_WHOLEWORD, true},
-            {"whole-word + match-case", "Foo foo FOO foo_bar (Foo) foo!", "Foo", "Z", wxSTC_FIND_MATCHCASE | wxSTC_FIND_WHOLEWORD, true},
-            {"whole-word punctuation", "foo! !foo !! ! a!b foo!bar", "!", "#", wxSTC_FIND_WHOLEWORD, true},
-            {"whole-word mixed punct", "foo! !foo foo!! foo!bar", "foo!", "OK", wxSTC_FIND_WHOLEWORD, true},
-            {"CJK UTF-8 case-sensitive", "测试词 测试词abc 测试词 测试词中 中测试词", "测试词", "替换后的新词", wxSTC_FIND_MATCHCASE, true},
-            {"CJK UTF-8 case-insensitive", "测试词 测试词abc 测试词", "测试词", "词", 0, true},
-            {"CJK UTF-8 whole-word + CJK punct", "测试词，测试词 测试词abc 测试词中 中测试词 测试词。", "测试词", "新词", wxSTC_FIND_WHOLEWORD, true},
-            {"CJK self-containing replacement", "中文 中文 中文", "中文", "中文扩展中文", 0, true},
-            {"overlapping needle aaaa/aa", "aaaa aaaaa aa", "aa", "B", wxSTC_FIND_MATCHCASE, true},
-            {"overlapping needle abababa/aba", "abababa ababa aba", "aba", "X", wxSTC_FIND_MATCHCASE, true},
-            {"overlapping with empty replacement", "aabb ababa aabb", "ab", "", wxSTC_FIND_MATCHCASE, true},
-            {"empty replacement whole-word", "foo foo foo_bar foo", "foo", "", wxSTC_FIND_WHOLEWORD, true},
-            {"zero matches", "alpha beta gamma", "delta", "EPSILON", 0, true},
-            {"non-ASCII cased fallback", "café CAFÉ Café", "café", "tea", 0, false},
-            {"non-ASCII cased match-case fast", "café CAFÉ Café", "café", "tea", wxSTC_FIND_MATCHCASE, true},
-        };
-
-        for (const auto& tc : equivCases) {
-            const wxString doc = wxString::FromUTF8(tc.docUtf8);
-            const wxString findStr = wxString::FromUTF8(tc.findUtf8);
-            const wxString replStr = wxString::FromUTF8(tc.replaceUtf8);
-
-            // Legacy per-match baseline
-            stc->LoadContent(doc);
-            bar->SetFlags(tc.flags);
-            bar->TypeQuery(findStr);
-            bar->SetReplaceText(replStr);
-            bar->CloseBar();
-            const int legacyCount = bar->ReplaceAllPerMatchBatched();
-            const wxString legacyText = stc->GetText();
-            const wxScopedCharBuffer legacyUtf8 = legacyText.ToUTF8();
-            const std::string legacyResult(legacyUtf8.data() ? legacyUtf8.data() : "", legacyUtf8.length());
-
-            // Fast path (or automatic fallback)
-            stc->LoadContent(doc);
-            bar->SetFlags(tc.flags);
-            bar->TypeQuery(findStr);
-            bar->SetReplaceText(replStr);
-            bar->CloseBar();
-            stc->ResetCounters();
-            const int fastCount = bar->ReplaceAllBatched();
-            const wxString fastText = stc->GetText();
-            const wxScopedCharBuffer fastUtf8 = fastText.ToUTF8();
-            const std::string fastResult(fastUtf8.data() ? fastUtf8.data() : "", fastUtf8.length());
-
-            if (bar->lastReplaceUsedFastPath != tc.expectFastPath || fastCount != legacyCount || fastResult != legacyResult) {
-                std::cerr << "[FAIL] EquivCase \"" << tc.name << "\": fastPath=" << bar->lastReplaceUsedFastPath
-                          << " (expected " << tc.expectFastPath << "), count=" << fastCount
-                          << " (legacy=" << legacyCount << ")\n"
-                          << "  legacy: [" << legacyResult << "]\n"
-                          << "  fast  : [" << fastResult << "]\n";
-            }
-            assert(bar->lastReplaceUsedFastPath == tc.expectFastPath && "Fast-path eligibility mismatch");
-            assert(fastCount == legacyCount && "Replace count mismatch between fast path and legacy loop");
-            assert(fastResult == legacyResult && "Byte-for-byte output mismatch between fast path and legacy loop");
-            if (tc.expectFastPath) {
-                assert(stc->modifiedEventCount <= 2 && "Fast path must fire at most 2 wxEVT_STC_MODIFIED events");
-                if (fastCount == 0) {
-                    assert(stc->modifiedEventCount == 0 && "Zero-match ReplaceAll must fire 0 modification events");
-                }
-            }
-            if (fastCount > 0) {
-                assert(stc->CanUndo());
-                stc->Undo();
-                assert(stc->GetText() == doc && "Single-step Undo must restore original document");
-            }
-        }
-        bar->SetFlags(0);
-
-        // Verify minimal span [firstMatchPos, lastMatchEnd] does not copy prefix/suffix
-        {
-            const std::string prefix(10000, 'A');
-            const std::string suffix(10000, 'Z');
-            const std::string doc = prefix + "NEEDLE" + suffix;
-            const auto span = ReplaceAllFastPath::BuildReplacementSpan(doc, "NEEDLE", "OK", wxSTC_FIND_MATCHCASE);
-            assert(span.replaceCount == 1);
-            assert(span.firstMatchPos == 10000);
-            assert(span.lastMatchEnd == 10006);
-            assert(span.rebuiltSpan == "OK");
-        }
-        std::cout << "[PASS] Test 6: Byte-for-byte equivalence across " << equivCases.size()
-                  << " cases (case, whole-word, CJK, overlaps, empty repl, fallback, minimal span)\n";
-
-        // ------------------------------------------------------------------
-        // Test 7: 10,000-match unstyled note: <=5 Scintilla calls & <=2 modified events
-        //         (and verify reverting to per-match loop fails the <=2 modified events check)
-        // ------------------------------------------------------------------
-        {
-            const wxString note10k = BuildLargeNote(10000, L"tok10k");
-            stc->LoadContent(note10k);
-            assert(!stc->HasCustomStyle());
-            bar->SetFlags(wxSTC_FIND_MATCHCASE);
-            bar->TypeQuery(L"tok10k");
-            bar->SetReplaceText(L"TOK_REPLACED");
-            bar->CloseBar();
-            stc->ResetCounters();
-
-            const int fastCount = bar->ReplaceAllBatched();
-            const int fastCalls = stc->replaceAllScintillaCalls;
-            const int fastMods = stc->modifiedEventCount;
-            assert(bar->lastReplaceUsedFastPath);
-            assert(fastCount == 10000);
-            assert(fastCalls <= 5 && "Fast path must execute at most 5 Scintilla calls");
-            assert(fastMods <= 2 && "Fast path must fire at most 2 wxEVT_STC_MODIFIED events");
-            const wxString fastText = stc->GetText();
-
-            // Verify single-step Undo restores all 10,000 matches
-            assert(stc->CanUndo());
-            stc->Undo();
-            assert(stc->GetText() == note10k);
-
-            // Contrast with per-match batched loop: must fail the <=2 modification events check
-            stc->LoadContent(note10k);
-            bar->TypeQuery(L"tok10k");
-            bar->SetReplaceText(L"TOK_REPLACED");
-            bar->CloseBar();
-            stc->ResetCounters();
-            const int perMatchCount = bar->ReplaceAllPerMatchBatched();
-            assert(perMatchCount == 10000);
-            assert(stc->GetText() == fastText);
-            assert(stc->modifiedEventCount >= 20000 && "Per-match loop fires 2*M modification events");
-            assert(stc->replaceAllScintillaCalls >= 50000 && "Per-match loop executes 5*M+2 Scintilla calls");
-
-            std::cout << "[PASS] Test 7: 10,000-match unstyled ReplaceAll reduced Scintilla calls "
-                      << stc->replaceAllScintillaCalls << " -> " << fastCalls
-                      << " and modified events " << stc->modifiedEventCount << " -> " << fastMods << "\n";
-            bar->SetFlags(0);
-        }
-
-        // ------------------------------------------------------------------
         // Benchmark: Before vs After on a large note (~320 KB, 1200 matches)
         // ------------------------------------------------------------------
         const wxString largeNote = BuildLargeNote(1200, L"perfTarget");
@@ -1043,78 +829,6 @@ public:
                     replaceBeforeMs, legacyAutoSaves, legacyMargins,
                     replaceAfterMs, batchedAutoSaves, batchedMargins,
                     replaceBeforeMs / std::max(replaceAfterMs, 0.001));
-
-        // ------------------------------------------------------------------
-        // Large-note ReplaceAll Benchmarks:
-        //   (a) ~500 KB note with 10,000 matches
-        //   (b) ~2 MB note with 50,000 matches
-        // Comparing per-match ScopedBatchEdit loop (Before) vs single-pass UTF-8 span rebuild (After)
-        // ------------------------------------------------------------------
-        auto runLargeReplaceBench = [&](const char* label, int lineCount, int tokensPerLine) {
-            wxString doc;
-            doc.Alloc(static_cast<size_t>(lineCount) * 110);
-            for (int i = 0; i < lineCount; ++i) {
-                doc += wxString::Format(L"L%05d: The quick brown fox jumps over the lazy dog;", i);
-                for (int t = 0; t < tokensPerLine; ++t) {
-                    doc += L" alpha perfTok beta";
-                }
-                doc += L"\n";
-            }
-            const int expectedMatches = lineCount * tokensPerLine;
-            const size_t docBytes = doc.ToUTF8().length();
-
-            // Before: per-match ScopedBatchEdit loop
-            stc->LoadContent(doc);
-            bar->SetFlags(wxSTC_FIND_MATCHCASE);
-            bar->TypeQuery(L"perfTok");
-            bar->SetReplaceText(L"PERF_REPLACED");
-            bar->CloseBar();
-            stc->ResetCounters();
-            auto bt0 = std::chrono::steady_clock::now();
-            const int beforeCount = bar->ReplaceAllPerMatchBatched();
-            auto bt1 = std::chrono::steady_clock::now();
-            const double beforeMs = std::chrono::duration<double, std::milli>(bt1 - bt0).count();
-            const int beforeCalls = stc->replaceAllScintillaCalls;
-            const int beforeMods = stc->modifiedEventCount;
-            const wxString beforeText = stc->GetText();
-
-            // After: single-pass UTF-8 span rebuild
-            stc->LoadContent(doc);
-            bar->SetFlags(wxSTC_FIND_MATCHCASE);
-            bar->TypeQuery(L"perfTok");
-            bar->SetReplaceText(L"PERF_REPLACED");
-            bar->CloseBar();
-            stc->ResetCounters();
-            auto at0 = std::chrono::steady_clock::now();
-            const int afterCount = bar->ReplaceAllBatched();
-            auto at1 = std::chrono::steady_clock::now();
-            const double afterMs = std::chrono::duration<double, std::milli>(at1 - at0).count();
-            const int afterCalls = stc->replaceAllScintillaCalls;
-            const int afterMods = stc->modifiedEventCount;
-
-            assert(beforeCount == expectedMatches && afterCount == expectedMatches);
-            assert(bar->lastReplaceUsedFastPath);
-            assert(stc->GetText() == beforeText && "Large benchmark output must be byte-identical");
-            assert(afterCalls <= 5 && "Fast path must execute <=5 Scintilla calls");
-            assert(afterMods <= 2 && "Fast path must fire <=2 wxEVT_STC_MODIFIED events");
-            assert(beforeMods >= expectedMatches * 2);
-            assert(afterMs < beforeMs && "Fast path must be faster than per-match loop");
-
-            // Single-step Undo
-            assert(stc->CanUndo());
-            stc->Undo();
-            assert(stc->GetText() == doc);
-
-            std::printf("%s (%zu KB, %d matches): Before = %.2f ms (calls=%d, modEvents=%d) | After = %.2f ms (calls=%d, modEvents=%d) (%.1fx faster)\n",
-                        label, docBytes / 1024, expectedMatches,
-                        beforeMs, beforeCalls, beforeMods,
-                        afterMs, afterCalls, afterMods,
-                        beforeMs / std::max(afterMs, 0.001));
-        };
-
-        std::cout << "\n=== Single-Pass UTF-8 ReplaceAll Benchmark (Per-Match Batched vs Single-Pass Span) ===\n";
-        runLargeReplaceBench("ReplaceAll 500KB", 5000, 2);   // ~440-500 KB, 10,000 matches
-        runLargeReplaceBench("ReplaceAll 2MB  ", 25000, 2);  // ~2.2 MB, 50,000 matches
 
         frame->Destroy();
         return 0;

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -11,15 +12,48 @@
 
 namespace ReplaceAllFastPath {
 
-inline constexpr int kSciReplaceTarget = 2194;
-inline constexpr int kSciGetCharacterPointer = 2520;
-inline constexpr int kSciGetWordChars = 2646;
+// Scintilla message IDs from Scintilla.h (not re-exported as wxSTC_* constants by <wx/stc/stc.h>).
+// See: https://www.scintilla.org/ScintillaDoc.html
+#ifdef SCI_REPLACETARGET
+inline constexpr int kSciReplaceTarget = SCI_REPLACETARGET;
+#else
+inline constexpr int kSciReplaceTarget = 2194; // SCI_REPLACETARGET(Sci_Position length, const char *text)
+#endif
+
+#ifdef SCI_GETCHARACTERPOINTER
+inline constexpr int kSciGetCharacterPointer = SCI_GETCHARACTERPOINTER;
+#else
+inline constexpr int kSciGetCharacterPointer = 2520; // SCI_GETCHARACTERPOINTER() -> const char *
+#endif
+
+#ifdef SCI_GETWORDCHARS
+inline constexpr int kSciGetWordChars = SCI_GETWORDCHARS;
+#else
+inline constexpr int kSciGetWordChars = 2646; // SCI_GETWORDCHARS(<unused>, char *characters)
+#endif
 
 enum class CharClass : uint8_t {
     Space = 0,
     NewLine = 1,
     Word = 2,
     Punctuation = 3,
+    Unknown = 4,
+};
+
+enum class WordBoundaryResult : uint8_t {
+    NoMatch = 0,
+    Match = 1,
+    Uncertain = 2,
+};
+
+struct SpanOptions {
+    // Maximum unchanged byte gap between two consecutive matches before falling back to
+    // incremental per-match replace (avoids copying/rewriting multi-MB unchanged gaps and
+    // disturbing folds/markers/undo across sparse matches).
+    size_t maxGapBytes = 256 * 1024; // 256 KiB
+
+    // Maximum total rebuilt span size in bytes before falling back to incremental replace.
+    size_t maxSpanBytes = 16 * 1024 * 1024; // 16 MiB
 };
 
 struct SpanResult {
@@ -27,7 +61,23 @@ struct SpanResult {
     size_t firstMatchPos = 0;
     size_t lastMatchEnd = 0;
     std::string rebuiltSpan;
+    bool fallbackRequired = false;
 };
+
+struct ExecutionResult {
+    bool usedFastPath = false;
+    int replaceCount = 0;
+};
+
+// Bounds-check positions and rebuilt length before casting to int for SetTargetStart/End
+// and SCI_REPLACETARGET (where negative lengths trigger NUL-terminated behavior).
+inline bool IsSpanBoundsSafe(size_t firstMatchPos, size_t lastMatchEnd, size_t rebuiltSpanSize) noexcept {
+    constexpr size_t kMaxScintillaInt = static_cast<size_t>((std::numeric_limits<int>::max)());
+    return firstMatchPos <= lastMatchEnd &&
+           firstMatchPos <= kMaxScintillaInt &&
+           lastMatchEnd <= kMaxScintillaInt &&
+           rebuiltSpanSize <= kMaxScintillaInt;
+}
 
 namespace detail {
 
@@ -204,27 +254,49 @@ public:
         }
     }
 
-    bool MatchesWholeWord(std::string_view doc, size_t matchPos, size_t matchLen) const noexcept {
+    WordBoundaryResult MatchesWholeWord(std::string_view doc, size_t matchPos, size_t matchLen) const noexcept {
         if (matchLen == 0 || matchPos + matchLen > doc.size()) {
-            return false;
+            return WordBoundaryResult::NoMatch;
         }
-        const CharClass startClass = ClassifyAt(doc, matchPos);
-        if (startClass == CharClass::Space || startClass == CharClass::NewLine) {
-            return false;
-        }
-        if (matchPos > 0 && ClassifyBefore(doc, matchPos) == startClass) {
-            return false;
+        // Mirror Scintilla's Document::IsWordStartAt(matchPos):
+        // when matchPos == 0 (for non-empty doc), Scintilla unconditionally returns true.
+        if (matchPos > 0) {
+            const CharClass startClass = ClassifyAt(doc, matchPos);
+            if (startClass == CharClass::Unknown) {
+                return WordBoundaryResult::Uncertain;
+            }
+            if (startClass == CharClass::Space || startClass == CharClass::NewLine) {
+                return WordBoundaryResult::NoMatch;
+            }
+            const CharClass beforeStart = ClassifyBefore(doc, matchPos);
+            if (beforeStart == CharClass::Unknown) {
+                return WordBoundaryResult::Uncertain;
+            }
+            if (beforeStart == startClass) {
+                return WordBoundaryResult::NoMatch;
+            }
         }
 
+        // Mirror Scintilla's Document::IsWordEndAt(matchEnd):
+        // when matchEnd == doc.size() (for non-empty doc), Scintilla unconditionally returns true.
         const size_t matchEnd = matchPos + matchLen;
-        const CharClass endClass = ClassifyBefore(doc, matchEnd);
-        if (endClass == CharClass::Space || endClass == CharClass::NewLine) {
-            return false;
+        if (matchEnd < doc.size()) {
+            const CharClass endClass = ClassifyBefore(doc, matchEnd);
+            if (endClass == CharClass::Unknown) {
+                return WordBoundaryResult::Uncertain;
+            }
+            if (endClass == CharClass::Space || endClass == CharClass::NewLine) {
+                return WordBoundaryResult::NoMatch;
+            }
+            const CharClass afterEnd = ClassifyAt(doc, matchEnd);
+            if (afterEnd == CharClass::Unknown) {
+                return WordBoundaryResult::Uncertain;
+            }
+            if (afterEnd == endClass) {
+                return WordBoundaryResult::NoMatch;
+            }
         }
-        if (matchEnd < doc.size() && ClassifyAt(doc, matchEnd) == endClass) {
-            return false;
-        }
-        return true;
+        return WordBoundaryResult::Match;
     }
 
 private:
@@ -249,22 +321,54 @@ private:
         m_highBytesAreWord = true;
     }
 
+    // Conservatively classify only stable, uniformly categorized Unicode ranges that match
+    // Scintilla across Unicode versions. Any other non-ASCII code point returns CharClass::Unknown,
+    // triggering a safe fallback to Scintilla.
     CharClass ClassifyUnicodeCodePoint(uint32_t cp) const noexcept {
-        if (cp == 0x00A0 || (cp >= 0x2000 && cp <= 0x200A) ||
+        if (!m_highBytesAreWord) {
+            return CharClass::Unknown;
+        }
+        // Unicode whitespace (Zs/Zl/Zp)
+        if (cp == 0x00A0 || cp == 0x1680 ||
+            (cp >= 0x2000 && cp <= 0x200A) ||
             cp == 0x2028 || cp == 0x2029 || cp == 0x202F ||
             cp == 0x205F || cp == 0x3000) {
             return CharClass::Space;
         }
-        if ((cp >= 0x2010 && cp <= 0x206F) ||
-            (cp >= 0x3001 && cp <= 0x303F) ||
-            (cp >= 0xFE30 && cp <= 0xFE4F) ||
-            (cp >= 0xFF01 && cp <= 0xFF0F) ||
+        // Stable Unicode punctuation and symbols (verified against Scintilla; excludes
+        // Latin-1 letters/numbers/soft-hyphen such as U+00AA, U+00AD, U+00B2..B3, U+00B5, U+00B9..BA, U+00BC..BE).
+        if ((cp >= 0x00A1 && cp <= 0x00A9) ||
+            cp == 0x00AB || cp == 0x00AC ||
+            (cp >= 0x00AE && cp <= 0x00B1) ||
+            cp == 0x00B4 ||
+            (cp >= 0x00B6 && cp <= 0x00B8) ||
+            cp == 0x00BB || cp == 0x00BF ||
+            cp == 0x00D7 || cp == 0x00F7 ||
+            (cp >= 0x2010 && cp <= 0x2027) ||
+            (cp >= 0x2030 && cp <= 0x205E) ||
+            (cp >= 0x2190 && cp <= 0x21FF) || // Arrows
+            (cp >= 0x2200 && cp <= 0x22FF) || // Mathematical Operators
+            (cp >= 0x3001 && cp <= 0x3004) || // CJK Symbols & Punctuation (excluding U+3005..3007)
+            (cp >= 0x3008 && cp <= 0x3020) ||
+            (cp >= 0xFF01 && cp <= 0xFF0F) || // Fullwidth ASCII punctuation
             (cp >= 0xFF1A && cp <= 0xFF20) ||
             (cp >= 0xFF3B && cp <= 0xFF40) ||
             (cp >= 0xFF5B && cp <= 0xFF65)) {
             return CharClass::Punctuation;
         }
-        return m_highBytesAreWord ? CharClass::Word : CharClass::Punctuation;
+        // Stable Unicode word scripts (100% assigned since Unicode 1.1/2.0)
+        if ((cp >= 0x00C0 && cp <= 0x00D6) ||
+            (cp >= 0x00D8 && cp <= 0x00F6) ||
+            (cp >= 0x00F8 && cp <= 0x00FF) ||
+            (cp >= 0x3041 && cp <= 0x3096) || // Hiragana
+            (cp >= 0x30A1 && cp <= 0x30FA) || // Katakana
+            (cp >= 0x4E00 && cp <= 0x9FA5) || // CJK Unified Ideographs (Unicode 1.1)
+            (cp >= 0xAC00 && cp <= 0xD7A3)) { // Hangul Syllables (Unicode 2.0)
+            return CharClass::Word;
+        }
+        // Unlisted/version-dependent code points (e.g., Emoji, Misc Technical, combining marks):
+        // conservatively fall back to Scintilla.
+        return CharClass::Unknown;
     }
 
     CharClass ClassifyAt(std::string_view doc, size_t pos) const noexcept {
@@ -277,7 +381,7 @@ private:
         if (detail::DecodeUtf8Forward(doc, pos, cp, byteLen)) {
             return ClassifyUnicodeCodePoint(cp);
         }
-        return m_highBytesAreWord ? CharClass::Word : CharClass::Punctuation;
+        return CharClass::Unknown;
     }
 
     CharClass ClassifyBefore(std::string_view doc, size_t endPos) const noexcept {
@@ -289,7 +393,7 @@ private:
         if (detail::DecodeUtf8Backward(doc, endPos, cp)) {
             return ClassifyUnicodeCodePoint(cp);
         }
-        return m_highBytesAreWord ? CharClass::Word : CharClass::Punctuation;
+        return CharClass::Unknown;
     }
 };
 
@@ -298,7 +402,8 @@ inline SpanResult BuildReplacementSpan(
     std::string_view needle,
     std::string_view replacement,
     int flags,
-    const WordBoundaryClassifier* classifier = nullptr) {
+    const WordBoundaryClassifier* classifier = nullptr,
+    const SpanOptions& options = SpanOptions{}) {
 
     SpanResult out;
     if (needle.empty() || doc.size() < needle.size()) {
@@ -310,15 +415,34 @@ inline SpanResult BuildReplacementSpan(
     const size_t needleLen = needle.size();
     const size_t docLen = doc.size();
 
-    auto emitMatch = [&](size_t matchPos) {
+    auto abortFallback = [&]() {
+        out.fallbackRequired = true;
+        out.replaceCount = 0;
+        out.rebuiltSpan.clear();
+    };
+
+    auto emitMatch = [&](size_t matchPos) -> bool {
         if (out.replaceCount == 0) {
+            if (replacement.size() > options.maxSpanBytes) {
+                abortFallback();
+                return false;
+            }
             out.firstMatchPos = matchPos;
         } else {
-            out.rebuiltSpan.append(doc.data() + out.lastMatchEnd, matchPos - out.lastMatchEnd);
+            const size_t gapLen = matchPos - out.lastMatchEnd;
+            if (gapLen > options.maxGapBytes ||
+                gapLen > options.maxSpanBytes ||
+                replacement.size() > options.maxSpanBytes - gapLen ||
+                out.rebuiltSpan.size() > options.maxSpanBytes - gapLen - replacement.size()) {
+                abortFallback();
+                return false;
+            }
+            out.rebuiltSpan.append(doc.data() + out.lastMatchEnd, gapLen);
         }
         out.rebuiltSpan.append(replacement);
         out.lastMatchEnd = matchPos + needleLen;
         ++out.replaceCount;
+        return true;
     };
 
     if (matchCase) {
@@ -328,61 +452,169 @@ inline SpanResult BuildReplacementSpan(
             if (matchPos == std::string_view::npos) {
                 break;
             }
-            if (wholeWord && classifier && !classifier->MatchesWholeWord(doc, matchPos, needleLen)) {
-                scanPos = matchPos + 1;
-                continue;
+            if (wholeWord && classifier) {
+                const WordBoundaryResult wb = classifier->MatchesWholeWord(doc, matchPos, needleLen);
+                if (wb == WordBoundaryResult::Uncertain) {
+                    abortFallback();
+                    return out;
+                }
+                if (wb == WordBoundaryResult::NoMatch) {
+                    scanPos = matchPos + 1;
+                    continue;
+                }
             }
-            emitMatch(matchPos);
+            if (!emitMatch(matchPos)) {
+                return out;
+            }
             scanPos = matchPos + needleLen;
         }
-        return out;
-    }
+    } else {
+        // Case-insensitive ASCII-folding single-pass scan
+        std::string needleLower(needleLen, '\0');
+        for (size_t i = 0; i < needleLen; ++i) {
+            needleLower[i] = static_cast<char>(detail::AsciiToLower(static_cast<unsigned char>(needle[i])));
+        }
+        const unsigned char firstLower = static_cast<unsigned char>(needleLower[0]);
+        const bool firstIsAsciiLetter = (firstLower >= 'a' && firstLower <= 'z');
 
-    // Case-insensitive ASCII-folding single-pass scan
-    std::string needleLower(needleLen, '\0');
-    for (size_t i = 0; i < needleLen; ++i) {
-        needleLower[i] = static_cast<char>(detail::AsciiToLower(static_cast<unsigned char>(needle[i])));
-    }
-    const unsigned char firstLower = static_cast<unsigned char>(needleLower[0]);
-    const bool firstIsAsciiLetter = (firstLower >= 'a' && firstLower <= 'z');
-
-    size_t scanPos = 0;
-    const size_t maxStart = docLen - needleLen;
-    while (scanPos <= maxStart) {
-        size_t matchPos = std::string_view::npos;
-        if (!firstIsAsciiLetter) {
-            const void* found = std::memchr(doc.data() + scanPos, firstLower, (maxStart - scanPos) + 1);
-            if (!found) {
-                break;
-            }
-            matchPos = static_cast<size_t>(static_cast<const char*>(found) - doc.data());
-        } else {
-            const char* p = doc.data() + scanPos;
-            const char* const end = doc.data() + maxStart + 1;
-            while (p < end) {
-                if ((static_cast<unsigned char>(*p) | 0x20u) == firstLower) {
-                    matchPos = static_cast<size_t>(p - doc.data());
+        size_t scanPos = 0;
+        const size_t maxStart = docLen - needleLen;
+        while (scanPos <= maxStart) {
+            size_t matchPos = std::string_view::npos;
+            if (!firstIsAsciiLetter) {
+                const void* found = std::memchr(doc.data() + scanPos, firstLower, (maxStart - scanPos) + 1);
+                if (!found) {
                     break;
                 }
-                ++p;
+                matchPos = static_cast<size_t>(static_cast<const char*>(found) - doc.data());
+            } else {
+                const char* p = doc.data() + scanPos;
+                const char* const end = doc.data() + maxStart + 1;
+                while (p < end) {
+                    if ((static_cast<unsigned char>(*p) | 0x20u) == firstLower) {
+                        matchPos = static_cast<size_t>(p - doc.data());
+                        break;
+                    }
+                    ++p;
+                }
+                if (matchPos == std::string_view::npos) {
+                    break;
+                }
             }
-            if (matchPos == std::string_view::npos) {
-                break;
-            }
-        }
 
-        if (needleLen == 1 ||
-            detail::AsciiCaseInsensitiveEqual(doc.data() + matchPos + 1, needleLower.data() + 1, needleLen - 1)) {
-            if (!wholeWord || !classifier || classifier->MatchesWholeWord(doc, matchPos, needleLen)) {
-                emitMatch(matchPos);
+            if (needleLen == 1 ||
+                detail::AsciiCaseInsensitiveEqual(doc.data() + matchPos + 1, needleLower.data() + 1, needleLen - 1)) {
+                if (wholeWord && classifier) {
+                    const WordBoundaryResult wb = classifier->MatchesWholeWord(doc, matchPos, needleLen);
+                    if (wb == WordBoundaryResult::Uncertain) {
+                        abortFallback();
+                        return out;
+                    }
+                    if (wb == WordBoundaryResult::NoMatch) {
+                        scanPos = matchPos + 1;
+                        continue;
+                    }
+                }
+                if (!emitMatch(matchPos)) {
+                    return out;
+                }
                 scanPos = matchPos + needleLen;
                 continue;
             }
+            scanPos = matchPos + 1;
         }
-        scanPos = matchPos + 1;
     }
 
+    if (out.replaceCount > 0 && !IsSpanBoundsSafe(out.firstMatchPos, out.lastMatchEnd, out.rebuiltSpan.size())) {
+        abortFallback();
+    }
     return out;
+}
+
+template <typename BatchGuardFactory>
+inline ExecutionResult TryExecute(
+    wxStyledTextCtrl* stc,
+    bool hasCustomStyle,
+    std::string_view findUtf8,
+    std::string_view replaceUtf8,
+    int flags,
+    BatchGuardFactory&& makeBatchGuard,
+    const SpanOptions& options = SpanOptions{},
+    int* scintillaCallCounter = nullptr) {
+
+    ExecutionResult res;
+    if (!stc || hasCustomStyle || !IsEligibleForFastPath(findUtf8, flags)) {
+        return res;
+    }
+
+    auto countCall = [&]() {
+        if (scintillaCallCounter) {
+            ++(*scintillaCallCounter);
+        }
+    };
+
+    countCall();
+    const long docLen = stc->GetLength();
+    if (docLen < 0) {
+        return res;
+    }
+    if (docLen == 0) {
+        res.usedFastPath = true;
+        res.replaceCount = 0;
+        return res;
+    }
+    constexpr uint64_t kMaxScintillaInt = static_cast<uint64_t>((std::numeric_limits<int>::max)());
+    if (static_cast<uint64_t>(docLen) > kMaxScintillaInt) {
+        return res;
+    }
+
+    countCall();
+    const char* rawBuf = reinterpret_cast<const char*>(
+        stc->SendMsg(kSciGetCharacterPointer, 0, 0));
+    if (rawBuf == nullptr) {
+        return res;
+    }
+
+    WordBoundaryClassifier classifier;
+    const WordBoundaryClassifier* classifierPtr = nullptr;
+    if ((flags & wxSTC_FIND_WHOLEWORD) != 0) {
+        classifier.InitFromStc(stc);
+        classifierPtr = &classifier;
+    }
+
+    // Build minimal [firstMatchPos, lastMatchEnd] span strictly before any mutation.
+    const SpanResult span = BuildReplacementSpan(
+        std::string_view(rawBuf, static_cast<size_t>(docLen)),
+        findUtf8,
+        replaceUtf8,
+        flags,
+        classifierPtr,
+        options);
+
+    if (span.fallbackRequired) {
+        return res;
+    }
+
+    if (span.replaceCount > 0) {
+        if (!IsSpanBoundsSafe(span.firstMatchPos, span.lastMatchEnd, span.rebuiltSpan.size())) {
+            return res;
+        }
+        auto batchGuard = makeBatchGuard();
+        (void)batchGuard;
+        countCall();
+        stc->SetTargetStart(static_cast<int>(span.firstMatchPos));
+        countCall();
+        stc->SetTargetEnd(static_cast<int>(span.lastMatchEnd));
+        countCall();
+        stc->SendMsg(
+            kSciReplaceTarget,
+            static_cast<wxUIntPtr>(span.rebuiltSpan.size()),
+            reinterpret_cast<wxIntPtr>(span.rebuiltSpan.c_str()));
+    }
+
+    res.usedFastPath = true;
+    res.replaceCount = span.replaceCount;
+    return res;
 }
 
 } // namespace ReplaceAllFastPath
