@@ -107,6 +107,7 @@ void MyTreeCtrl::HideRecent(){
         return;
     }
     wxTreeItemId recentRoot = it->second;
+    AdvanceSelectionGeneration();
     wxTreeItemId sel = GetSelection();
     if (sel.IsOk() && (sel == recentRoot || IsTreeItemDescendant(recentRoot, sel))){
         auto folderIt = m_idToItem.find(FolderRootID);
@@ -149,6 +150,7 @@ void MyTreeCtrl::HideTags(){
         return;
     }
     wxTreeItemId tagsRoot = it->second;
+    AdvanceSelectionGeneration();
     wxTreeItemId sel = GetSelection();
     if (sel.IsOk() && (sel == tagsRoot || IsTreeItemDescendant(tagsRoot, sel))){
         auto folderIt = m_idToItem.find(FolderRootID);
@@ -165,6 +167,7 @@ void MyTreeCtrl::HideTags(){
 
 void MyTreeCtrl::Initialization(){
     sqlite3* db = GetMyAppInstance()->db;
+    AdvanceSelectionGeneration();
     DeleteAllItems();
     //初始化文件夹和回收站
     MyTreeItemData* hiddenRootData = new MyTreeItemData(HiddenRootID, 0, "HiddenROOT", 0, TreeIcon::ICON_DEFAULT_FOLDER, -1, true, false, false);
@@ -720,14 +723,15 @@ void MyTreeCtrl::RestoreNoteContent(){
     if (!data || data->IsFolder())return;
 
     sqlite3* db = GetMyAppInstance()->db;
-    std::vector<uint32_t>* styleData = new std::vector<uint32_t>();
-    wxString noteContent = GetNoteContent(db, currentItem, *styleData);
-    wxTreeEvent evt(EVT_SHOW_NODE_CONTENT, GetId());
-    evt.SetItem(currentItem);
-    evt.SetString(noteContent); // 使用SetString传递字符串
-    int state = data->GetStateIcon() << 1 | (type == TrashItemID ? 1 : 0);
-    evt.SetInt(state);
-    evt.SetClientData(styleData);
+    const uint64_t generation = AdvanceSelectionGeneration();
+    auto payload = std::make_shared<NoteContentPayload>();
+    payload->generation = generation;
+    payload->noteID = data->GetNoteID();
+    payload->itemType = type;
+    payload->isFolder = data->IsFolder();
+    payload->indicatorState = data->GetStateIcon() << 1 | (type == TrashItemID ? 1 : 0);
+    payload->content = GetNoteContent(db, currentItem, payload->styleData);
+    ShowNoteContentEvent evt(EVT_SHOW_NOTE_CONTENT, GetId(), std::move(payload));
     wxPostEvent(m_mainFrame, evt);
 }
 
@@ -1205,6 +1209,7 @@ void MyTreeCtrl::DeleteTrashedItemWithConfirm(wxTreeItemId item){
     sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
     DeleteItemAndData(db, item);
     sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    AdvanceSelectionGeneration();
     Delete(item);
     if (parentItem.IsOk()){
         sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
@@ -1251,6 +1256,7 @@ void MyTreeCtrl::RemoveTagWithConfirm(wxTreeItemId item){
     int tagID = itemData->GetID();
     RemoveTagFromTags(db, tagID);
     m_TagsList.erase(tagID);
+    AdvanceSelectionGeneration();
     Delete(item);
 }
 
@@ -1321,11 +1327,10 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
     //构造事件内容，发送自定义事件，事件内容：要显示的信息。
     //节点分类：文件夹、笔记、标签、剪贴板
     m_prev = event.GetOldItem();
+    const uint64_t generation = AdvanceSelectionGeneration();
     wxString info = wxEmptyString;
     auto currentItem = event.GetItem();
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(currentItem));
-    wxTreeEvent evt(EVT_SHOW_NODE_CONTENT, GetId());
-    evt.SetItem(currentItem);
     int itemType = GetTreeItemType(currentItem);
     sqlite3* db = GetMyAppInstance()->db;
 
@@ -1341,6 +1346,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
     case WebCollectionRootID:
     case WebCollectionItemID:
     {
+        if (!itemData) return;
         if (itemType == TrashRootID) {
             EnsureTrashLoaded();
         }
@@ -1357,12 +1363,14 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             }
             m_mainFrame->SetStatusText(info, 0);
             m_mainFrame->switchToScintillaCtrl();
-            auto styleData = new std::vector<uint32_t>();
-            wxString noteContent = GetNoteContent(db, currentItem, *styleData);
-            evt.SetString(noteContent); // 使用SetString传递字符串
-            int state = itemData->GetStateIcon() << 1 | (itemType == TrashItemID ? 1 : 0);
-            evt.SetInt(state);
-            evt.SetClientData(styleData);
+            auto payload = std::make_shared<NoteContentPayload>();
+            payload->generation = generation;
+            payload->noteID = itemData->GetNoteID();
+            payload->itemType = itemType;
+            payload->isFolder = itemData->IsFolder();
+            payload->indicatorState = itemData->GetStateIcon() << 1 | (itemType == TrashItemID ? 1 : 0);
+            payload->content = GetNoteContent(db, currentItem, payload->styleData);
+            ShowNoteContentEvent evt(EVT_SHOW_NOTE_CONTENT, GetId(), std::move(payload));
             wxPostEvent(m_mainFrame, evt);
         }
         SetFocus();
@@ -1374,7 +1382,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
         m_mainFrame->SetStatusText(info, 0);
 
         m_mainFrame->switchToCardViewPanel();
-        auto cardList = std::make_unique<std::vector<CardData>>();
+        auto cardList = std::make_shared<std::vector<CardData>>();
         std::unordered_map<int, wxString> tagNotesMap;
 
         if (db){
@@ -1421,17 +1429,18 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             CardData cardData{ 0, childData->GetName(), "", "", CutStringForPreview(content), childData->GetID(), it, -1 };
             cardList->push_back(std::move(cardData));
         }
-        evt.SetClientData(cardList.release());
+        ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList));
         wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
         break;
     }
     case TagItemID:
     {
+        if (!itemData) return;
         info = MakePath(currentItem);
         m_mainFrame->SetStatusText(info, 0);
 
         m_mainFrame->switchToCardViewPanel();
-        auto cardList = std::make_unique<std::vector<CardData>>();
+        auto cardList = std::make_shared<std::vector<CardData>>();
         auto tagItemID = itemData->GetID();
 
         if (db && tagItemID >= 1){
@@ -1482,7 +1491,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             sqlite3_finalize(stmt);
         }
 
-        evt.SetClientData(cardList.release());
+        ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList));
         wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
         break;
     }
@@ -1492,8 +1501,8 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
         m_mainFrame->SetStatusText(info, 0);
         m_mainFrame->switchToCardViewPanel();
 
-        auto cardList = new std::vector<CardData>();
-        evt.SetClientData(cardList);
+        auto cardList = std::make_shared<std::vector<CardData>>();
+        ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList));
         wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
         break;
     }
@@ -1504,7 +1513,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
         info = MakePath(currentItem) + GetItemText(currentItem);
         m_mainFrame->SetStatusText(info, 0);
         m_mainFrame->switchToCardViewPanel();
-        auto cardList = std::make_unique<std::vector<CardData>>();
+        auto cardList = std::make_shared<std::vector<CardData>>();
         const char* timeField = nullptr;
         const wchar_t* timePrefix = nullptr;
 
@@ -1572,7 +1581,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             sqlite3_finalize(stmt);
         }
 
-        evt.SetClientData(cardList.release());
+        ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList));
         wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
         break;
     }
@@ -1581,7 +1590,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
         info = MakePath(currentItem) + GetItemText(currentItem);
 
         m_mainFrame->switchToCardViewPanel();
-        auto cardList = std::make_unique<std::vector<CardData>>();
+        auto cardList = std::make_shared<std::vector<CardData>>();
         auto searchRootData = static_cast<MyTreeItemData*>(GetItemData(m_idToItem[SearchRootID]));
         auto findText = searchRootData->GetName();
         std::unordered_set<int> matchedPathIds;
@@ -1681,7 +1690,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
         }
 
         int resultCount = static_cast<int>(cardList->size());
-        evt.SetClientData(cardList.release());
+        ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList));
         wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
 
         info += wxString::Format(L"\t\t找到%d条结果", resultCount);
@@ -1981,6 +1990,7 @@ void MyTreeCtrl::OnItemMenu(wxTreeEvent& event){
     {
         menu.Append(MainFrame::MENU_HIDE_SEARCH, L"关闭搜索");
         menu.Bind(wxEVT_MENU, [this](wxCommandEvent&){
+            AdvanceSelectionGeneration();
             SelectItem(m_idToItem[FolderRootID]);
             if (m_idToItem.count(SearchRootID)){
                 SetEvtHandlerEnabled(false);
@@ -2317,12 +2327,12 @@ void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
     }
     m_pendingTrashChildren.clear();
     m_trashLoaded = true;
+    AdvanceSelectionGeneration();
     DeleteChildren(m_idToItem[TrashRootID]);
     SetItemHasChildren(m_idToItem[TrashRootID], false);
-    wxTreeEvent evt(EVT_SHOW_NODE_CONTENT, GetId());
-    evt.SetItem(currentItem);
-    auto cardList = new std::vector<CardData>();
-    evt.SetClientData(cardList);
+    const uint64_t generation = AdvanceSelectionGeneration();
+    auto cardList = std::make_shared<std::vector<CardData>>();
+    ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList));
     wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
     event.Skip();
 }
@@ -2680,6 +2690,7 @@ void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
     if (allSuccess && sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK){
     } else{
         sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        AdvanceSelectionGeneration();
         SetEvtHandlerEnabled(false);
         for (auto it = createdIds.rbegin(); it != createdIds.rend(); ++it){
             auto itemIt = m_idToItem.find(*it);
@@ -3064,6 +3075,7 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
     }
     if (shouldRollback || sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK){
         sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        AdvanceSelectionGeneration();
         SetEvtHandlerEnabled(false);
         for (auto it = createdIds.rbegin(); it != createdIds.rend(); ++it){
             auto itemIt = m_idToItem.find(*it);
@@ -3349,16 +3361,15 @@ void MyTreeCtrl::PostEventToCardViewPanel(const wxTreeItemId& currentItem){
     auto data = static_cast<MyTreeItemData*>(GetItemData(currentItem));
     if (!data || !data->IsFolder())return;
 
-    wxTreeEvent evt(EVT_SHOW_NODE_CONTENT, GetId());
-    evt.SetItem(currentItem);
     sqlite3* db = GetMyAppInstance()->db;
 
     m_mainFrame->switchToCardViewPanel();
-    auto cardList = std::make_unique<std::vector<CardData>>();
+    auto cardList = std::make_shared<std::vector<CardData>>();
     if (!LoadFolderCardList(db, currentItem, *cardList)){
         return;
     }
-    evt.SetClientData(cardList.release());
+    const uint64_t generation = AdvanceSelectionGeneration();
+    ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList));
     wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
 }
 
@@ -3502,6 +3513,9 @@ wxTreeItemId MyTreeCtrl::TreeSwapSiblings(wxTreeItemId& currentItem, int directi
     while (child.IsOk()){
         CopyItemRecursivelyAndMoveData(child, newUp, mapToUpdate);
         child = GetNextChild(oldDown, cookie);
+    }
+    if (oldDown == GetSelection()){
+        AdvanceSelectionGeneration();
     }
     SetEvtHandlerEnabled(false);
     Delete(oldDown);
@@ -3807,6 +3821,7 @@ wxTreeItemId MyTreeCtrl::TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem
         return wxTreeItemId();
     }
 
+    AdvanceSelectionGeneration();
     SetEvtHandlerEnabled(false);
     Delete(fromItem);
     SetEvtHandlerEnabled(true);

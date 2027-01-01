@@ -961,7 +961,7 @@ void MainFrame::InitUI() {
 
 void MainFrame::InitBind() {
     //控件事件
-    Bind(EVT_SHOW_NODE_CONTENT, &MainFrame::OnShowNoteContent, this);
+    Bind(EVT_SHOW_NOTE_CONTENT, &MainFrame::OnShowNoteContent, this);
     Bind(EVT_CARD_LEFT_DCLICK, &MyTreeCtrl::OnMyCardViewPanelDClick, m_tree);
     m_tree->InitBind();
     Bind(wxEVT_SYS_COLOUR_CHANGED, &MainFrame::OnSysColorChange2, this);
@@ -2150,32 +2150,27 @@ void MainFrame::TouchNoteAccessTime(int noteID) {
     }
 }
 
-void MainFrame::OnShowNoteContent(wxTreeEvent& event) {
-    wxString content = event.GetString();
-    int i = event.GetInt();
-    auto styleData = static_cast<std::vector<uint32_t>*>(event.GetClientData());
-    ResetAutoSaveSession();
-    if (styleData) {
-        m_scintilla->LoadContent(content, i, *styleData);
-    } else {
-        std::vector<uint32_t> emptyStyles;
-        m_scintilla->LoadContent(content, i, emptyStyles);
+void MainFrame::OnShowNoteContent(ShowNoteContentEvent& event) {
+    if (m_exiting || IsBeingDeleted() || !m_tree || !m_scintilla) {
+        return;
     }
-    wxTreeItemId item = event.GetItem();
-    if (item.IsOk() && m_tree) {
-        int type = m_tree->GetTreeItemType(item);
-        auto itemData = static_cast<MyTreeItemData*>(m_tree->GetItemData(item));
-        if (itemData && !itemData->IsFolder() && itemData->GetNoteID() != -1 &&
-            (type == MyTreeCtrl::FolderItemID || type == MyTreeCtrl::WebCollectionItemID)) {
-            m_currentNoteID = itemData->GetNoteID();
-            TouchNoteAccessTime(m_currentNoteID);
-        }
+    if (event.GetGeneration() != m_tree->GetSelectionGeneration()) {
+        return;
+    }
+    auto payload = event.GetPayload();
+    if (!payload) {
+        return;
+    }
+    ResetAutoSaveSession();
+    m_scintilla->LoadContent(payload->content, payload->indicatorState, payload->styleData);
+    if (!payload->isFolder && payload->noteID != -1 &&
+        (payload->itemType == MyTreeCtrl::FolderItemID ||
+         payload->itemType == MyTreeCtrl::WebCollectionItemID)) {
+        m_currentNoteID = payload->noteID;
+        TouchNoteAccessTime(m_currentNoteID);
     }
     m_outlineNeedUpdate = true;
     RefreshOutlineChoice();
-    //m_scintilla->SetFocus();
-    delete styleData;
-    event.Skip();
 }
 
 void MainFrame::OnEditTags(wxCommandEvent& event) {

@@ -12,6 +12,8 @@
 #include <wx/stattext.h>
 #include <wx/treebase.h>
 
+class ShowFolderContentEvent;
+
 // 定义卡片的数据结构
 struct CardData{
     int type;        // 0: 文件夹, 1: 笔记
@@ -63,7 +65,7 @@ private:
     std::vector<CardData> m_currentCards;
     std::string m_cachedIconColor;
     void EnsureCardIcons();
-    void OnShowFolderContent(wxTreeEvent& event);
+    void OnShowFolderContent(ShowFolderContentEvent& event);
     void OnSize2(wxSizeEvent& event);
 };
 

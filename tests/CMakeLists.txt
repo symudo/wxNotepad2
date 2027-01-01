@@ -40,3 +40,6 @@ if(TARGET wx::stc)
 endif()
 
 add_wxnotepad2_test(tree_save_gate_tests tree_save_gate_tests.cpp KEEP_ASSERTS)
+
+add_wxnotepad2_test(display_events_test display_events_test.cpp KEEP_ASSERTS)
+target_include_directories(display_events_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/wx_stubs")

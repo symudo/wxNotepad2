@@ -150,7 +150,7 @@ MyCardViewPanel::MyCardViewPanel(wxWindow* parent, wxWindowID id)
     m_mainSizer->Add(m_emptyMessageText, 0, wxALIGN_CENTER_HORIZONTAL | wxALL, 10);
     m_mainSizer->Hide(m_emptyMessageText);
 
-    Bind(EVT_SHOW_NODE_CONTENT, &MyCardViewPanel::OnShowFolderContent, this);
+    Bind(EVT_SHOW_FOLDER_CONTENT, &MyCardViewPanel::OnShowFolderContent, this);
     Bind(wxEVT_SIZE, &MyCardViewPanel::OnSize2, this);
     // SetFocus();
 }
@@ -250,18 +250,22 @@ void MyCardViewPanel::ApplyTheme(bool isDark, bool reloadCards) {
     }
 }
 
-void MyCardViewPanel::OnShowFolderContent(wxTreeEvent& event){
-    std::unique_ptr<std::vector<CardData>> cardList(static_cast<std::vector<CardData>*>(event.GetClientData()));
-
-    if (!cardList) return;
-
-    auto* mf = static_cast<MainFrame*>(wxGetTopLevelParent(this));
-    if (!mf || !mf->m_tree) return;
-    auto item1 = mf->m_tree->GetSelection();
-    auto item2 = event.GetItem();
-    if (item1 == item2){
-        LoadCards(*cardList);
+void MyCardViewPanel::OnShowFolderContent(ShowFolderContentEvent& event){
+    if (IsBeingDeleted()) {
+        return;
     }
+    auto* mf = static_cast<MainFrame*>(wxGetTopLevelParent(this));
+    if (!mf || mf->IsExiting() || mf->IsBeingDeleted() || !mf->m_tree) {
+        return;
+    }
+    if (event.GetGeneration() != mf->m_tree->GetSelectionGeneration()) {
+        return;
+    }
+    const auto& cardList = event.GetCards();
+    if (!cardList) {
+        return;
+    }
+    LoadCards(*cardList);
 }
 
 void MyCardViewPanel::OnSize2(wxSizeEvent& event){

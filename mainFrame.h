@@ -13,6 +13,7 @@
 
 class MyTreeCtrl;
 class MyCardViewPanel;
+class ShowNoteContentEvent;
 class wxTreeEvent;
 class MyTrayIcon;
 class TagDialog;
@@ -38,6 +39,7 @@ public:
     void FlushAutoSave();
     void ResetAutoSaveSession();
     bool SaveCurrentNoteIfModified();
+    bool IsExiting() const { return m_exiting; }
     int GetCurrentNoteID() const { return m_currentNoteID; }
     int GetCurrentSimplebookPageID() { return m_simplebook->GetSelection(); }
     void FreezeSplitter()const { m_splitter->Freeze(); }
@@ -264,7 +266,7 @@ private:
     void TouchNoteAccessTime(int noteID);
     void OnAutoSaveTimer(wxTimerEvent& event);
     void OnActivate(wxActivateEvent& event);
-    void OnShowNoteContent(wxTreeEvent& event);
+    void OnShowNoteContent(ShowNoteContentEvent& event);
     void OnEditTags(wxCommandEvent& event);
     void OnGlobalSettings(wxCommandEvent& event);
     void OnCheckUpdate(wxCommandEvent& event);
