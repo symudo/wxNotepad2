@@ -4,6 +4,8 @@
 #include "wx/treectrl.h"
 #include <wx/bmpbndl.h>
 #include <wx/vector.h>
+#include <cstdint>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -12,6 +14,7 @@
 struct sqlite3;
 struct CardData;
 class MainFrame;
+class NoteExportSession;
 class wxMenu;
 
 struct PathRecord{
@@ -99,7 +102,7 @@ public:
     void ApplyTheme(bool isDark);
 
     void AddWebCollection(const wxString& url, const wxString& title, const wxString& content);
-    void SwitchToWebCollectionNote();
+    int SwitchToWebCollectionNote();
 
     void ExecuteGlobalSearch(const wxString& findText);
     void RenameCurrentItem(wxString& newName);
@@ -115,6 +118,7 @@ public:
     void OnEmptyRecycleBin(wxCommandEvent& event);
     void OnDeleteItem(wxCommandEvent& event);
     void OnRemoveToTrash(wxCommandEvent& event);
+    void OnRestoreFromTrash(wxCommandEvent& event);
     void OnRenameItem(wxCommandEvent& event);
     void OnNewFolder(wxCommandEvent& event);
     void OnNewNote(wxCommandEvent& event);
@@ -154,7 +158,10 @@ public:
         HiddenRootID = -1,
     };
     wxTreeItemId GetCurrentItem() const{ return m_currentItem; }
+    uint64_t GetSelectionGeneration() const{ return m_selectionGeneration; }
 private:
+    uint64_t AdvanceSelectionGeneration(){ return ++m_selectionGeneration; }
+    uint64_t m_selectionGeneration = 0;
     MainFrame* m_mainFrame;
     wxVector<wxBitmapBundle> m_treeImages;
     wxSize m_treeIconSize;
@@ -191,12 +198,13 @@ private:
     inline bool IsTreeItemDescendant(wxTreeItemId parent, wxTreeItemId child);
     bool IsTreeItemAlive(const wxTreeItemId& target) const;
     //事件辅助，数据库操作
+    bool SaveEditableNoteBeforeMutation(const wxTreeItemId& item, const wxString& failureStatusMessage = L"保存笔记失败，已取消操作", bool forceRevision = false);
     wxTreeItemId TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem, int flag);
     long long AppendNewRecordToPaths(sqlite3* db, wxString& name, int parentID, int type, int order, int stateIcon, int noteID, int trashed);
     long long AppendNewRecordToNotes(sqlite3* db, const wxString& content, int pathId, const wxString& url);
     void UpdateStateIcon(sqlite3* db, wxTreeItemId item);
-    void AddTagForNote(wxTreeItemId item, int tagID);
-    void RemoveTagForNote(wxTreeItemId item, int tagID);
+    bool AddTagForNote(wxTreeItemId item, int tagID);
+    bool RemoveTagForNote(wxTreeItemId item, int tagID);
     int AddNewTag(sqlite3* db, wxString& name);
     //获取笔记的标签
     wxString GetNoteTags(sqlite3* db, int pathID);
@@ -210,8 +218,8 @@ private:
     std::vector<int> GetRecentNotes(sqlite3* db, int type, int maxCount);
     //获取笔记时间戳,type=0为创建时间，1为修改时间,2为访问时间
     wxString GetNoteTimestamp(sqlite3* db, int noteID, int type);
-    void RemoveTagFromTags(sqlite3* db, int tagID);
-    void DeleteItemAndData(sqlite3* db, wxTreeItemId item);
+    bool RemoveTagFromTags(sqlite3* db, int tagID);
+    bool DeleteItemAndData(sqlite3* db, wxTreeItemId item, std::vector<int>& deletedIds);
     void DeleteTrashedItemWithConfirm(wxTreeItemId item);
     void RemoveTagWithConfirm(wxTreeItemId item);
     //构造文件夹路径字符串
@@ -221,8 +229,9 @@ private:
     wxString GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<uint32_t>& styleData);
     wxString GetWebNoteUrl(sqlite3* db, wxTreeItemId& item);
 
-    void ExportNode(const wxString& path, const wxTreeItemId& item);
+    void ExportNode(const wxString& path, const wxTreeItemId& item, NoteExportSession& session, std::unordered_set<std::wstring>& usedNames);
     void RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item);
+    void RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, NoteExportSession& session, std::unordered_set<std::wstring>& usedNames);
     bool ImportSingleNote(const wxTreeItemId& root, const wxString& filepath, std::vector<int>* createdIds = nullptr);
     void RecursiveImportFolder(const wxTreeItemId& parentTreeItem, const wxString& currentFolderPath);
     //递归复制节点，并处理data，不涉及数据库
@@ -231,6 +240,7 @@ private:
     bool UpdateNodeOrderForParent(sqlite3* db, wxTreeItemId parentItem);
     bool LoadFolderCardList(sqlite3* db, const wxTreeItemId& folderItem, std::vector<CardData>& cardList);
     void PostEventToCardViewPanel(const wxTreeItemId& currentItem);
+    void RunGlobalSearch(const wxString& findText);
     void AppendNoteTagAndCopyMenuItems(wxMenu& menu, const wxTreeItemId& clickedItem, int itemID);
     int GetIconIndex(int stateicon, bool refreshImages = true);
     wxTreeItemId TreeSwapSiblings(wxTreeItemId& currentItem, int direction);

@@ -1,36 +1,77 @@
 cmake_minimum_required(VERSION 3.20)
-project(wxNotepad2Tests LANGUAGES CXX)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(wxNotepad2Tests LANGUAGES CXX)
+    enable_testing()
+endif()
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-enable_testing()
+function(add_wxnotepad2_test target_name source_file)
+    cmake_parse_arguments(ARG "KEEP_ASSERTS" "" "" ${ARGN})
 
-add_executable(custom_link_tests custom_link_tests.cpp)
-target_include_directories(custom_link_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+    add_executable(${target_name} ${source_file})
+    target_include_directories(${target_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
-if(MSVC)
-    target_compile_options(custom_link_tests PRIVATE /utf-8 /W4)
+    if(MSVC)
+        target_compile_options(${target_name} PRIVATE /utf-8 /W4)
+        if(ARG_KEEP_ASSERTS)
+            target_compile_options(${target_name} PRIVATE /UNDEBUG)
+        endif()
+    else()
+        target_compile_options(${target_name} PRIVATE -Wall -Wextra -Werror)
+        if(ARG_KEEP_ASSERTS)
+            target_compile_options(${target_name} PRIVATE -UNDEBUG)
+        endif()
+    endif()
+
+    add_test(NAME ${target_name} COMMAND ${target_name})
+endfunction()
+
+add_wxnotepad2_test(custom_link_tests custom_link_tests.cpp)
+add_wxnotepad2_test(quick_switch_matcher_tests QuickSwitchMatcherTest.cpp KEEP_ASSERTS)
+add_wxnotepad2_test(file_url_validator_tests test_file_url_validator.cpp)
+
+if(TARGET wx::stc)
+    add_wxnotepad2_test(find_replace_regression_test find_replace_regression_test.cpp KEEP_ASSERTS)
+    target_link_libraries(find_replace_regression_test PRIVATE wx::core wx::base wx::stc)
+    set_tests_properties(find_replace_regression_test PROPERTIES TIMEOUT 60)
+endif()
+
+add_wxnotepad2_test(tree_save_gate_tests tree_save_gate_tests.cpp KEEP_ASSERTS)
+
+add_wxnotepad2_test(display_events_test display_events_test.cpp KEEP_ASSERTS)
+target_include_directories(display_events_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/wx_stubs")
+
+add_wxnotepad2_test(card_view_layout_tests card_view_layout_tests.cpp KEEP_ASSERTS)
+
+if(NOT TARGET unofficial::sqlite3::sqlite3)
+    find_package(unofficial-sqlite3 CONFIG QUIET)
+endif()
+if(TARGET unofficial::sqlite3::sqlite3)
+    set(SQLITE3_TEST_TARGET unofficial::sqlite3::sqlite3)
 else()
-    target_compile_options(custom_link_tests PRIVATE -Wall -Wextra -Werror)
+    find_package(SQLite3 REQUIRED)
+    set(SQLITE3_TEST_TARGET SQLite::SQLite3)
 endif()
 
-add_test(NAME custom_link_tests COMMAND custom_link_tests)
+add_wxnotepad2_test(sqlite_transaction_guard_tests sqlite_transaction_guard_tests.cpp KEEP_ASSERTS)
+target_link_libraries(sqlite_transaction_guard_tests PRIVATE ${SQLITE3_TEST_TARGET})
 
-add_executable(note_link_tests note_link_tests.cpp)
-target_include_directories(note_link_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+add_wxnotepad2_test(note_export_tests note_export_tests.cpp KEEP_ASSERTS)
+target_link_libraries(note_export_tests PRIVATE ${SQLITE3_TEST_TARGET})
 
-find_package(SQLite3 QUIET)
-if(SQLite3_FOUND)
-    target_compile_definitions(note_link_tests PRIVATE NOTE_LINK_TESTS_WITH_SQLITE=1)
-    target_link_libraries(note_link_tests PRIVATE SQLite::SQLite3)
-endif()
+add_wxnotepad2_test(note_revision_tests note_revision_tests.cpp KEEP_ASSERTS)
+target_link_libraries(note_revision_tests PRIVATE ${SQLITE3_TEST_TARGET})
 
-if(MSVC)
-    target_compile_options(note_link_tests PRIVATE /utf-8 /W4)
-else()
-    target_compile_options(note_link_tests PRIVATE -Wall -Wextra -Werror)
-endif()
+add_wxnotepad2_test(global_search_title_match_test global_search_title_match_test.cpp KEEP_ASSERTS)
+target_link_libraries(global_search_title_match_test PRIVATE ${SQLITE3_TEST_TARGET})
 
-add_test(NAME note_link_tests COMMAND note_link_tests)
+add_wxnotepad2_test(note_link_tests note_link_tests.cpp KEEP_ASSERTS)
+target_compile_definitions(note_link_tests PRIVATE NOTE_LINK_TESTS_WITH_SQLITE=1)
+target_link_libraries(note_link_tests PRIVATE ${SQLITE3_TEST_TARGET})
+
+add_wxnotepad2_test(theme_helper_tests theme_helper_tests.cpp KEEP_ASSERTS)
+
+add_wxnotepad2_test(http_append_guard_tests test_http_append_guard.cpp KEEP_ASSERTS)

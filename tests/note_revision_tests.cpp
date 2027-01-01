@@ -1,0 +1,350 @@
+#include "NoteRevisionManager.h"
+#include "SQLdefs.h"
+
+#include <sqlite3.h>
+#include <cassert>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace {
+
+void ExecOrDie(sqlite3* db, const char* sql) {
+    char* err = nullptr;
+    const int rc = sqlite3_exec(db, sql, nullptr, nullptr, &err);
+    if (rc != SQLITE_OK) {
+        std::cerr << "SQLite error: " << (err ? err : sqlite3_errmsg(db)) << "\nSQL: " << sql << "\n";
+        sqlite3_free(err);
+        std::abort();
+    }
+}
+
+int QueryInt(sqlite3* db, const char* sql) {
+    sqlite3_stmt* stmt = nullptr;
+    assert(sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK);
+    assert(sqlite3_step(stmt) == SQLITE_ROW);
+    int val = sqlite3_column_int(stmt, 0);
+    sqlite3_finalize(stmt);
+    return val;
+}
+
+std::string QueryNoteContent(sqlite3* db, int noteId) {
+    sqlite3_stmt* stmt = nullptr;
+    assert(sqlite3_prepare_v2(db, "SELECT CONTENT FROM NOTES WHERE ID = ?;", -1, &stmt, nullptr) == SQLITE_OK);
+    sqlite3_bind_int(stmt, 1, noteId);
+    assert(sqlite3_step(stmt) == SQLITE_ROW);
+    std::string res = NoteRevision::ReadColumnText(stmt, 0);
+    sqlite3_finalize(stmt);
+    return res;
+}
+
+std::vector<unsigned char> QueryNoteStyle(sqlite3* db, int noteId) {
+    sqlite3_stmt* stmt = nullptr;
+    assert(sqlite3_prepare_v2(db, "SELECT STYLEDATA FROM NOTES WHERE ID = ?;", -1, &stmt, nullptr) == SQLITE_OK);
+    sqlite3_bind_int(stmt, 1, noteId);
+    assert(sqlite3_step(stmt) == SQLITE_ROW);
+    std::vector<unsigned char> res = NoteRevision::ReadColumnBlob(stmt, 0);
+    sqlite3_finalize(stmt);
+    return res;
+}
+
+int CountFtsMatches(sqlite3* db, const char* query) {
+    sqlite3_stmt* stmt = nullptr;
+    assert(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM NOTES_FTS WHERE NOTES_FTS MATCH ?;", -1, &stmt, nullptr) == SQLITE_OK);
+    sqlite3_bind_text(stmt, 1, query, -1, SQLITE_TRANSIENT);
+    assert(sqlite3_step(stmt) == SQLITE_ROW);
+    int count = sqlite3_column_int(stmt, 0);
+    sqlite3_finalize(stmt);
+    return count;
+}
+
+// Simulates MainFrame::SaveNoteContent transaction: capture revision -> update NOTES -> commit.
+bool SimulateSaveNoteInTx(
+    sqlite3* db,
+    int noteId,
+    const std::string& newContent,
+    const std::vector<unsigned char>& newStyle,
+    bool forceRevision,
+    const NoteRevision::RevisionConfig& cfg,
+    const std::string& nowUtc) {
+    ExecOrDie(db, "BEGIN TRANSACTION;");
+    bool ok = true;
+    bool captured = NoteRevision::MaybeCaptureRevisionInTx(
+        db, noteId, newContent, newStyle, forceRevision, cfg, nowUtc, &ok);
+    assert(ok);
+
+    sqlite3_stmt* stmt = nullptr;
+    assert(sqlite3_prepare_v2(
+        db,
+        "UPDATE NOTES SET CONTENT = ?, STYLEDATA = ?, MODIFY_TIME = CURRENT_TIMESTAMP, ACCESS_TIME = CURRENT_TIMESTAMP WHERE ID = ?;",
+        -1,
+        &stmt,
+        nullptr) == SQLITE_OK);
+    sqlite3_bind_text(stmt, 1, newContent.data(), static_cast<int>(newContent.size()), SQLITE_TRANSIENT);
+    NoteRevision::BindBlobOrNull(stmt, 2, newStyle);
+    sqlite3_bind_int(stmt, 3, noteId);
+    assert(sqlite3_step(stmt) == SQLITE_DONE);
+    sqlite3_finalize(stmt);
+
+    ExecOrDie(db, "COMMIT;");
+    return captured;
+}
+
+sqlite3* CreateTestDatabase() {
+    sqlite3* db = nullptr;
+    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
+    ExecOrDie(db, "PRAGMA foreign_keys = ON;");
+
+    // Use standard unicode61 tokenizer for FTS5 in standalone tests while reusing the exact
+    // table definitions, indexes, and triggers from SQLdefs.h.
+    ExecOrDie(db, SQLITE_CREATE_TABLE_PATHS);
+    ExecOrDie(db, SQLITE_CREATE_TABLE_NOTES);
+    ExecOrDie(db, SQLITE_CREATE_TABLE_TAGS);
+    ExecOrDie(db, SQLITE_CREATE_TABLE_PATHS_TAGS);
+    ExecOrDie(db,
+        "CREATE VIRTUAL TABLE IF NOT EXISTS NOTES_FTS USING fts5("
+        "CONTENT, CONTENT='NOTES', CONTENT_ROWID='ID');");
+    ExecOrDie(db, SQLITE_CREATE_TRIGGER_NOTES_AI);
+    ExecOrDie(db, SQLITE_CREATE_TRIGGER_NOTES_AU);
+    ExecOrDie(db, SQLITE_CREATE_TRIGGER_NOTES_AD);
+    return db;
+}
+
+int InsertSampleNote(sqlite3* db, const std::string& title, const std::string& content, const std::vector<unsigned char>& style) {
+    sqlite3_stmt* stmt = nullptr;
+    assert(sqlite3_prepare_v2(
+        db,
+        "INSERT INTO PATHS (NAME, PARENT_ID, TYPE, NODE_ORDER, STATEICON, NOTE_ID, TRASHED) VALUES (?, -2, 0, 0, 0, -1, 0);",
+        -1,
+        &stmt,
+        nullptr) == SQLITE_OK);
+    sqlite3_bind_text(stmt, 1, title.c_str(), -1, SQLITE_TRANSIENT);
+    assert(sqlite3_step(stmt) == SQLITE_DONE);
+    sqlite3_finalize(stmt);
+    const int pathId = static_cast<int>(sqlite3_last_insert_rowid(db));
+
+    assert(sqlite3_prepare_v2(
+        db,
+        "INSERT INTO NOTES (PATH_ID, CONTENT, STYLEDATA) VALUES (?, ?, ?);",
+        -1,
+        &stmt,
+        nullptr) == SQLITE_OK);
+    sqlite3_bind_int(stmt, 1, pathId);
+    sqlite3_bind_text(stmt, 2, content.data(), static_cast<int>(content.size()), SQLITE_TRANSIENT);
+    NoteRevision::BindBlobOrNull(stmt, 3, style);
+    assert(sqlite3_step(stmt) == SQLITE_DONE);
+    sqlite3_finalize(stmt);
+    const int noteId = static_cast<int>(sqlite3_last_insert_rowid(db));
+
+    assert(sqlite3_prepare_v2(db, "UPDATE PATHS SET NOTE_ID = ? WHERE ID = ?;", -1, &stmt, nullptr) == SQLITE_OK);
+    sqlite3_bind_int(stmt, 1, noteId);
+    sqlite3_bind_int(stmt, 2, pathId);
+    assert(sqlite3_step(stmt) == SQLITE_DONE);
+    sqlite3_finalize(stmt);
+    return noteId;
+}
+
+void TestIdempotentMigrationOnExistingDb() {
+    sqlite3* db = CreateTestDatabase();
+    const int noteId = InsertSampleNote(db, "ExistingNote", "Existing content stays intact", {});
+
+    // Simulate opening an existing pre-revision database twice.
+    for (int i = 0; i < 2; ++i) {
+        ExecOrDie(db, SQLITE_CREATE_TABLE_NOTE_REVISIONS);
+        ExecOrDie(db, SQLITE_CREATE_CORE_INDEXES);
+    }
+
+    assert(QueryInt(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='NOTE_REVISIONS';") == 1);
+    assert(QueryInt(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='IDX_NOTE_REVISIONS_NOTE_TIME';") == 1);
+    assert(QueryNoteContent(db, noteId) == "Existing content stays intact");
+
+    sqlite3_close(db);
+    std::cout << "[PASS] TestIdempotentMigrationOnExistingDb\n";
+}
+
+void TestThrottlingDuplicateSuppressionAndForceCapture() {
+    sqlite3* db = CreateTestDatabase();
+    ExecOrDie(db, SQLITE_CREATE_TABLE_NOTE_REVISIONS);
+    ExecOrDie(db, SQLITE_CREATE_CORE_INDEXES);
+
+    const int noteId = InsertSampleNote(db, "Note1", "Version 1", {});
+    NoteRevision::RevisionConfig cfg;
+    cfg.snapshotIntervalMinutes = 5;
+    cfg.maxRevisionsPerNote = 50;
+    cfg.retentionDays = 30;
+
+    // 1. Idle save with identical content adds no snapshot.
+    assert(!SimulateSaveNoteInTx(db, noteId, "Version 1", {}, false, cfg, "2026-12-30 10:00:00"));
+    assert(NoteRevision::ListRevisions(db, noteId).empty());
+
+    // 2. First content edit captures "Version 1".
+    assert(SimulateSaveNoteInTx(db, noteId, "Version 2", {}, false, cfg, "2026-12-30 10:00:00"));
+    assert(NoteRevision::ListRevisions(db, noteId).size() == 1);
+
+    // 3. Rapid 1-second auto-save within throttle window does NOT create another revision.
+    assert(!SimulateSaveNoteInTx(db, noteId, "Version 2b", {}, false, cfg, "2026-12-30 10:00:01"));
+    assert(!SimulateSaveNoteInTx(db, noteId, "Version 2c", {}, false, cfg, "2026-12-30 10:04:59"));
+    assert(NoteRevision::ListRevisions(db, noteId).size() == 1);
+
+    // 4. After 5-minute throttle window elapses, captures "Version 2c".
+    assert(SimulateSaveNoteInTx(db, noteId, "Version 3", {}, false, cfg, "2026-12-30 10:05:00"));
+    assert(NoteRevision::ListRevisions(db, noteId).size() == 2);
+
+    // 5. Note switch / close (forceRevision = true) captures immediately even within throttle window.
+    assert(SimulateSaveNoteInTx(db, noteId, "Version 4", {}, true, cfg, "2026-12-30 10:05:10"));
+    auto revs = NoteRevision::ListRevisions(db, noteId);
+    assert(revs.size() == 3);
+
+    // Verify newest-first ordering.
+    NoteRevision::NoteRevisionRecord r0, r1, r2;
+    assert(NoteRevision::GetRevisionById(db, revs[0].id, r0));
+    assert(NoteRevision::GetRevisionById(db, revs[1].id, r1));
+    assert(NoteRevision::GetRevisionById(db, revs[2].id, r2));
+    assert(r0.content == "Version 3");
+    assert(r1.content == "Version 2c");
+    assert(r2.content == "Version 1");
+
+    sqlite3_close(db);
+    std::cout << "[PASS] TestThrottlingDuplicateSuppressionAndForceCapture\n";
+}
+
+void TestStylePreservationRestoreAndFtsSync() {
+    sqlite3* db = CreateTestDatabase();
+    ExecOrDie(db, SQLITE_CREATE_TABLE_NOTE_REVISIONS);
+    ExecOrDie(db, SQLITE_CREATE_CORE_INDEXES);
+
+    const std::vector<unsigned char> styleV1 = { 0xFE, 0xFF, 0xFF, 0xFF, 0x01, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x20 };
+    const std::vector<unsigned char> styleV2 = { 0xFE, 0xFF, 0xFF, 0xFF, 0x01, 0x00, 0x00, 0x00, 0x42, 0x00, 0x00, 0x30 };
+
+    const int noteId = InsertSampleNote(db, "StyledNote", "Original alpha paragraph", styleV1);
+    assert(CountFtsMatches(db, "alpha") == 1);
+
+    NoteRevision::RevisionConfig cfg;
+    assert(SimulateSaveNoteInTx(db, noteId, "Accidental omega paste", styleV2, true, cfg, "2026-12-30 11:00:00"));
+    assert(CountFtsMatches(db, "alpha") == 0);
+    assert(CountFtsMatches(db, "omega") == 1);
+
+    auto revsBeforeRestore = NoteRevision::ListRevisions(db, noteId);
+    assert(revsBeforeRestore.size() == 1);
+    const int64_t v1RevId = revsBeforeRestore[0].id;
+
+    // Restore v1 while saving pre-restore safety snapshot of v2.
+    NoteRevision::NoteRevisionRecord restored;
+    assert(NoteRevision::RestoreRevision(
+        db,
+        noteId,
+        v1RevId,
+        "Accidental omega paste",
+        styleV2,
+        cfg,
+        restored,
+        "2026-12-30 11:02:00"));
+
+    assert(restored.content == "Original alpha paragraph");
+    assert(restored.styleData == styleV1);
+    assert(QueryNoteContent(db, noteId) == "Original alpha paragraph");
+    assert(QueryNoteStyle(db, noteId) == styleV1);
+
+    // FTS5 must be immediately synchronized via TRIGGER_NOTES_AU.
+    assert(CountFtsMatches(db, "alpha") == 1);
+    assert(CountFtsMatches(db, "omega") == 0);
+
+    // Pre-restore safety snapshot must exist as the newest revision and preserve styleV2.
+    auto revsAfterRestore = NoteRevision::ListRevisions(db, noteId);
+    assert(revsAfterRestore.size() == 2);
+    NoteRevision::NoteRevisionRecord preRestoreSnap;
+    assert(NoteRevision::GetRevisionById(db, revsAfterRestore[0].id, preRestoreSnap));
+    assert(preRestoreSnap.content == "Accidental omega paste");
+    assert(preRestoreSnap.styleData == styleV2);
+
+    sqlite3_close(db);
+    std::cout << "[PASS] TestStylePreservationRestoreAndFtsSync\n";
+}
+
+void TestCascadeDeleteFromPaths() {
+    sqlite3* db = CreateTestDatabase();
+    ExecOrDie(db, SQLITE_CREATE_TABLE_NOTE_REVISIONS);
+    ExecOrDie(db, SQLITE_CREATE_CORE_INDEXES);
+
+    const int noteId = InsertSampleNote(db, "TrashMe", "Initial text", {});
+    NoteRevision::RevisionConfig cfg;
+    assert(SimulateSaveNoteInTx(db, noteId, "Second text", {}, true, cfg, "2026-12-30 12:00:00"));
+    assert(SimulateSaveNoteInTx(db, noteId, "Third text", {}, true, cfg, "2026-12-30 12:10:00"));
+    assert(NoteRevision::ListRevisions(db, noteId).size() == 2);
+
+    // Permanently deleting from PATHS (as Recycle Bin does) must cascade to NOTES and NOTE_REVISIONS.
+    ExecOrDie(db, "DELETE FROM PATHS WHERE NAME = 'TrashMe';");
+    assert(QueryInt(db, "SELECT COUNT(*) FROM NOTES;") == 0);
+    assert(QueryInt(db, "SELECT COUNT(*) FROM NOTE_REVISIONS;") == 0);
+
+    sqlite3_close(db);
+    std::cout << "[PASS] TestCascadeDeleteFromPaths\n";
+}
+
+void TestRetentionPruningByCountAndAge() {
+    sqlite3* db = CreateTestDatabase();
+    ExecOrDie(db, SQLITE_CREATE_TABLE_NOTE_REVISIONS);
+    ExecOrDie(db, SQLITE_CREATE_CORE_INDEXES);
+
+    const int noteId = InsertSampleNote(db, "PruneNote", "v0", {});
+    NoteRevision::RevisionConfig cfg;
+    cfg.snapshotIntervalMinutes = 1;
+    cfg.maxRevisionsPerNote = 3;
+    cfg.retentionDays = 10;
+
+    // Insert 5 revisions on day 0..4; count cap (3) must keep only the 3 newest.
+    assert(SimulateSaveNoteInTx(db, noteId, "v1", {}, true, cfg, "2026-12-01 10:00:00"));
+    assert(SimulateSaveNoteInTx(db, noteId, "v2", {}, true, cfg, "2026-12-02 10:00:00"));
+    assert(SimulateSaveNoteInTx(db, noteId, "v3", {}, true, cfg, "2026-12-03 10:00:00"));
+    assert(SimulateSaveNoteInTx(db, noteId, "v4", {}, true, cfg, "2026-12-04 10:00:00"));
+    assert(SimulateSaveNoteInTx(db, noteId, "v5", {}, true, cfg, "2026-12-05 10:00:00"));
+
+    auto revsAfterCountPrune = NoteRevision::ListRevisions(db, noteId);
+    assert(revsAfterCountPrune.size() == 3);
+    NoteRevision::NoteRevisionRecord newest, oldest;
+    assert(NoteRevision::GetRevisionById(db, revsAfterCountPrune.front().id, newest));
+    assert(NoteRevision::GetRevisionById(db, revsAfterCountPrune.back().id, oldest));
+    assert(newest.content == "v4");
+    assert(oldest.content == "v2");
+
+    // Advance 20 days (> retentionDays=10) and save again: older revisions must be pruned by age.
+    assert(SimulateSaveNoteInTx(db, noteId, "v6", {}, true, cfg, "2026-12-25 10:00:00"));
+    auto revsAfterAgePrune = NoteRevision::ListRevisions(db, noteId);
+    assert(revsAfterAgePrune.size() == 1);
+    NoteRevision::NoteRevisionRecord remaining;
+    assert(NoteRevision::GetRevisionById(db, revsAfterAgePrune[0].id, remaining));
+    assert(remaining.content == "v5");
+
+    sqlite3_close(db);
+    std::cout << "[PASS] TestRetentionPruningByCountAndAge\n";
+}
+
+void TestConfigNormalization() {
+    assert(NoteRevision::NormalizeRevisionIntervalMinutes(-5) == NoteRevision::kMinSnapshotIntervalMinutes);
+    assert(NoteRevision::NormalizeRevisionIntervalMinutes(0) == NoteRevision::kMinSnapshotIntervalMinutes);
+    assert(NoteRevision::NormalizeRevisionIntervalMinutes(5) == 5);
+    assert(NoteRevision::NormalizeRevisionIntervalMinutes(99999) == NoteRevision::kMaxSnapshotIntervalMinutes);
+
+    assert(NoteRevision::NormalizeRevisionMaxCount(0) == NoteRevision::kMinMaxRevisionsPerNote);
+    assert(NoteRevision::NormalizeRevisionMaxCount(50) == 50);
+    assert(NoteRevision::NormalizeRevisionMaxCount(50000) == NoteRevision::kMaxMaxRevisionsPerNote);
+
+    assert(NoteRevision::NormalizeRevisionRetentionDays(-1) == NoteRevision::kMinRetentionDays);
+    assert(NoteRevision::NormalizeRevisionRetentionDays(30) == 30);
+    assert(NoteRevision::NormalizeRevisionRetentionDays(99999) == NoteRevision::kMaxRetentionDays);
+    std::cout << "[PASS] TestConfigNormalization\n";
+}
+
+} // namespace
+
+int main() {
+    TestConfigNormalization();
+    TestIdempotentMigrationOnExistingDb();
+    TestThrottlingDuplicateSuppressionAndForceCapture();
+    TestStylePreservationRestoreAndFtsSync();
+    TestCascadeDeleteFromPaths();
+    TestRetentionPruningByCountAndAge();
+    std::cout << "All note revision tests passed!\n";
+    return 0;
+}
