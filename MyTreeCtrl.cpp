@@ -4147,16 +4147,6 @@ wxTreeItemId MyTreeCtrl::FindOrCreateWebCollectionNote(const wxTreeItemId& paren
                 _wxLogError("SQL error updating NOTE_ID: %s", sqlite3_errmsg(db));
                 return wxTreeItemId();
             }
-            if (!initialContent.IsEmpty()){
-                if (!NoteLinkDb::SyncOutgoingLinksInTxn(db, static_cast<int>(newItemID), WxStringToUtf8StdString(initialContent))){
-                    _wxLogError("SQL error syncing links for new note: %s", sqlite3_errmsg(db));
-                    return wxTreeItemId();
-                }
-            }
-            if (!NoteLinkDb::RefreshTargetPathIdsForTitleInTxn(db, WxStringToUtf8StdString(nodeName))){
-                _wxLogError("SQL error refreshing target links for new note: %s", sqlite3_errmsg(db));
-                return wxTreeItemId();
-            }
         }
         if (!tx.Commit()){
             _wxLogError("SQL commit error in FindOrCreateWebCollectionNote: %s", tx.LastErrorMessage().c_str());
