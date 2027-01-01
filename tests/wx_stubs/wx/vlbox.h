@@ -14,10 +14,6 @@ public:
 
 protected:
     virtual void OnDrawItem(wxDC& dc, const wxRect& rect, size_t n) const = 0;
-    virtual void OnDrawBackground(wxDC& dc, const wxRect& rect, size_t n) const {
-        (void)dc;
-        (void)rect;
-        (void)n;
-    }
+    virtual void OnDrawBackground(wxDC& dc, const wxRect& rect, size_t n) const = 0;
     virtual wxCoord OnMeasureItem(size_t n) const = 0;
 };
