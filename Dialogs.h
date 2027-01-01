@@ -13,7 +13,7 @@
 #include <wx/statline.h>
 #include <wx/radiobut.h>
 #include <wx/checkbox.h>
-#include "Helper.h"
+#include "Win32ThemeHelper.h"
 #include "NoteRevisionManager.h"
 #include "SVG_ICON.h"
 #include "QuickSwitchMatcher.h"

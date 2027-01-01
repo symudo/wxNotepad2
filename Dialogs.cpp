@@ -6,6 +6,9 @@
 #include <wx/msgdlg.h>
 #include <wx/vlbox.h>
 #include "Dialogs.h"
+#include "AppConfigHelper.h"
+#include "ThemeColours.h"
+#include "Win32ClipboardHelper.h"
 #include "mainFrame.h"
 #include "MyTreeCtrl.h"
 #include "App.h"

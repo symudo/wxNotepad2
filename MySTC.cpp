@@ -7,7 +7,11 @@
 #include "MainFrame.h"
 #include "MyTreeCtrl.h"
 #include "App.h"
-#include "Helper.h"
+#include "AppConfigHelper.h"
+#include "CustomLinkHelper.h"
+#include "HelperCore.h"
+#include "ThemeColours.h"
+#include "WxStringHelper.h"
 #include "SVG_ICON.h"
 #include <wx/dcbuffer.h>
 #include <wx/display.h>

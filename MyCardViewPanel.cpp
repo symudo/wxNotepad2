@@ -5,7 +5,9 @@
 #include "events.h"
 #include "mainFrame.h"
 #include "MyTreeCtrl.h"
-#include "Helper.h"
+#include "HelperCore.h"
+#include "ThemeColours.h"
+#include "WxStringHelper.h"
 #include "SVG_ICON.h"
 
 #include <algorithm>

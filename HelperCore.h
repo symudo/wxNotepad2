@@ -1,8 +1,10 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <string_view>
 
@@ -171,3 +173,111 @@ inline bool ComparePathInfoLess(
 }
 
 } // namespace HelperCore
+
+/* invalid default char for conversion */
+inline unsigned te_is_num(const char* const pch) { return (pch && (*pch > 47) && (*pch < 58)); }
+
+/* check for operator or special character. */
+inline int te_is_op(const char* const expr) {
+    if (!expr)
+        return !0;
+    switch (*expr) {
+    case '\0':
+    case '+':
+    case '-':
+    case '*':
+    case -41:
+    case '/':
+    case ':':
+    case -9:
+    case '^':
+    case '%':
+    case '!':
+    case '<':
+    case '>':
+    case '(':
+    case ')':
+    case ',':
+    case ' ':
+    case '\t':
+    case '\n':
+    case '\r':
+        return !0;
+    case '=':
+        if (expr[1] == '=')
+            return !0;
+        break;
+    case '&':
+        if (expr[1] == '&')
+            return !0;
+        break;
+    case '|':
+        if (expr[1] == '|')
+            return !0;
+        break;
+    default:
+        break;
+    }
+    return 0;
+}
+
+inline bool IsBlankChar(const char ch) {
+    return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r';
+}
+
+inline std::string ChangeSVGColor(const char* svgStr, const char* oldColor, const char* newColor) {
+    if (!svgStr) return {};
+    std::string result(svgStr);
+    if (!oldColor || !newColor || *oldColor == '\0') return result;
+
+    const size_t oldLen = std::strlen(oldColor);
+    const size_t newLen = std::strlen(newColor);
+    size_t pos = 0;
+    while (pos + oldLen <= result.size()) {
+        bool match = true;
+        for (size_t i = 0; i < oldLen; ++i) {
+            if (std::tolower(static_cast<unsigned char>(result[pos + i])) !=
+                std::tolower(static_cast<unsigned char>(oldColor[i]))) {
+                match = false;
+                break;
+            }
+        }
+        if (match) {
+            result.replace(pos, oldLen, newColor, newLen);
+            pos += newLen;
+        } else {
+            ++pos;
+        }
+    }
+    return result;
+}
+
+inline const char* ChangeSVGColor(char* buff, const char* svgStr, const char* color, int index) {
+    size_t svgStr_len = std::strlen(svgStr);
+    std::memcpy(buff, svgStr, svgStr_len + 1);
+    if (!color || std::strlen(color) < 6) {
+        return (const char*)buff;
+    }
+    if (index > 0 && static_cast<size_t>(index) + 6 <= svgStr_len && buff[index - 1] == '#') {
+        std::memcpy(buff + index, color, 6);
+    } else {
+        char* fillPos = std::strstr(buff, "fill=\"#");
+        if (fillPos && static_cast<size_t>((fillPos - buff) + 7 + 6) <= svgStr_len) {
+            std::memcpy(fillPos + 7, color, 6);
+        }
+    }
+    return (const char*)buff;
+}
+
+inline int NormalizeAutoSaveDelayMs(long value){
+    if (value <= 0){
+        return 0;
+    }
+    if (value < 200){
+        return 200;
+    }
+    if (value > 60000){
+        return 60000;
+    }
+    return static_cast<int>(value);
+}

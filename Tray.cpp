@@ -1,7 +1,6 @@
 #include "pch.h"
 
 #include "App.h"
-#include "Helper.h"
 #include "mainFrame.h"
 #include "Tray.h"
 

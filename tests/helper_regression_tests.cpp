@@ -107,12 +107,106 @@ void TestPathInfoOrdering() {
     EXPECT_TRUE(!HelperCore::ComparePathInfoLess(L"same", false, L"same", true));
 }
 
+void TestExprAndBlankCharHelpers() {
+    // te_is_num
+    EXPECT_TRUE(te_is_num("0") != 0);
+    EXPECT_TRUE(te_is_num("9") != 0);
+    EXPECT_TRUE(te_is_num("5abc") != 0);
+    EXPECT_EQ(te_is_num("/"), 0u);
+    EXPECT_EQ(te_is_num(":"), 0u);
+    EXPECT_EQ(te_is_num("a"), 0u);
+    EXPECT_EQ(te_is_num(""), 0u);
+    EXPECT_EQ(te_is_num(nullptr), 0u);
+
+    // te_is_op
+    EXPECT_TRUE(te_is_op(nullptr) != 0);
+    EXPECT_TRUE(te_is_op("") != 0);
+    EXPECT_TRUE(te_is_op("+") != 0);
+    EXPECT_TRUE(te_is_op("-") != 0);
+    EXPECT_TRUE(te_is_op("*") != 0);
+    EXPECT_TRUE(te_is_op("/") != 0);
+    EXPECT_TRUE(te_is_op("(") != 0);
+    EXPECT_TRUE(te_is_op(")") != 0);
+    EXPECT_TRUE(te_is_op(" ") != 0);
+    EXPECT_TRUE(te_is_op("\t") != 0);
+    EXPECT_TRUE(te_is_op("==") != 0);
+    EXPECT_TRUE(te_is_op("&&") != 0);
+    EXPECT_TRUE(te_is_op("||") != 0);
+    EXPECT_EQ(te_is_op("="), 0);
+    EXPECT_EQ(te_is_op("&"), 0);
+    EXPECT_EQ(te_is_op("|"), 0);
+    EXPECT_EQ(te_is_op("x"), 0);
+    EXPECT_EQ(te_is_op("3"), 0);
+
+    // IsBlankChar
+    EXPECT_TRUE(IsBlankChar(' '));
+    EXPECT_TRUE(IsBlankChar('\t'));
+    EXPECT_TRUE(IsBlankChar('\n'));
+    EXPECT_TRUE(IsBlankChar('\r'));
+    EXPECT_TRUE(!IsBlankChar('a'));
+    EXPECT_TRUE(!IsBlankChar('\0'));
+}
+
+void TestChangeSVGColor() {
+    // Overload 1: case-insensitive replace returning std::string
+    {
+        const char* svg = "<svg><path fill=\"#12abEF\" stroke=\"#12ABef\"/></svg>";
+        EXPECT_EQ(
+            ChangeSVGColor(svg, "#12abef", "#ff00aa"),
+            std::string("<svg><path fill=\"#ff00aa\" stroke=\"#ff00aa\"/></svg>"));
+        EXPECT_EQ(ChangeSVGColor(nullptr, "#000", "#fff"), std::string{});
+        EXPECT_EQ(ChangeSVGColor(svg, nullptr, "#fff"), std::string(svg));
+        EXPECT_EQ(ChangeSVGColor(svg, "#12abef", nullptr), std::string(svg));
+        EXPECT_EQ(ChangeSVGColor(svg, "", "#fff"), std::string(svg));
+    }
+
+    // Overload 2: in-place buffer copy with index or fill="# fallback
+    {
+        const char* svg = "<svg><path fill=\"#112233\"/></svg>";
+        char buff[128] = {};
+
+        // Valid index pointing directly after '#'
+        const int hashColorIdx = 18;
+        EXPECT_EQ(
+            std::string(ChangeSVGColor(buff, svg, "aabbcc", hashColorIdx)),
+            std::string("<svg><path fill=\"#aabbcc\"/></svg>"));
+
+        // Invalid index falls back to searching for fill="#
+        EXPECT_EQ(
+            std::string(ChangeSVGColor(buff, svg, "ddeeff", 0)),
+            std::string("<svg><path fill=\"#ddeeff\"/></svg>"));
+
+        // Short or null color leaves copied SVG unchanged
+        EXPECT_EQ(
+            std::string(ChangeSVGColor(buff, svg, "123", hashColorIdx)),
+            std::string(svg));
+        EXPECT_EQ(
+            std::string(ChangeSVGColor(buff, svg, nullptr, hashColorIdx)),
+            std::string(svg));
+    }
+}
+
+void TestNormalizeAutoSaveDelayMs() {
+    EXPECT_EQ(NormalizeAutoSaveDelayMs(-100), 0);
+    EXPECT_EQ(NormalizeAutoSaveDelayMs(0), 0);
+    EXPECT_EQ(NormalizeAutoSaveDelayMs(1), 200);
+    EXPECT_EQ(NormalizeAutoSaveDelayMs(199), 200);
+    EXPECT_EQ(NormalizeAutoSaveDelayMs(200), 200);
+    EXPECT_EQ(NormalizeAutoSaveDelayMs(1500), 1500);
+    EXPECT_EQ(NormalizeAutoSaveDelayMs(60000), 60000);
+    EXPECT_EQ(NormalizeAutoSaveDelayMs(60001), 60000);
+    EXPECT_EQ(NormalizeAutoSaveDelayMs(999999), 60000);
+}
+
 } // namespace
 
 int main() {
     TestCutStringForPreviewBoundary();
     TestSanitizeFileName();
     TestPathInfoOrdering();
+    TestExprAndBlankCharHelpers();
+    TestChangeSVGColor();
+    TestNormalizeAutoSaveDelayMs();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " test assertion(s) failed.\n";

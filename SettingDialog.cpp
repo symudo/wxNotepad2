@@ -2,7 +2,9 @@
 
 #include "App.h"
 #include "SettingDialog.h"
-#include "Helper.h"
+#include "AppConfigHelper.h"
+#include "HelperCore.h"
+#include "Win32ThemeHelper.h"
 #include "NoteRevisionManager.h"
 #include "wx/spinctrl.h"
 #include "mainFrame.h"

@@ -8,7 +8,11 @@
 #include "MyTreeCtrl.h"
 #include "Dialogs.h"
 #include "NoteReadHelper.h"
-#include "Helper.h"
+#include "ExportPathHelper.h"
+#include "HelperCore.h"
+#include "ThemeColours.h"
+#include "WxStringHelper.h"
+#include <wx/file.h>
 #include "NoteLinkDb.h"
 #include "NoteExportHelper.h"
 #include "StyleCodec.h"
