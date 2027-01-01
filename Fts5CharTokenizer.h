@@ -3,6 +3,10 @@
 #include <sqlite3.h>
 #include <cstddef>
 
+typedef struct fts5_api fts5_api;
+typedef struct Fts5Tokenizer Fts5Tokenizer;
+typedef struct fts5_tokenizer fts5_tokenizer;
+
 inline int isDelimiter(const char* p, int nBytes) {
     if (nBytes < 1) return 0;
     unsigned char c = static_cast<unsigned char>(p[0]);

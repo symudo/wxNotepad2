@@ -5,7 +5,6 @@
 #include "MainFrame.h"
 #include "App.h"
 #include "Helper.h"
-#include "StyleCodec.h"
 #include "SVG_ICON.h"
 #include <algorithm>
 #include <thread>
