@@ -82,7 +82,7 @@
 
 
 #ifdef _DEBUG 
-// Debug Ä£Ê½£ºÆôÓÃÈÕÖ¾¹¦ÄÜ
+// Debug æ¨¡å¼ï¼šå¯ç”¨æ—¥å¿—åŠŸèƒ½
 #define _wxLogError(format, ...)   wxLogError(format, __VA_ARGS__)
 #define _wxLogDebug(format, ...)   wxLogDebug(format, __VA_ARGS__)
 #define _wxLogMessage(format, ...) wxLogMessage(format, __VA_ARGS__)

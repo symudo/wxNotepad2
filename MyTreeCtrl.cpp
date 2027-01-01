@@ -905,7 +905,6 @@ void MyTreeCtrl::RestoreNoteContent(){
     payload->generation = generation;
     payload->pathID = data->GetID();
     payload->noteID = data->GetNoteID();
-    payload->pathID = data->GetID();
     payload->itemType = type;
     payload->isFolder = data->IsFolder();
     payload->indicatorState = data->GetStateIcon() << 1 | (type == TrashItemID ? 1 : 0);
@@ -1542,7 +1541,6 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             payload->generation = generation;
             payload->pathID = itemData->GetID();
             payload->noteID = itemData->GetNoteID();
-            payload->pathID = itemData->GetID();
             payload->itemType = itemType;
             payload->isFolder = itemData->IsFolder();
             payload->indicatorState = itemData->GetStateIcon() << 1 | (itemType == TrashItemID ? 1 : 0);
