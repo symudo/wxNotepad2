@@ -115,6 +115,7 @@ sqlite3* OpenTestDatabase(const std::string& path) {
         std::string("BEGIN TRANSACTION;") +
         SQLITE_CREATE_TABLE_PATHS +
         SQLITE_CREATE_TABLE_NOTES +
+        SQLITE_CREATE_TABLE_NOTE_REVISIONS +
         SQLITE_CREATE_TABLE_TAGS +
         SQLITE_CREATE_TABLE_PATHS_TAGS +
         "COMMIT;";
@@ -492,12 +493,12 @@ void TestSourceRegressionGuards() {
 
     // Extract MainFrame::OnShowNoteContent body and verify it schedules debounce instead of sync TouchNoteAccessTime.
     auto showPos = frameSrc.find("void MainFrame::OnShowNoteContent(");
-    auto editTagsPos = frameSrc.find("void MainFrame::OnEditTags(", showPos);
-    EXPECT_TRUE(showPos != std::string::npos && editTagsPos != std::string::npos);
-    if (showPos != std::string::npos && editTagsPos != std::string::npos) {
-        std::string showBody = frameSrc.substr(showPos, editTagsPos - showPos);
+    auto nextFnPos = frameSrc.find("void MainFrame::OnNoteHistory(", showPos);
+    EXPECT_TRUE(showPos != std::string::npos && nextFnPos != std::string::npos);
+    if (showPos != std::string::npos && nextFnPos != std::string::npos) {
+        std::string showBody = frameSrc.substr(showPos, nextFnPos - showPos);
         EXPECT_TRUE(showBody.find("ScheduleTouchNoteAccessTime(") != std::string::npos);
-        EXPECT_TRUE(showBody.find("\n            TouchNoteAccessTime(") == std::string::npos);
+        EXPECT_TRUE(showBody.find("\n        TouchNoteAccessTime(") == std::string::npos);
     }
 
     // Verify PersistStateBeforeExit, OnClose, and SaveNoteContent hooks.
@@ -534,12 +535,12 @@ void TestSourceRegressionGuards() {
     }
 
     // Verify deletion, recycle bin empty, and trash-move cancel pending ACCESS_TIME updates.
-    auto deleteDataPos = treeSrc.find("void MyTreeCtrl::DeleteItemAndData(");
-    auto deleteConfirmPos = treeSrc.find("void MyTreeCtrl::DeleteTrashedItemWithConfirm(", deleteDataPos);
-    EXPECT_TRUE(deleteDataPos != std::string::npos && deleteConfirmPos != std::string::npos);
-    if (deleteDataPos != std::string::npos && deleteConfirmPos != std::string::npos) {
-        std::string deleteDataBody = treeSrc.substr(deleteDataPos, deleteConfirmPos - deleteDataPos);
-        EXPECT_TRUE(deleteDataBody.find("CancelPendingAccessTime(") != std::string::npos);
+    auto deleteConfirmPos = treeSrc.find("void MyTreeCtrl::DeleteTrashedItemWithConfirm(");
+    auto removeTagPos = treeSrc.find("void MyTreeCtrl::RemoveTagWithConfirm(", deleteConfirmPos);
+    EXPECT_TRUE(deleteConfirmPos != std::string::npos && removeTagPos != std::string::npos);
+    if (deleteConfirmPos != std::string::npos && removeTagPos != std::string::npos) {
+        std::string deleteConfirmBody = treeSrc.substr(deleteConfirmPos, removeTagPos - deleteConfirmPos);
+        EXPECT_TRUE(deleteConfirmBody.find("CancelPendingAccessTime(") != std::string::npos);
     }
     auto emptyBinPos = treeSrc.find("void MyTreeCtrl::OnEmptyRecycleBin(");
     auto onDeletePos = treeSrc.find("void MyTreeCtrl::OnDeleteItem(", emptyBinPos);
