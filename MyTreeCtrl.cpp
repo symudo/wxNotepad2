@@ -4,6 +4,7 @@
 #include "events.h"
 #include "mainFrame.h"
 #include "MyCardViewPanel.h"
+#include "CardMenuActionHelper.h"
 #include "CardViewHelpers.h"
 #include "MyTreeCtrl.h"
 #include "Dialogs.h"
@@ -777,9 +778,13 @@ void MyTreeCtrl::OnMyCardViewPanelContextMenu(wxContextMenuEvent& event){
     event.Skip();
 }
 
-void MyTreeCtrl::ApplyNoteTagChanges(const wxString& newTagsText, const std::vector<int>& deletedTagIds){
-    wxTreeItemId itemId = GetSelection();
-    if (!itemId.IsOk()){
+void MyTreeCtrl::ApplyNoteTagChanges(const wxTreeItemId& targetItem, const wxString& newTagsText, const std::vector<int>& deletedTagIds){
+    wxTreeItemId itemId = targetItem;
+    if (!itemId.IsOk() || !IsTreeItemAlive(itemId)){
+        return;
+    }
+    int type = GetTreeItemType(itemId);
+    if (type != FolderItemID && type != WebCollectionItemID){
         return;
     }
     auto* itemData = static_cast<MyTreeItemData*>(GetItemData(itemId));
@@ -2862,23 +2867,43 @@ void MyTreeCtrl::OnDeleteItem(wxCommandEvent& event){
 
 void MyTreeCtrl::OnRemoveToTrash(wxCommandEvent& event){
     auto item = GetMenuActionTarget();
-    auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
+    if (!item.IsOk() || !IsTreeItemAlive(item)) return;
     if ((GetTreeItemType(item) != FolderItemID) && (GetTreeItemType(item) != WebCollectionItemID)) return;
+    auto trashRootIt = m_idToItem.find(TrashRootID);
+    if (trashRootIt == m_idToItem.end() || !trashRootIt->second.IsOk()) return;
 
-    TreeMoveItem(item, m_idToItem[TrashRootID], 2);
+    wxTreeItemId activeSelection = GetSelection();
+    const bool preserveCardView = CardMenuActionHelper::ShouldPreserveCardViewAfterMove(
+        m_mainFrame && m_mainFrame->GetCurrentSimplebookPageID() == MainFrame::ID_CardViewPage,
+        activeSelection == item);
+
+    wxTreeItemId movedItem = TreeMoveItem(item, trashRootIt->second, 2, !preserveCardView);
+    if (movedItem.IsOk() && preserveCardView && activeSelection.IsOk() && IsTreeItemAlive(activeSelection)){
+        RefreshCardViewForSelection(activeSelection);
+    }
     if (m_mainFrame) m_mainFrame->RefreshBacklinks();
 }
 
 void MyTreeCtrl::OnRestoreFromTrash(wxCommandEvent& event){
-    auto item = GetSelection();
-    if (!item.IsOk() || GetTreeItemType(item) != TrashItemID) return;
+    auto item = GetMenuActionTarget();
+    if (!item.IsOk() || !IsTreeItemAlive(item) || GetTreeItemType(item) != TrashItemID) return;
     auto folderRootIt = m_idToItem.find(FolderRootID);
     if (folderRootIt == m_idToItem.end() || !folderRootIt->second.IsOk()) return;
 
+    wxTreeItemId activeSelection = GetSelection();
+    const bool preserveCardView = CardMenuActionHelper::ShouldPreserveCardViewAfterMove(
+        m_mainFrame && m_mainFrame->GetCurrentSimplebookPageID() == MainFrame::ID_CardViewPage,
+        activeSelection == item);
+
     wxString itemName = GetItemText(item);
-    wxTreeItemId restoredItem = TreeMoveItem(item, folderRootIt->second, 3);
-    if (restoredItem.IsOk() && m_mainFrame){
-        m_mainFrame->SetStatusText(wxString::Format(L"已还原: %s", itemName), 0);
+    wxTreeItemId restoredItem = TreeMoveItem(item, folderRootIt->second, 3, !preserveCardView);
+    if (restoredItem.IsOk()){
+        if (preserveCardView && activeSelection.IsOk() && IsTreeItemAlive(activeSelection)){
+            RefreshCardViewForSelection(activeSelection);
+        }
+        if (m_mainFrame){
+            m_mainFrame->SetStatusText(wxString::Format(L"已还原: %s", itemName), 0);
+        }
     }
 }
 
@@ -3227,6 +3252,7 @@ void MyTreeCtrl::OnExportItem(wxCommandEvent& event){
 
     ExportDialog exportDialog(this, itemName, lastDir, lastFormat, lastIncludeMetadata);
     if (exportDialog.ShowModal() != wxID_OK) return;
+    if (!item.IsOk() || !IsTreeItemAlive(item)) return;
 
     const ExportOptions options = exportDialog.GetExportOptions();
     const wxString base_dir = exportDialog.GetTargetDirectory();
@@ -3941,6 +3967,43 @@ void MyTreeCtrl::PostEventToCardViewPanel(const wxTreeItemId& currentItem){
     wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
 }
 
+void MyTreeCtrl::RefreshCardViewForSelection(const wxTreeItemId& selection){
+    if (!selection.IsOk() || !IsTreeItemAlive(selection)) return;
+    int itemType = GetTreeItemType(selection);
+    switch (itemType){
+    case FolderRootID:
+    case TrashRootID:
+    case FolderItemID:
+    case TrashItemID:
+    case WebCollectionRootID:
+    case WebCollectionItemID:
+        PostEventToCardViewPanel(selection);
+        break;
+    case SearchRootID:
+    {
+        auto* searchRootData = static_cast<MyTreeItemData*>(GetItemData(selection));
+        if (searchRootData){
+            RunGlobalSearch(searchRootData->GetName());
+        }
+        break;
+    }
+    case TagsRootID:
+    case TagItemID:
+    case RecentRootID:
+    case RecentAccessedID:
+    case RecentCreatedID:
+    case RecentModifiedID:
+    {
+        wxTreeEvent refreshEvt(wxEVT_TREE_SEL_CHANGED, this, selection);
+        refreshEvt.SetOldItem(m_prev);
+        OnSelChanged(refreshEvt);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
 int MyTreeCtrl::GetIconIndex(int stateicon, bool refreshImages){
     if ((stateicon & 0x80) == 0)return stateicon;
     int index_icon = stateicon & 0xF;
@@ -4205,7 +4268,7 @@ void MyTreeCtrl::OnItemExpanding(wxTreeEvent& event){
     event.Skip();
 }
 
-wxTreeItemId MyTreeCtrl::TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem, int flag){
+wxTreeItemId MyTreeCtrl::TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem, int flag, bool selectMovedItem){
     if (m_idToItem.count(TrashRootID) && toItem == m_idToItem[TrashRootID]){
         EnsureTrashLoaded();
     }
@@ -4421,6 +4484,8 @@ wxTreeItemId MyTreeCtrl::TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem
     }
 
     Thaw();
-    SelectItem(newItem);
+    if (selectMovedItem){
+        SelectItem(newItem);
+    }
     return newItem;
 }

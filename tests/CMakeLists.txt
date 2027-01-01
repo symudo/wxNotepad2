@@ -129,3 +129,7 @@ target_link_libraries(note_link_tests PRIVATE ${SQLITE3_TEST_TARGET})
 add_wxnotepad2_test(theme_helper_tests theme_helper_tests.cpp KEEP_ASSERTS)
 
 add_wxnotepad2_test(http_append_guard_tests test_http_append_guard.cpp KEEP_ASSERTS)
+
+add_wxnotepad2_test(card_menu_action_tests card_menu_action_tests.cpp KEEP_ASSERTS)
+target_link_libraries(card_menu_action_tests PRIVATE ${SQLITE3_TEST_TARGET})
+target_compile_definitions(card_menu_action_tests PRIVATE WXNOTEPAD2_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/..")

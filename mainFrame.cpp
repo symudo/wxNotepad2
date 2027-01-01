@@ -4,6 +4,7 @@
 #include "App.h"
 #include "events.h"
 #include "MyCardViewPanel.h"
+#include "CardMenuActionHelper.h"
 #include "CardViewHelpers.h"
 #include "MyTreeCtrl.h"
 #include "Dialogs.h"
@@ -2000,12 +2001,35 @@ void MainFrame::OnUpdateEditorMenu(wxUpdateUIEvent& event) {
         event.Enable(false);
         return;
     }
+    int id = event.GetId();
     bool isScintillaPage = (m_simplebook->GetSelection() == ID_ScintillaPage);
     if (!isScintillaPage) {
-        event.Enable(false);
+        bool targetIsEditableNote = false;
+        if (m_tree) {
+            wxTreeItemId target = m_tree->GetMenuActionTarget();
+            if (target.IsOk()) {
+                int type = m_tree->GetTreeItemType(target);
+                auto* data = static_cast<MyTreeItemData*>(m_tree->GetItemData(target));
+                if (data) {
+                    targetIsEditableNote = CardMenuActionHelper::IsEditableNoteTarget(
+                        type,
+                        data->IsFolder(),
+                        data->GetID(),
+                        MyTreeCtrl::FolderItemID,
+                        MyTreeCtrl::WebCollectionItemID);
+                }
+            }
+        }
+        event.Enable(CardMenuActionHelper::ShouldEnableEditorMenuOffScintilla(
+            id,
+            MENU_COPY_AS_TXT,
+            MENU_COPY_AS_MD,
+            MENU_COPY_WIKILINK,
+            MENU_COPY_NOTE_URI,
+            MENU_EDIT_TAGS,
+            targetIsEditableNote));
         return;
     }
-    int id = event.GetId();
     if (m_scintilla->GetReadOnly()) {
         bool allowedInReadOnly = (id == MENU_NOTE_HISTORY || id == MENU_SELECTALL || id == MENU_COPY || id == MENU_COPY_ALL ||
                                   id == MENU_COPY_AS_TXT || id == MENU_COPY_AS_MD ||
@@ -2072,17 +2096,21 @@ void MainFrame::OnUpdateItemMenu(wxUpdateUIEvent& event) {
         event.Enable(false);
         return;
     }
-    int type = m_tree->GetTreeItemType(m_tree->GetSelection());
+    wxTreeItemId target = m_tree->GetMenuActionTarget();
+    int type = target.IsOk() ? m_tree->GetTreeItemType(target) : MyTreeCtrl::ErrorTypeID;
     int id = event.GetId();
-    if (id == MENU_RENAME_ITEM) {
-        event.Enable(type == MyTreeCtrl::FolderItemID || type == MyTreeCtrl::TagItemID || type == MyTreeCtrl::WebCollectionItemID);
-    } else if (id == MENU_EXPORT_ITEM) {
-        event.Enable(type == MyTreeCtrl::FolderItemID || type == MyTreeCtrl::FolderRootID || type == MyTreeCtrl::WebCollectionRootID || type == MyTreeCtrl::WebCollectionItemID);
-    } else if (id == MENU_RESTORE_FROM_TRASH) {
-        event.Enable(type == MyTreeCtrl::TrashItemID);
-    } else {
-        event.Enable(type == MyTreeCtrl::FolderItemID || type == MyTreeCtrl::WebCollectionItemID);
-    }
+    event.Enable(CardMenuActionHelper::ShouldEnableItemMenuAction(
+        id,
+        type,
+        MENU_RENAME_ITEM,
+        MENU_EXPORT_ITEM,
+        MENU_RESTORE_FROM_TRASH,
+        MyTreeCtrl::FolderItemID,
+        MyTreeCtrl::WebCollectionItemID,
+        MyTreeCtrl::TagItemID,
+        MyTreeCtrl::TrashItemID,
+        MyTreeCtrl::FolderRootID,
+        MyTreeCtrl::WebCollectionRootID));
 }
 
 void MainFrame::OnUpdateBoolMenu(wxUpdateUIEvent& event) {
@@ -2728,29 +2756,45 @@ void MainFrame::OnReplacePaste(wxCommandEvent& WXUNUSED(event)) {
 }
 
 void MainFrame::OnCopyAsFile(const wxString& ext) {
-    if (!m_simplebook || m_simplebook->GetSelection() != ID_ScintillaPage || !m_scintilla) {
+    if (!m_tree) {
         return;
     }
-    wxString text = m_scintilla->GetText();
+    wxTreeItemId targetItem = m_tree->GetMenuActionTarget();
+    if (!targetItem.IsOk() || !m_tree->IsTreeItemAlive(targetItem)) {
+        return;
+    }
+    auto* targetData = static_cast<MyTreeItemData*>(m_tree->GetItemData(targetItem));
+    if (!targetData || targetData->IsFolder()) {
+        return;
+    }
+
+    const bool useActiveEditor = CardMenuActionHelper::ShouldReadNoteFromActiveEditor(
+        m_simplebook && m_simplebook->GetSelection() == ID_ScintillaPage,
+        m_scintilla != nullptr,
+        targetItem == m_tree->GetSelection());
+
+    wxString text;
+    if (useActiveEditor) {
+        text = m_scintilla->GetText();
+    } else {
+        sqlite3* db = GetMyAppInstance()->db;
+        if (!db) {
+            return;
+        }
+        std::vector<uint32_t> styleData;
+        text = m_tree->GetNoteContent(db, targetItem, styleData);
+    }
+
     if (text.IsEmpty()) {
         SetStatusText(L"当前笔记内容为空，未生成文件", 0);
         return;
     }
 
-    wxString noteTitle;
-    if (m_tree) {
-        wxTreeItemId selItem = m_tree->GetSelection();
-        if (selItem.IsOk()) {
-            auto selData = static_cast<MyTreeItemData*>(m_tree->GetItemData(selItem));
-            if (selData) {
-                noteTitle = selData->GetName();
-            }
-            if (noteTitle.IsEmpty()) {
-                noteTitle = m_tree->GetItemText(selItem);
-                if (noteTitle.EndsWith(L"*")) {
-                    noteTitle.RemoveLast(1);
-                }
-            }
+    wxString noteTitle = targetData->GetName();
+    if (noteTitle.IsEmpty()) {
+        noteTitle = m_tree->GetItemText(targetItem);
+        if (noteTitle.EndsWith(L"*")) {
+            noteTitle.RemoveLast(1);
         }
     }
 
@@ -3118,11 +3162,11 @@ void MainFrame::OnCopyNoteLink(bool asWikiLink) {
     if (!m_tree) {
         return;
     }
-    wxTreeItemId selItem = m_tree->GetSelection();
-    if (!selItem.IsOk()) {
+    wxTreeItemId targetItem = m_tree->GetMenuActionTarget();
+    if (!targetItem.IsOk() || !m_tree->IsTreeItemAlive(targetItem)) {
         return;
     }
-    auto* data = static_cast<MyTreeItemData*>(m_tree->GetItemData(selItem));
+    auto* data = static_cast<MyTreeItemData*>(m_tree->GetItemData(targetItem));
     if (!data || data->IsFolder() || data->GetID() <= 0) {
         return;
     }
@@ -3137,19 +3181,25 @@ void MainFrame::OnCopyNoteLink(bool asWikiLink) {
 }
 
 void MainFrame::OnEditTags(wxCommandEvent& event) {
-    auto selectedItem = m_tree->GetSelection();
-    if (!selectedItem.IsOk())return;
-    int type = m_tree->GetTreeItemType(selectedItem);
-    if (type != MyTreeCtrl::FolderItemID && type != MyTreeCtrl::WebCollectionItemID)return;
-    MyTreeItemData* data = static_cast<MyTreeItemData*>(this->m_tree->GetItemData(selectedItem));
-    if (!data || data->IsFolder())return;
+    if (!m_tree) {
+        return;
+    }
+    wxTreeItemId targetItem = m_tree->GetMenuActionTarget();
+    if (!targetItem.IsOk() || !m_tree->IsTreeItemAlive(targetItem)) return;
+    int type = m_tree->GetTreeItemType(targetItem);
+    if (type != MyTreeCtrl::FolderItemID && type != MyTreeCtrl::WebCollectionItemID) return;
+    MyTreeItemData* data = static_cast<MyTreeItemData*>(this->m_tree->GetItemData(targetItem));
+    if (!data || data->IsFolder()) return;
 
     sqlite3* db = GetMyAppInstance()->db;
     auto currentTaglist = m_tree->GetNoteTagList(db, data->GetID());
     TagDialog tagDialog(this, currentTaglist, m_tree->m_TagsList);
     if (tagDialog.ShowModal() == wxID_OK && !m_exiting && !IsBeingDeleted()) {
+        if (!targetItem.IsOk() || !m_tree->IsTreeItemAlive(targetItem)) {
+            return;
+        }
         const auto* deletedIds = tagDialog.GetDeletedTagIds();
-        m_tree->ApplyNoteTagChanges(tagDialog.GetNewTagsString(),
+        m_tree->ApplyNoteTagChanges(targetItem, tagDialog.GetNewTagsString(),
             deletedIds ? *deletedIds : std::vector<int>{});
     }
 }
