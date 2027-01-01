@@ -125,15 +125,9 @@ jobs:
             throw "Build succeeded but build\wxNotepad2.exe was not found."
           }
 
-      - name: Configure and build standalone C++23 tests
+      - name: Run C++ tests
         shell: pwsh
-        run: |
-          cmake -S tests -B build-tests -G Ninja
-          cmake --build build-tests --parallel
-
-      - name: Run standalone C++23 tests (ctest)
-        shell: pwsh
-        run: ctest --test-dir build-tests --output-on-failure
+        run: ctest --test-dir build --output-on-failure
 
       - name: Run index.html accessibility tests
         shell: pwsh

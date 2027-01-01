@@ -1,26 +1,41 @@
 cmake_minimum_required(VERSION 3.20)
-project(wxNotepad2Tests LANGUAGES CXX)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(wxNotepad2Tests LANGUAGES CXX)
+    enable_testing()
+endif()
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-enable_testing()
-
 function(add_wxnotepad2_test target_name source_file)
+    cmake_parse_arguments(ARG "KEEP_ASSERTS" "" "" ${ARGN})
+
     add_executable(${target_name} ${source_file})
     target_include_directories(${target_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
     if(MSVC)
         target_compile_options(${target_name} PRIVATE /utf-8 /W4)
+        if(ARG_KEEP_ASSERTS)
+            target_compile_options(${target_name} PRIVATE /UNDEBUG)
+        endif()
     else()
         target_compile_options(${target_name} PRIVATE -Wall -Wextra -Werror)
+        if(ARG_KEEP_ASSERTS)
+            target_compile_options(${target_name} PRIVATE -UNDEBUG)
+        endif()
     endif()
 
     add_test(NAME ${target_name} COMMAND ${target_name})
 endfunction()
 
 add_wxnotepad2_test(custom_link_tests custom_link_tests.cpp)
-add_wxnotepad2_test(quick_switch_matcher_tests QuickSwitchMatcherTest.cpp)
+add_wxnotepad2_test(quick_switch_matcher_tests QuickSwitchMatcherTest.cpp KEEP_ASSERTS)
 add_wxnotepad2_test(file_url_validator_tests test_file_url_validator.cpp)
 add_wxnotepad2_test(helper_regression_tests helper_regression_tests.cpp)
+
+if(TARGET wx::stc)
+    add_wxnotepad2_test(find_replace_regression_test find_replace_regression_test.cpp KEEP_ASSERTS)
+    target_link_libraries(find_replace_regression_test PRIVATE wx::core wx::base wx::stc)
+    set_tests_properties(find_replace_regression_test PROPERTIES TIMEOUT 60)
+endif()
