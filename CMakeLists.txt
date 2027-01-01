@@ -21,13 +21,20 @@ set(SOURCE_FILES
     App.cpp
     events.cpp
     mainFrame.cpp
+    BacklinksPanel.cpp
+    FindReplaceBar.cpp
+    FontStylePanel.cpp
+    MainFramePersistence.cpp
+    MainFrameTheme.cpp
+    MainFrameServer.cpp
+    MainFrameWin32.cpp
     MyCardViewPanel.cpp
     MySTC.cpp
     MyTreeCtrl.cpp
     Tray.cpp
     Dialogs.cpp
-    SettingDialog.cpp 
- "MongooseServer.cpp")
+    SettingDialog.cpp
+    MongooseServer.cpp)
 
 set(RESOURCE_FILES
     app.rc
