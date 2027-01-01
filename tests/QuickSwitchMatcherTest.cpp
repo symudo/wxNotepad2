@@ -121,6 +121,104 @@ void TestRecentTieBreakerOnEqualScores() {
     assert((ids == std::vector<int>{ 402, 401, 403 }));
 }
 
+void AssertMatchesEqual(
+    const std::vector<QuickSwitchMatch>& a,
+    const std::vector<QuickSwitchMatch>& b) {
+    assert(a.size() == b.size());
+    for (size_t i = 0; i < a.size(); ++i) {
+        assert(a[i].index == b[i].index);
+        assert(a[i].score == b[i].score);
+    }
+}
+
+void TestPreparedIndexParityAcrossQueries() {
+    std::vector<QuickSwitchCandidate> candidates = {
+        { 1, "My_API_Notes", "Folder/Docs", -1 },
+        { 2, "api", "Folder/Docs", -1 },
+        { 3, "API Reference", "Folder/Docs", 2 },
+        { 4, "Rapid Prototyping", "Folder/Docs", -1 },
+        { 5, "Alpha Project Ideas", "Folder/Docs", -1 },
+        { 6, "Meeting Notes", "Folder/API/2026", 0 },
+        { 7, "camelCaseParser", "Workspace/Core", -1 },
+        { 8, "camelcaseparser", "Workspace/Core", -1 },
+        { 9, "Budget", "Folder/Finance/2026", 1 },
+        { 10, "工作计划", "文件夹/2026", -1 },
+        { 11, "季度工作总结与计划", "文件夹/2026", 3 },
+        { 12, "个人日记", "文件夹/工作计划归档", -1 },
+        { 13, "架构设计", "文件夹/研发", -1 },
+        { 14, "\xEF\xBC\xA1\xEF\xBC\xB0\xEF\xBC\xA9 Fullwidth", "Folder/Unicode", -1 }, // ＡＰＩ Fullwidth
+        { 15, "\xC3\x9C" "berblick", "Folder/Latin1", -1 },                               // Überblick
+        { 16, "\xCE\xA9" "mega", "Folder/Greek", -1 },                                    // Ωmega
+        { 17, "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82", "Folder/Cyrillic", -1 }, // Привет
+        // Tie-breaker cases: same score, different title length / order / pathId
+        { 22, "Spec", "Folder/B", -1 },
+        { 21, "Spec", "Folder/A", -1 },
+        { 23, "SpecA", "Folder/A", -1 },
+        { 24, "SpecB", "Folder/A", -1 },
+    };
+
+    auto prepared = QuickSwitchMatcher::PrepareQuickSwitchCandidates(candidates);
+
+    const std::vector<std::string> queries = {
+        "",
+        "   \t\r\n  ",
+        "\xE3\x80\x80  \xE3\x80\x80", // fullwidth ideographic spaces
+        "api",
+        "API",
+        "case",
+        "cCP",
+        "2026/bud",
+        "工作计划",
+        "工划",
+        "研发/架构",
+        "\xEF\xBD\x81\xEF\xBD\x90\xEF\xBD\x89", // fullwidth lowercase ａｐｉ
+        "\xC3\xBC" "ber",                        // über
+        "\xCF\x89" "mega",                       // ωmega
+        "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82", // привет
+        "spec",
+        "zzzzzz-no-match",
+    };
+
+    // Snapshot baseline vector-overload results for every query
+    std::vector<std::vector<QuickSwitchMatch>> expectedResults;
+    expectedResults.reserve(queries.size());
+    for (const auto& q : queries) {
+        auto expected = QuickSwitchMatcher::FilterQuickSwitchCandidates(candidates, q);
+        auto actual = QuickSwitchMatcher::FilterQuickSwitchCandidates(prepared, q);
+        AssertMatchesEqual(expected, actual);
+        expectedResults.push_back(std::move(expected));
+    }
+
+    // camelCase boundary should rank "camelCaseParser" ahead of "camelcaseparser" for "case"
+    auto camelMatches = QuickSwitchMatcher::FilterQuickSwitchCandidates(prepared, "case");
+    assert(camelMatches.size() >= 2);
+    assert(candidates[camelMatches[0].index].pathId == 7);
+    assert(candidates[camelMatches[1].index].pathId == 8);
+    assert(camelMatches[0].score > camelMatches[1].score);
+
+    // Empty and whitespace-only queries return the pre-sorted emptyQueryMatches verbatim
+    AssertMatchesEqual(prepared.emptyQueryMatches, QuickSwitchMatcher::FilterQuickSwitchCandidates(prepared, ""));
+    AssertMatchesEqual(prepared.emptyQueryMatches, QuickSwitchMatcher::FilterQuickSwitchCandidates(prepared, "   \t "));
+    AssertMatchesEqual(prepared.emptyQueryMatches, QuickSwitchMatcher::FilterQuickSwitchCandidates(prepared, "\xE3\x80\x80"));
+
+    // Destroying the source UTF-8 candidates vector proves repeated keystrokes
+    // operate solely on pre-decoded buffers with zero candidate UTF-8 decoding.
+    candidates.clear();
+    candidates.shrink_to_fit();
+    for (size_t i = 0; i < queries.size(); ++i) {
+        auto actual = QuickSwitchMatcher::FilterQuickSwitchCandidates(prepared, queries[i]);
+        AssertMatchesEqual(expectedResults[i], actual);
+    }
+
+    // Empty prepared index
+    std::vector<QuickSwitchCandidate> emptyCandidates;
+    auto emptyPrepared = QuickSwitchMatcher::PrepareQuickSwitchCandidates(emptyCandidates);
+    assert(emptyPrepared.candidates.empty());
+    assert(emptyPrepared.emptyQueryMatches.empty());
+    assert(QuickSwitchMatcher::FilterQuickSwitchCandidates(emptyPrepared, "").empty());
+    assert(QuickSwitchMatcher::FilterQuickSwitchCandidates(emptyPrepared, "abc").empty());
+}
+
 } // namespace
 
 int main() {
@@ -130,6 +228,7 @@ int main() {
     TestBreadcrumbAndCrossSegmentMatching();
     TestZeroMatchesAndEmptyInput();
     TestRecentTieBreakerOnEqualScores();
+    TestPreparedIndexParityAcrossQueries();
     std::cout << "All QuickSwitchMatcher tests passed!\n";
     return 0;
 }
