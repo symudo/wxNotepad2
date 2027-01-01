@@ -2661,40 +2661,62 @@ void MyTreeCtrl::ExportNode(
     const wxTreeItemId& item,
     const ExportOptions& options,
     NoteExportSession& session,
-    std::unordered_set<std::wstring>& usedNames)
+    std::unordered_set<std::wstring>& usedNames,
+    OperationFeedback::ExportSummary& summary)
 {
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
     if (!itemData) return;
+
+    const wxString itemTitle = itemData->GetName();
 
     std::string errMsg;
     auto noteView = session.FetchNote(itemData->GetNoteID(), &errMsg);
     if (noteView.Status() == NoteExportSession::FetchStatus::BindFailed){
         _wxLogError("SQL bind failed: %s", errMsg.c_str());
+        const wxString reason = errMsg.empty()
+            ? wxString(L"数据库参数绑定失败")
+            : (wxString(L"数据库参数绑定失败：") + wxString::FromUTF8(errMsg.c_str()));
+        summary.RecordFailure(itemTitle.ToStdWstring(), reason.ToStdWstring());
+        return;
     } else if (noteView.Status() == NoteExportSession::FetchStatus::QueryFailed){
         _wxLogError("No note content found or query failed: %s", errMsg.c_str());
+        const wxString reason = errMsg.empty()
+            ? wxString(L"读取笔记内容失败")
+            : (wxString(L"读取笔记内容失败：") + wxString::FromUTF8(errMsg.c_str()));
+        summary.RecordFailure(itemTitle.ToStdWstring(), reason.ToStdWstring());
+        return;
     }
 
     const wxString ext = wxString::FromUTF8(ExportFormatExtension(options.format));
-    wxString safeName = SanitizeAndGetUniqueName(currentBaseDir, itemData->GetName(), false, usedNames, ext);
+    wxString safeName = SanitizeAndGetUniqueName(currentBaseDir, itemTitle, false, usedNames, ext);
     // 构建完整的文件路径
     wxFileName fileName(currentBaseDir, safeName, ext);
     wxString fullFilePath = fileName.GetFullPath();
 
-    // 写入文件（UTF-8 无 BOM）
-    wxFile outFile;
-    if (!outFile.Open(fullFilePath, wxFile::write)){
-        _wxLogError("无法打开文件进行写入：%s", fullFilePath);
-        return;
-    }
-
     // 纯文本且不含元数据：直接写入原始 UTF-8 字节，避免额外分配与编码往返
     if (options.format == ExportFormat::PlainText && !options.includeMetadata){
+        wxFile outFile;
+        if (!outFile.Open(fullFilePath, wxFile::write)){
+            _wxLogError("无法打开文件进行写入：%s", fullFilePath);
+            summary.RecordFailure(fullFilePath.ToStdWstring(), L"无法打开文件进行写入");
+            return;
+        }
+        bool writeOk = true;
         if (noteView.Data() != nullptr && noteView.Size() > 0){
             if (outFile.Write(noteView.Data(), noteView.Size()) != noteView.Size()){
                 _wxLogError("文件内容写入失败：%s", fullFilePath);
+                writeOk = false;
             }
         }
-        outFile.Close();
+        if (!outFile.Close()){
+            _wxLogError("关闭导出文件失败：%s", fullFilePath);
+            writeOk = false;
+        }
+        if (!writeOk){
+            summary.RecordFailure(fullFilePath.ToStdWstring(), L"写入文件内容失败");
+            return;
+        }
+        summary.RecordExportedNote();
         return;
     }
 
@@ -2725,7 +2747,7 @@ void MyTreeCtrl::ExportNode(
     }
 
     ExportNoteMetadata metadata;
-    metadata.title = toUtf8String(itemData->GetName());
+    metadata.title = toUtf8String(itemTitle);
     if (options.includeMetadata){
         if (noteView.Status() == NoteExportSession::FetchStatus::Ok){
             metadata.createTime = formatUtcTimestampToLocalUtf8(noteView.CreateTime());
@@ -2736,16 +2758,37 @@ void MyTreeCtrl::ExportNode(
         metadata.tags = session.FetchNoteTags(itemData->GetID(), &tagErr);
         if (!tagErr.empty()){
             _wxLogError("SQL tag query failed: %s", tagErr.c_str());
+            const wxString reason = wxString(L"读取笔记标签失败：") + wxString::FromUTF8(tagErr.c_str());
+            summary.RecordFailure(itemTitle.ToStdWstring(), reason.ToStdWstring());
+            return;
         }
     }
 
+    // 写入文件（UTF-8 无 BOM）
+    wxFile outFile;
+    if (!outFile.Open(fullFilePath, wxFile::write)){
+        _wxLogError("无法打开文件进行写入：%s", fullFilePath);
+        summary.RecordFailure(fullFilePath.ToStdWstring(), L"无法打开文件进行写入");
+        return;
+    }
+
     const std::string serialized = SerializeNote(noteView.Content(), styleData, options, metadata);
+    bool writeOk = true;
     if (!serialized.empty()){
         if (outFile.Write(serialized.data(), serialized.size()) != serialized.size()){
             _wxLogError("文件内容写入失败：%s", fullFilePath);
+            writeOk = false;
         }
     }
-    outFile.Close();
+    if (!outFile.Close()){
+        _wxLogError("关闭导出文件失败：%s", fullFilePath);
+        writeOk = false;
+    }
+    if (!writeOk){
+        summary.RecordFailure(fullFilePath.ToStdWstring(), L"写入文件内容失败");
+        return;
+    }
+    summary.RecordExportedNote();
 }
 
 void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
@@ -3153,8 +3196,31 @@ void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
     // 获取所有选中的文件路径
     wxArrayString paths;
     openFileDialog.GetPaths(paths);
+    OperationFeedback::ImportSummary summary;
+    summary.isFolderImport = false;
+
+    if (paths.IsEmpty()){
+        if (m_mainFrame){
+            m_mainFrame->SetStatusText(wxString(OperationFeedback::FormatImportStatusMessage(summary)), 0);
+        }
+        return;
+    }
+
     sqlite3* db = GetMyAppInstance()->db;
-    if (!db) return;
+    if (!db){
+        summary.RecordRollback(L"", L"数据库未就绪");
+        if (m_mainFrame){
+            m_mainFrame->SetStatusText(wxString(OperationFeedback::FormatImportStatusMessage(summary)), 0);
+        }
+        const wxString logPath = wxNotepadLog::GetErrorLogPath();
+        wxMessageBox(
+            wxString(OperationFeedback::FormatImportRollbackDialogMessage(summary, logPath.ToStdWstring())),
+            wxString(OperationFeedback::FormatImportRollbackDialogTitle(summary)),
+            wxOK | wxICON_ERROR,
+            m_mainFrame);
+        return;
+    }
+
     Freeze();
     bool commitOk = false;
     std::vector<int> createdIds;
@@ -3162,19 +3228,32 @@ void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
         SqliteTransactionGuard tx(db);
         if (!tx.IsActive()){
             _wxLogError("SQL begin error in OnImportNote: %s", tx.LastErrorMessage().c_str());
+            const wxString reason = tx.LastErrorMessage().empty()
+                ? wxString(L"无法启动数据库事务")
+                : (wxString(L"无法启动数据库事务：") + wxString::FromUTF8(tx.LastErrorMessage().c_str()));
+            summary.RecordRollback(L"", reason.ToStdWstring());
         } else {
             // 遍历并导入每个文件
             bool allSuccess = true;
             for (const wxString& path : paths){
-                if (!ImportSingleNote(clickedItem, path, &createdIds)){
+                wxString noteErrorReason;
+                if (!ImportSingleNote(clickedItem, path, &createdIds, &noteErrorReason)){
                     allSuccess = false; // 标记失败
+                    summary.RecordRollback(
+                        path.ToStdWstring(),
+                        noteErrorReason.IsEmpty() ? std::wstring(L"导入文件失败") : noteErrorReason.ToStdWstring());
                     break;
                 }
+                summary.RecordImportedNote();
             }
             if (allSuccess && tx.Commit()){
                 commitOk = true;
             } else if (allSuccess){
                 _wxLogError("SQL commit error in OnImportNote: %s", tx.LastErrorMessage().c_str());
+                const wxString reason = tx.LastErrorMessage().empty()
+                    ? wxString(L"提交数据库事务失败")
+                    : (wxString(L"提交数据库事务失败：") + wxString::FromUTF8(tx.LastErrorMessage().c_str()));
+                summary.RecordRollback(L"", reason.ToStdWstring());
             }
         }
     }
@@ -3193,8 +3272,21 @@ void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
         _wxLogMessage(L"导入中断，已回滚更改。");
     }
     Thaw();
-    Expand(clickedItem);
-    PostEventToCardViewPanel(clickedItem);
+    if (commitOk){
+        Expand(clickedItem);
+        PostEventToCardViewPanel(clickedItem);
+    }
+    if (m_mainFrame){
+        m_mainFrame->SetStatusText(wxString(OperationFeedback::FormatImportStatusMessage(summary)), 0);
+    }
+    if (summary.rolledBack){
+        const wxString logPath = wxNotepadLog::GetErrorLogPath();
+        wxMessageBox(
+            wxString(OperationFeedback::FormatImportRollbackDialogMessage(summary, logPath.ToStdWstring())),
+            wxString(OperationFeedback::FormatImportRollbackDialogTitle(summary)),
+            wxOK | wxICON_ERROR,
+            m_mainFrame);
+    }
 }
 
 void MyTreeCtrl::OnExportItem(wxCommandEvent& event){
@@ -3238,7 +3330,21 @@ void MyTreeCtrl::OnExportItem(wxCommandEvent& event){
         config->Flush();
     }
 
-    RecursiveExportNode(base_dir, item, options);
+    const OperationFeedback::ExportSummary summary = RecursiveExportNode(base_dir, item, options);
+    if (m_mainFrame){
+        m_mainFrame->SetStatusText(
+            wxString(OperationFeedback::FormatExportStatusMessage(summary, base_dir.ToStdWstring())),
+            0);
+    }
+    if (summary.HasFailures()){
+        const wxString logPath = wxNotepadLog::GetErrorLogPath();
+        const long iconFlag = summary.IsPartialFailure() ? wxICON_WARNING : wxICON_ERROR;
+        wxMessageBox(
+            wxString(OperationFeedback::FormatExportDialogMessage(summary, logPath.ToStdWstring())),
+            wxString(OperationFeedback::FormatExportDialogTitle(summary)),
+            wxOK | iconFlag,
+            m_mainFrame);
+    }
 }
 
 void MyTreeCtrl::OnImportFolder(wxCommandEvent& event){
@@ -3264,8 +3370,23 @@ void MyTreeCtrl::OnImportFolder(wxCommandEvent& event){
     wxString rootPath = dirDialog.GetPath();
 
     // 3. 开始递归导入
-    RecursiveImportFolder(clickedItem, rootPath);
-    PostEventToCardViewPanel(clickedItem);
+    const OperationFeedback::ImportSummary summary = RecursiveImportFolder(clickedItem, rootPath);
+    if (!summary.rolledBack && !summary.IsZeroFiles()){
+        PostEventToCardViewPanel(clickedItem);
+    }
+    if (m_mainFrame){
+        m_mainFrame->SetStatusText(
+            wxString(OperationFeedback::FormatImportStatusMessage(summary, rootPath.ToStdWstring())),
+            0);
+    }
+    if (summary.rolledBack){
+        const wxString logPath = wxNotepadLog::GetErrorLogPath();
+        wxMessageBox(
+            wxString(OperationFeedback::FormatImportRollbackDialogMessage(summary, logPath.ToStdWstring())),
+            wxString(OperationFeedback::FormatImportRollbackDialogTitle(summary)),
+            wxOK | wxICON_ERROR,
+            m_mainFrame);
+    }
 }
 
 void MyTreeCtrl::OnShowTags(wxCommandEvent& event){
@@ -3353,10 +3474,15 @@ void MyTreeCtrl::OnChangeIconColor(wxCommandEvent& event){
     SetItemImage(item, GetIconIndex(itemData->GetStateIcon()));
     UpdateStateIcon(db, item);
 }
-void MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, const ExportOptions& options){
-    if (!item.IsOk()) return;
+OperationFeedback::ExportSummary MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, const ExportOptions& options){
+    OperationFeedback::ExportSummary summary;
+    if (!item.IsOk()) return summary;
     sqlite3* db = GetMyAppInstance()->db;
-    if (!db) return;
+    if (!db){
+        _wxLogError("Export failed: database handle is null");
+        summary.RecordFailure(currentBaseDir.ToStdWstring(), L"数据库未就绪");
+        return summary;
+    }
 
     NoteExportSession session;
     std::string errMsg;
@@ -3367,15 +3493,29 @@ void MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTre
     const auto initStatus = session.Begin(db, queryMode, options.includeMetadata, &errMsg);
     if (initStatus == NoteExportSession::InitStatus::BeginTransactionFailed){
         _wxLogError("SQL begin error: %s", errMsg.c_str());
-        return;
+        const wxString reason = errMsg.empty()
+            ? wxString(L"无法启动数据库读取事务")
+            : (wxString(L"无法启动数据库读取事务：") + wxString::FromUTF8(errMsg.c_str()));
+        summary.RecordFailure(currentBaseDir.ToStdWstring(), reason.ToStdWstring());
+        return summary;
     }
     if (initStatus == NoteExportSession::InitStatus::PrepareFailed){
         _wxLogError("SQL prepare failed: %s", errMsg.c_str());
-        return;
+        const wxString reason = errMsg.empty()
+            ? wxString(L"准备数据库查询失败")
+            : (wxString(L"准备数据库查询失败：") + wxString::FromUTF8(errMsg.c_str()));
+        summary.RecordFailure(currentBaseDir.ToStdWstring(), reason.ToStdWstring());
+        return summary;
+    }
+    if (initStatus != NoteExportSession::InitStatus::Ok){
+        _wxLogError("Export session init failed: %s", errMsg.c_str());
+        summary.RecordFailure(currentBaseDir.ToStdWstring(), L"初始化导出会话失败");
+        return summary;
     }
 
     std::unordered_set<std::wstring> rootUsedNames;
-    RecursiveExportNode(currentBaseDir, item, options, session, rootUsedNames);
+    RecursiveExportNode(currentBaseDir, item, options, session, rootUsedNames, summary);
+    return summary;
 }
 
 void MyTreeCtrl::RecursiveExportNode(
@@ -3383,7 +3523,8 @@ void MyTreeCtrl::RecursiveExportNode(
     const wxTreeItemId& item,
     const ExportOptions& options,
     NoteExportSession& session,
-    std::unordered_set<std::wstring>& usedNames)
+    std::unordered_set<std::wstring>& usedNames,
+    OperationFeedback::ExportSummary& summary)
 {
     if (!item.IsOk()) return;
 
@@ -3408,7 +3549,12 @@ void MyTreeCtrl::RecursiveExportNode(
 
         // 3. 创建目录
         if (!wxFileName::DirExists(current_full_path)){
-            wxFileName::Mkdir(current_full_path, 0777, wxPATH_MKDIR_FULL);
+            if (!wxFileName::Mkdir(current_full_path, 0777, wxPATH_MKDIR_FULL)){
+                _wxLogError(L"无法创建导出目录：%s", current_full_path);
+                summary.RecordFailure(current_full_path.ToStdWstring(), L"无法创建目录");
+                return;
+            }
+            summary.RecordCreatedFolder();
         }
 
         // 4. 遍历子节点并递归调用
@@ -3418,14 +3564,14 @@ void MyTreeCtrl::RecursiveExportNode(
             wxTreeItemId child = GetFirstChild(item, cookie);
             while (child.IsOk()){
                 // 递归调用，将当前创建的唯一路径作为子节点的 BaseDir
-                RecursiveExportNode(current_full_path, child, options, session, childUsedNames);
+                RecursiveExportNode(current_full_path, child, options, session, childUsedNames, summary);
                 child = GetNextChild(item, cookie);
             }
         }
     }
     // B. 笔记处理（将路径拼接交给 ExportNode）
     else{
-        ExportNode(currentBaseDir, item, options, session, usedNames);
+        ExportNode(currentBaseDir, item, options, session, usedNames, summary);
     }
 }
 
@@ -3498,15 +3644,27 @@ inline static wxString ReadFileContentWithEncoding(const wxString& filePath, boo
     return content;
 }
 
-bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& filepath, std::vector<int>* createdIds){
-    if (!root.IsOk()) return false;
+bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& filepath, std::vector<int>* createdIds, wxString* outErrorReason){
+    auto setError = [outErrorReason](const wxString& reason){
+        if (outErrorReason){
+            *outErrorReason = reason;
+        }
+    };
+    if (!root.IsOk()){
+        setError(L"目标目录节点无效");
+        return false;
+    }
     auto rootData = static_cast<MyTreeItemData*>(GetItemData(root));
-    if (!rootData) return false;
+    if (!rootData){
+        setError(L"目标目录数据无效");
+        return false;
+    }
 
     bool readOk = false;
     wxString noteString = ReadFileContentWithEncoding(filepath, readOk);
     if (!readOk){
         _wxLogError(L"无法读取要导入的文件：%s", filepath);
+        setError(L"无法读取文件内容");
         return false;
     }
 
@@ -3518,15 +3676,21 @@ bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& file
         name = file.GetFullName();
     }
     sqlite3* db = GetMyAppInstance()->db;
+    if (!db){
+        setError(L"数据库未就绪");
+        return false;
+    }
 
     auto newItemID = AppendNewRecordToPaths(db, name, parentID, TreeIcon::ICON_NOTE, order, TreeIcon::ICON_NOTE, -1);
     if (newItemID == -1){
         _wxLogError(L"无法在数据库PATHS中创建新笔记。");
+        setError(L"无法在数据库 PATHS 中创建新笔记");
         return false;
     }
     auto noteID = AppendNewRecordToNotes(db, noteString, newItemID);
     if (noteID == -1){
         _wxLogError(L"无法在数据库NOTES中创建新笔记。");
+        setError(L"无法在数据库 NOTES 中创建新笔记");
         return false;
     }
     // 更新PATHS表中的NOTE_ID字段
@@ -3536,6 +3700,7 @@ bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& file
         if (!stmt.ok() || stmt.bindInt(1, static_cast<int>(noteID)) != SQLITE_OK ||
             stmt.bindInt(2, static_cast<int>(newItemID)) != SQLITE_OK || stmt.step() != SQLITE_DONE){
             _wxLogError("SQL error updating NOTE_ID: %s", sqlite3_errmsg(db));
+            setError(wxString(L"更新笔记关联记录失败：") + wxString::FromUTF8(sqlite3_errmsg(db)));
             return false;
         }
     }
@@ -3544,6 +3709,7 @@ bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& file
     auto noteItem = AppendItem(root, name, TreeIcon::ICON_NOTE, -1, noteData);
     if (!noteItem.IsOk()){
         _wxLogError(L"无法创建树节点。");
+        setError(L"无法创建树节点");
         delete noteData;
         return false;
     }
@@ -3555,12 +3721,24 @@ bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& file
     return true;
 }
 
-void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString& currentFolderPath){
-    if (!root.IsOk()) return;
+OperationFeedback::ImportSummary MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString& currentFolderPath){
+    OperationFeedback::ImportSummary summary;
+    summary.isFolderImport = true;
+
+    if (!root.IsOk()){
+        summary.RecordRollback(currentFolderPath.ToStdWstring(), L"目标目录节点无效");
+        return summary;
+    }
     auto rootData = static_cast<MyTreeItemData*>(GetItemData(root));
-    if (!rootData) return;
+    if (!rootData){
+        summary.RecordRollback(currentFolderPath.ToStdWstring(), L"目标目录数据无效");
+        return summary;
+    }
     int maxDepth = 0;
     auto Paths = GetTextFilesAndDirs(currentFolderPath, maxDepth);
+    if (Paths.empty()){
+        return summary;
+    }
     //用于储存当前节点层级的数组
     std::vector<int> folderIndex(maxDepth + 1, 0);
     folderIndex[0] = rootData->GetID();
@@ -3576,7 +3754,10 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
     wxString baseDirWithSep = currentFolderPath.EndsWith(sep) ? currentFolderPath : (currentFolderPath + sep);
 
     sqlite3* db = GetMyAppInstance()->db;
-    if (!db) return;
+    if (!db){
+        summary.RecordRollback(currentFolderPath.ToStdWstring(), L"数据库未就绪");
+        return summary;
+    }
     Freeze();
     bool commitOk = false;
     std::vector<int> createdIds;
@@ -3584,12 +3765,17 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
         SqliteTransactionGuard tx(db);
         if (!tx.IsActive()){
             _wxLogError("SQL begin error in RecursiveImportFolder: %s", tx.LastErrorMessage().c_str());
+            const wxString reason = tx.LastErrorMessage().empty()
+                ? wxString(L"无法启动数据库事务")
+                : (wxString(L"无法启动数据库事务：") + wxString::FromUTF8(tx.LastErrorMessage().c_str()));
+            summary.RecordRollback(currentFolderPath.ToStdWstring(), reason.ToStdWstring());
         } else {
             bool shouldRollback = false;
             for (auto& currentPath : Paths){
                 int parentIndex = currentPath.depth - 1;
                 if (parentIndex < 0 || parentIndex >= static_cast<int>(folderIndex.size())){
                     shouldRollback = true;
+                    summary.RecordRollback(currentPath.fullpath.ToStdWstring(), L"目录层级无效");
                     break;
                 }
                 auto parentID = folderIndex[parentIndex];
@@ -3602,6 +3788,7 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
                     if (newItemID == -1){
                         shouldRollback = true;
                         _wxLogError(L"无法在数据库中创建新文件夹。");
+                        summary.RecordRollback(currentPath.fullpath.ToStdWstring(), L"无法在数据库中创建新文件夹");
                         break;
                     }
                     auto folderData = new MyTreeItemData(newItemID, parentID, name, order, TreeIcon::ICON_DEFAULT_FOLDER, -1, true, false, false);
@@ -3609,6 +3796,7 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
                     if (!folderItem.IsOk()){
                         _wxLogError(L"无法创建树节点。");
                         shouldRollback = true;
+                        summary.RecordRollback(currentPath.fullpath.ToStdWstring(), L"无法创建树节点");
                         delete folderData;
                         break;
                     }
@@ -3617,6 +3805,7 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
                     m_idToData[newItemID] = folderData;
                     createdIds.push_back(static_cast<int>(newItemID));
                     folderIndex[currentPath.depth] = newItemID;
+                    summary.RecordCreatedFolder();
                 } else{
                     wxString pathAfterCorrection = currentPath.fullpath;
                     if (!redundantPrefix.IsEmpty() && pathAfterCorrection.StartsWith(redundantPrefix)){
@@ -3625,17 +3814,26 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
                     }
 
                     wxString fullFilePath = baseDirWithSep + pathAfterCorrection;
+                    wxString noteErrorReason;
 
-                    if (!ImportSingleNote(parentItem, fullFilePath, &createdIds)){
+                    if (!ImportSingleNote(parentItem, fullFilePath, &createdIds, &noteErrorReason)){
                         shouldRollback = true;
+                        summary.RecordRollback(
+                            fullFilePath.ToStdWstring(),
+                            noteErrorReason.IsEmpty() ? std::wstring(L"导入文件失败") : noteErrorReason.ToStdWstring());
                         break;
                     }
+                    summary.RecordImportedNote();
                 }
             }
             if (!shouldRollback && tx.Commit()){
                 commitOk = true;
             } else if (!shouldRollback){
                 _wxLogError("SQL commit error in RecursiveImportFolder: %s", tx.LastErrorMessage().c_str());
+                const wxString reason = tx.LastErrorMessage().empty()
+                    ? wxString(L"提交数据库事务失败")
+                    : (wxString(L"提交数据库事务失败：") + wxString::FromUTF8(tx.LastErrorMessage().c_str()));
+                summary.RecordRollback(currentFolderPath.ToStdWstring(), reason.ToStdWstring());
             }
         }
     }
@@ -3654,7 +3852,10 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
         _wxLogMessage(L"导入文件夹中断，已回滚更改。");
     }
     Thaw();
-    Expand(root);
+    if (commitOk){
+        Expand(root);
+    }
+    return summary;
 }
 
 wxTreeItemId MyTreeCtrl::CopyItemRecursivelyAndMoveData(const wxTreeItemId& itemToCopy, const wxTreeItemId& parentItem, std::unordered_map<int, wxTreeItemId>& mapToUpdate){
