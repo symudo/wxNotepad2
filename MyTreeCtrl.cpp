@@ -6,6 +6,7 @@
 #include "MyCardViewPanel.h"
 #include "MyTreeCtrl.h"
 #include "Helper.h"
+#include "StyleCodec.h"
 #include "SVG_ICON.h"
 #include <commctrl.h>
 #include <memory>
@@ -2142,33 +2143,7 @@ wxString MyTreeCtrl::GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<
         }
         const void* blobData = sqlite3_column_blob(stmt, 1);
         int totalBytes = sqlite3_column_bytes(stmt, 1);
-        if (blobData && totalBytes >= static_cast<int>(sizeof(INT32))){
-            const unsigned char* bytes = static_cast<const unsigned char*>(blobData);
-            INT32 header = 0;
-            memcpy(&header, bytes, sizeof(INT32));
-            if (header == STYLE_BLOB_V2_MAGIC && totalBytes >= static_cast<int>(sizeof(INT32) * 2)){
-                INT32 elementCount = 0;
-                memcpy(&elementCount, bytes + sizeof(INT32), sizeof(INT32));
-                size_t payloadBytes = static_cast<size_t>(totalBytes) - sizeof(INT32) * 2;
-                if (elementCount > 0 && static_cast<size_t>(elementCount) * sizeof(uint32_t) <= payloadBytes){
-                    styleData.resize(elementCount);
-                    memcpy(styleData.data(), bytes + sizeof(INT32) * 2, static_cast<size_t>(elementCount) * sizeof(uint32_t));
-                }
-            } else if (header > 0){
-                // 向后兼容旧版 16-bit V1 STYLEDATA 格式
-                INT32 elementCount = header;
-                size_t payloadBytes = static_cast<size_t>(totalBytes) - sizeof(INT32);
-                if (static_cast<size_t>(elementCount) * sizeof(UINT16) <= payloadBytes){
-                    std::vector<UINT16> legacyData(elementCount);
-                    memcpy(legacyData.data(), bytes + sizeof(INT32), static_cast<size_t>(elementCount) * sizeof(UINT16));
-                    styleData.reserve(elementCount);
-                    for (UINT16 entry : legacyData){
-                        auto [st, pos] = DecompressStyleInfoV1(entry);
-                        styleData.push_back(CompressStyleInfo(st, pos));
-                    }
-                }
-            }
-        }
+        styleData = DecodeStyleBlob(blobData, totalBytes);
     } else{
         _wxLogError("No note content found or query failed: %s", sqlite3_errmsg(db));
     }

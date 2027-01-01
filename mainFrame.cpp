@@ -9,6 +9,7 @@
 #include "Tray.h"
 #include "SettingDialog.h"
 #include "Helper.h"
+#include "StyleCodec.h"
 #include "SVG_ICON.h"
 #include <picojson/picojson.h>
 #include "MongooseServer.h"
@@ -1253,19 +1254,12 @@ bool MainFrame::SaveNoteContent(int noteID) {
     auto bindStyleBlob = [this](sqlite3_stmt* targetStmt, int paramIndex) {
         std::vector<uint32_t> styleData;
         m_scintilla->GetStyleData(styleData);
-        INT32 elementCount = static_cast<INT32>(styleData.size());
-        if (elementCount == 0) {
+        std::vector<unsigned char> buffer = EncodeStyleBlobV2(styleData);
+        if (buffer.empty()) {
             sqlite3_bind_null(targetStmt, paramIndex);
             return;
         }
-        // V2 格式：[INT32 magic=-2][INT32 elementCount][uint32_t * elementCount]
-        const INT32 magic = STYLE_BLOB_V2_MAGIC;
-        size_t totalBytes = sizeof(INT32) * 2 + styleData.size() * sizeof(uint32_t);
-        std::vector<unsigned char> buffer(totalBytes);
-        memcpy(buffer.data(), &magic, sizeof(INT32));
-        memcpy(buffer.data() + sizeof(INT32), &elementCount, sizeof(INT32));
-        memcpy(buffer.data() + sizeof(INT32) * 2, styleData.data(), styleData.size() * sizeof(uint32_t));
-        sqlite3_bind_blob(targetStmt, paramIndex, buffer.data(), static_cast<int>(totalBytes), SQLITE_TRANSIENT);
+        sqlite3_bind_blob(targetStmt, paramIndex, buffer.data(), static_cast<int>(buffer.size()), SQLITE_TRANSIENT);
     };
 
     if (sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr) != SQLITE_OK) {

@@ -27,6 +27,9 @@
 #include <wx/app.h>
 #include "App.h"
 #include "CustomLinkHelper.h"
+#include "Fts5CharTokenizer.h"
+#include "SearchAndVersionHelper.h"
+#include "StyleCodec.h"
 #include <wx/iconbndl.h>
 
 inline wxIconBundle LoadAppIconBundle() {
@@ -358,27 +361,6 @@ inline int te_is_op(const char* const expr) {
 
 inline bool IsBlankChar(const char ch) {
     return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r';
-}
-inline int isDelimiter(const char* p, int nBytes) {
-    if (nBytes < 1) return 0;
-    unsigned char c = (unsigned char)p[0];
-    return (c == ' ' || c == '\r' || c == '\t' || c == '\n');
-}
-
-// 检查是否为有效的 UTF-8 字符开头
-inline int isUtf8StartByte(unsigned char c) {
-    return (c & 0xC0) != 0x80;
-}
-
-// 获取 UTF-8 字符的字节数
-inline int utf8CharLen(const char* p, int nBytes) {
-    if (nBytes == 0) return 0;
-    unsigned char c = (unsigned char)p[0];
-    if (c < 0x80) return 1;
-    if ((c & 0xE0) == 0xC0 && nBytes >= 2) return 2;
-    if ((c & 0xF0) == 0xE0 && nBytes >= 3) return 3;
-    if ((c & 0xF8) == 0xF0 && nBytes >= 4) return 4;
-    return 1;
 }
 
 //SQL返回的时间字符串转换
@@ -719,30 +701,6 @@ inline wxString GetCurrentTimestampWithMs() {
     return wxString::FromUTF8(oss.str().c_str());
 }
 
-// 样式与位置压缩/解压（V2：高 4bit 样式 + 低 28bit 位置，支持最大 256MB 笔记无截断；并向后兼容旧版 16bit V1 格式）
-constexpr INT32 STYLE_BLOB_V2_MAGIC = -2;
-
-inline uint32_t CompressStyleInfo(int style, int pos) {
-    int mappedStyle = (style == 0) ? 0 : (style - 39);
-    uint32_t highStyle = (static_cast<uint32_t>(mappedStyle) & 0x0Fu) << 28;
-    uint32_t lowPos = static_cast<uint32_t>(pos < 0 ? 0 : pos) & 0x0FFFFFFFu;
-    return highStyle | lowPos;
-}
-
-inline std::pair<int, int> DecompressStyleInfo(uint32_t compressed) {
-    int pos = static_cast<int>(compressed & 0x0FFFFFFFu);
-    int mappedStyle = static_cast<int>(compressed >> 28);
-    int actualStyle = (mappedStyle == 0) ? 0 : (mappedStyle + 39);
-    return { actualStyle, pos };
-}
-
-inline std::pair<int, int> DecompressStyleInfoV1(UINT16 compressed) {
-    int pos = compressed & 0x0FFF;
-    int mappedStyle = compressed >> 12;
-    int actualStyle = (mappedStyle == 0) ? 0 : (mappedStyle + 39);
-    return { actualStyle, pos };
-}
-
 inline std::string ChangeSVGColor(const char* svgStr, const char* oldColor, const char* newColor) {
     if (!svgStr) return {};
     std::string result(svgStr);
@@ -943,67 +901,18 @@ inline void ApplyDialogTheme(wxWindow* dlg, bool isDark) {
 }
 
 inline int CompareSemVer(const wxString& latestRaw, const wxString& currentRaw) {
-    auto parseVer = [](wxString s) -> std::array<int, 3> {
-        s.Trim(true).Trim(false);
-        if (s.StartsWith("v") || s.StartsWith("V")) {
-            s = s.Mid(1);
-        }
-        std::array<int, 3> parts = { 0, 0, 0 };
-        size_t idx = 0;
-        long val = 0;
-        bool inDigit = false;
-        for (size_t i = 0; i < s.length() && idx < 3; ++i) {
-            wxUniChar ch = s[i];
-            if (ch >= '0' && ch <= '9') {
-                val = val * 10 + (static_cast<int>(ch) - '0');
-                inDigit = true;
-            } else if (ch == '.') {
-                parts[idx++] = static_cast<int>(val);
-                val = 0;
-                inDigit = false;
-            } else {
-                break;
-            }
-        }
-        if (inDigit && idx < 3) {
-            parts[idx] = static_cast<int>(val);
-        }
-        return parts;
-    };
-
-    auto vLatest = parseVer(latestRaw);
-    auto vCurrent = parseVer(currentRaw);
-    for (size_t i = 0; i < 3; ++i) {
-        if (vLatest[i] != vCurrent[i]) {
-            return vLatest[i] > vCurrent[i] ? 1 : -1;
-        }
-    }
-    return 0;
+    wxScopedCharBuffer latestUtf8 = latestRaw.ToUTF8();
+    wxScopedCharBuffer currentUtf8 = currentRaw.ToUTF8();
+    std::string_view latestView(latestUtf8.data() ? latestUtf8.data() : "", latestUtf8.data() ? latestUtf8.length() : 0);
+    std::string_view currentView(currentUtf8.data() ? currentUtf8.data() : "", currentUtf8.data() ? currentUtf8.length() : 0);
+    return CompareSemVerUtf8(latestView, currentView);
 }
 
 inline wxString BuildFts5Query(const wxString& rawInput) {
-    wxString result;
-    wxString token;
-    auto flushToken = [&]() {
-        if (token.IsEmpty()) return;
-        token.Replace("\"", "\"\"");
-        if (!result.IsEmpty()) {
-            result += " ";
-        }
-        result += "\"" + token + "\"";
-        token.Clear();
-    };
-
-    for (size_t i = 0; i < rawInput.length(); ++i) {
-        wxUniChar ch = rawInput[i];
-        if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
-            flushToken();
-        } else {
-            token += ch;
-        }
-    }
-    flushToken();
-    return result;
+    wxScopedCharBuffer utf8 = rawInput.ToUTF8();
+    std::string_view view(utf8.data() ? utf8.data() : "", utf8.data() ? utf8.length() : 0);
+    std::string query = BuildFts5QueryUtf8(view);
+    return wxString::FromUTF8(query.data(), query.size());
 }
 
 inline bool WriteClipboardUnicodeText(HWND owner, const wxString& text) {
