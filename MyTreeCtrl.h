@@ -10,6 +10,7 @@
 #include <unordered_set>
 #include <vector>
 #include "wx/fdrepdlg.h"
+#include "ExportSerializer.h"
 
 struct sqlite3;
 struct CardData;
@@ -221,6 +222,7 @@ private:
     int AddNewTag(sqlite3* db, wxString& name);
     //获取笔记的标签
     wxString GetNoteTags(sqlite3* db, int pathID);
+    std::vector<std::string> GetNoteTagNames(sqlite3* db, int pathID);
     int CheckTagExits(wxString& name);
 
     //获取最近笔记的路径ID,type=0为创建时间，1为修改时间,2为访问时间
@@ -239,9 +241,19 @@ private:
     wxString GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<uint32_t>& styleData);
     wxString GetWebNoteUrl(sqlite3* db, wxTreeItemId& item);
 
-    void ExportNode(const wxString& path, const wxTreeItemId& item, NoteExportSession& session, std::unordered_set<std::wstring>& usedNames);
-    void RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item);
-    void RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, NoteExportSession& session, std::unordered_set<std::wstring>& usedNames);
+    void ExportNode(
+        const wxString& path,
+        const wxTreeItemId& item,
+        const ExportOptions& options,
+        NoteExportSession& session,
+        std::unordered_set<std::wstring>& usedNames);
+    void RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, const ExportOptions& options);
+    void RecursiveExportNode(
+        const wxString& currentBaseDir,
+        const wxTreeItemId& item,
+        const ExportOptions& options,
+        NoteExportSession& session,
+        std::unordered_set<std::wstring>& usedNames);
     bool ImportSingleNote(const wxTreeItemId& root, const wxString& filepath, std::vector<int>* createdIds = nullptr);
     void RecursiveImportFolder(const wxTreeItemId& parentTreeItem, const wxString& currentFolderPath);
     //递归复制节点，并处理data，不涉及数据库

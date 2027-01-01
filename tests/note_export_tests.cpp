@@ -1,4 +1,5 @@
 #include "../NoteExportHelper.h"
+#include "../ExportSerializer.h"
 
 #include <sqlite3.h>
 
@@ -32,6 +33,10 @@ struct AuthorizerStats {
     int selectPrepareCount = 0;
     int contentColumnPrepareCount = 0;
     int styleDataColumnPrepareCount = 0;
+    int urlColumnPrepareCount = 0;
+    int createTimeColumnPrepareCount = 0;
+    int modifyTimeColumnPrepareCount = 0;
+    int tagNameColumnPrepareCount = 0;
     int transactionBeginCount = 0;
     int transactionEndCount = 0;
 };
@@ -56,7 +61,15 @@ int ExportAuthorizer(
                 ++stats->contentColumnPrepareCount;
             } else if (std::strcmp(arg2, "STYLEDATA") == 0) {
                 ++stats->styleDataColumnPrepareCount;
+            } else if (std::strcmp(arg2, "URL") == 0) {
+                ++stats->urlColumnPrepareCount;
+            } else if (std::strcmp(arg2, "CREATE_TIME") == 0) {
+                ++stats->createTimeColumnPrepareCount;
+            } else if (std::strcmp(arg2, "MODIFY_TIME") == 0) {
+                ++stats->modifyTimeColumnPrepareCount;
             }
+        } else if (std::strcmp(arg1, "TAGS") == 0 && std::strcmp(arg2, "TAG_NAME") == 0) {
+            ++stats->tagNameColumnPrepareCount;
         }
     } else if (actionCode == SQLITE_TRANSACTION && arg1) {
         if (std::strcmp(arg1, "BEGIN") == 0) {
@@ -95,8 +108,18 @@ bool WriteAllBytes(const fs::path& path, const char* data, size_t len) {
     return true;
 }
 
-bool PathExistsOnDisk(const fs::path& baseDir, const std::wstring& candidateName, bool isFolder) {
-    fs::path candidate = baseDir / (isFolder ? candidateName : (candidateName + L".txt"));
+bool PathExistsOnDisk(
+    const fs::path& baseDir,
+    const std::wstring& candidateName,
+    bool isFolder,
+    std::wstring_view ext = L"txt")
+{
+    std::wstring fileName = candidateName;
+    if (!isFolder && !ext.empty()) {
+        fileName.push_back(L'.');
+        fileName.append(ext);
+    }
+    fs::path candidate = baseDir / fileName;
     std::error_code ec;
     return fs::exists(candidate, ec);
 }
@@ -297,15 +320,37 @@ sqlite3* CreateFixtureDb(const fs::path& dbPath) {
         "  ID INTEGER PRIMARY KEY AUTOINCREMENT,"
         "  PATH_ID INTEGER NOT NULL,"
         "  CONTENT TEXT,"
-        "  STYLEDATA BLOB DEFAULT NULL"
+        "  STYLEDATA BLOB DEFAULT NULL,"
+        "  URL TEXT DEFAULT NULL,"
+        "  CREATE_TIME DATETIME DEFAULT CURRENT_TIMESTAMP,"
+        "  MODIFY_TIME DATETIME DEFAULT CURRENT_TIMESTAMP"
+        ");"
+        "CREATE TABLE IF NOT EXISTS TAGS ("
+        "  ID INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "  TAG_NAME TEXT NOT NULL UNIQUE"
+        ");"
+        "CREATE TABLE IF NOT EXISTS PATHS_TAGS ("
+        "  PATH_ID INTEGER NOT NULL,"
+        "  TAG_ID INTEGER NOT NULL,"
+        "  PRIMARY KEY (PATH_ID, TAG_ID)"
         ");";
     REQUIRE(sqlite3_exec(db, createSql, nullptr, nullptr, nullptr) == SQLITE_OK);
     return db;
 }
 
-void InsertNote(sqlite3* db, int id, const char* contentUtf8, const std::vector<unsigned char>* styleBlob) {
+void InsertNote(
+    sqlite3* db,
+    int id,
+    const char* contentUtf8,
+    const std::vector<unsigned char>* styleBlob,
+    const char* urlUtf8 = nullptr,
+    const char* createTime = "2026-01-10 08:00:00",
+    const char* modifyTime = "2026-01-11 09:30:00")
+{
     sqlite3_stmt* stmt = nullptr;
-    const char* sql = "INSERT INTO NOTES (ID, PATH_ID, CONTENT, STYLEDATA) VALUES (?, ?, ?, ?);";
+    const char* sql =
+        "INSERT INTO NOTES (ID, PATH_ID, CONTENT, STYLEDATA, URL, CREATE_TIME, MODIFY_TIME) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?);";
     REQUIRE(sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK);
     REQUIRE(sqlite3_bind_int(stmt, 1, id) == SQLITE_OK);
     REQUIRE(sqlite3_bind_int(stmt, 2, id) == SQLITE_OK);
@@ -318,6 +363,21 @@ void InsertNote(sqlite3* db, int id, const char* contentUtf8, const std::vector<
         REQUIRE(sqlite3_bind_null(stmt, 4) == SQLITE_OK);
     } else {
         REQUIRE(sqlite3_bind_blob(stmt, 4, styleBlob->data(), static_cast<int>(styleBlob->size()), SQLITE_TRANSIENT) == SQLITE_OK);
+    }
+    if (urlUtf8 == nullptr) {
+        REQUIRE(sqlite3_bind_null(stmt, 5) == SQLITE_OK);
+    } else {
+        REQUIRE(sqlite3_bind_text(stmt, 5, urlUtf8, -1, SQLITE_TRANSIENT) == SQLITE_OK);
+    }
+    if (createTime == nullptr) {
+        REQUIRE(sqlite3_bind_null(stmt, 6) == SQLITE_OK);
+    } else {
+        REQUIRE(sqlite3_bind_text(stmt, 6, createTime, -1, SQLITE_TRANSIENT) == SQLITE_OK);
+    }
+    if (modifyTime == nullptr) {
+        REQUIRE(sqlite3_bind_null(stmt, 7) == SQLITE_OK);
+    } else {
+        REQUIRE(sqlite3_bind_text(stmt, 7, modifyTime, -1, SQLITE_TRANSIENT) == SQLITE_OK);
     }
     REQUIRE(sqlite3_step(stmt) == SQLITE_DONE);
     sqlite3_finalize(stmt);
@@ -359,6 +419,7 @@ void TestUniqueNameDeduplicationAndPreexistingCollisions() {
     // Pre-existing entries on disk
     REQUIRE(WriteAllBytes(tempDir / "Note.txt", "preexisting0", 12));
     REQUIRE(WriteAllBytes(tempDir / "Note(1).txt", "preexisting1", 12));
+    REQUIRE(WriteAllBytes(tempDir / "Report.html", "<html></html>", 13));
     fs::create_directories(tempDir / "FolderA");
 
     std::unordered_set<std::wstring> usedNames;
@@ -397,7 +458,128 @@ void TestUniqueNameDeduplicationAndPreexistingCollisions() {
     REQUIRE(MakeUniqueExportName(L"FolderA.txt", true, usedNames, diskExists) == L"FolderA.txt(1)");
     REQUIRE(probes == 1);
 
+    // Extension-aware deduplication for .html and .md (with or without leading dot)
+    auto htmlDiskExists = [&](const std::wstring& candidate, bool isFolder) {
+        ++probes;
+        return PathExistsOnDisk(tempDir, candidate, isFolder, L"html");
+    };
+    probes = 0;
+    REQUIRE(MakeUniqueExportName(L"Report", false, usedNames, htmlDiskExists, L".html") == L"Report(1)");
+    REQUIRE(probes == 2); // Report.html (exists), Report(1).html (free)
+
+    probes = 0;
+    REQUIRE(MakeUniqueExportName(L"report", false, usedNames, htmlDiskExists, L"html") == L"report(2)");
+    REQUIRE(probes == 1); // skips Report.html and Report(1).html via usedNames cache
+
+    auto mdDiskExists = [&](const std::wstring& candidate, bool isFolder) {
+        ++probes;
+        return PathExistsOnDisk(tempDir, candidate, isFolder, L"md");
+    };
+    probes = 0;
+    // Report.md does not collide with Report.html
+    REQUIRE(MakeUniqueExportName(L"Report", false, usedNames, mdDiskExists, L"md") == L"Report");
+    REQUIRE(probes == 1);
+
     fs::remove_all(tempDir);
+}
+
+void TestFullNoteExportSessionSingleQueryAndBinarySafeTags() {
+    const fs::path workDir = fs::temp_directory_path() / "wxnotepad2_export_full_session_test";
+    fs::remove_all(workDir);
+    fs::create_directories(workDir);
+
+    const fs::path dbPath = workDir / "full_fixture.db";
+    sqlite3* db = CreateFixtureDb(dbPath);
+
+    // Build a V2 style blob for "Title\nBold"
+    const uint32_t entries[3] = {
+        PackStyleRunV2(ExportStyle::Title, 0),
+        PackStyleRunV2(ExportStyle::Default, 5),
+        PackStyleRunV2(ExportStyle::Bold, 6),
+    };
+    std::vector<unsigned char> styleBlob(sizeof(int32_t) * 2 + sizeof(entries));
+    const int32_t magic = ExportStyle::kBlobV2Magic;
+    const int32_t count = 3;
+    std::memcpy(styleBlob.data(), &magic, sizeof(int32_t));
+    std::memcpy(styleBlob.data() + sizeof(int32_t), &count, sizeof(int32_t));
+    std::memcpy(styleBlob.data() + sizeof(int32_t) * 2, entries, sizeof(entries));
+
+    InsertNote(db, 1, "Title\nBold", &styleBlob, "https://example.com/1", "2026-01-10 08:00:00", "2026-01-12 09:00:00");
+    InsertNote(db, 2, "Second note", nullptr, nullptr, "2026-01-13 10:00:00", "2026-01-14 11:00:00");
+
+    // Insert tags including UTF-8 CJK and a tag with an embedded NUL byte to verify sqlite3_column_bytes binary safety.
+    REQUIRE(sqlite3_exec(db, "INSERT INTO TAGS (ID, TAG_NAME) VALUES (1, 'work');", nullptr, nullptr, nullptr) == SQLITE_OK);
+    {
+        sqlite3_stmt* tagStmt = nullptr;
+        REQUIRE(sqlite3_prepare_v2(db, "INSERT INTO TAGS (ID, TAG_NAME) VALUES (2, ?);", -1, &tagStmt, nullptr) == SQLITE_OK);
+        const std::string tagWithNull("ab\0cd", 5);
+        REQUIRE(sqlite3_bind_text(tagStmt, 1, tagWithNull.data(), static_cast<int>(tagWithNull.size()), SQLITE_TRANSIENT) == SQLITE_OK);
+        REQUIRE(sqlite3_step(tagStmt) == SQLITE_DONE);
+        sqlite3_finalize(tagStmt);
+    }
+    REQUIRE(sqlite3_exec(db, "INSERT INTO PATHS_TAGS (PATH_ID, TAG_ID) VALUES (1, 1), (1, 2);", nullptr, nullptr, nullptr) == SQLITE_OK);
+
+    AuthorizerStats stats{};
+    sqlite3_set_authorizer(db, ExportAuthorizer, &stats);
+    {
+        NoteExportSession session;
+        std::string err;
+        REQUIRE(session.Begin(db, NoteExportSession::QueryMode::FullNote, true, &err) == NoteExportSession::InitStatus::Ok);
+
+        // Fetch note 1
+        auto row1 = session.FetchNote(1, &err);
+        REQUIRE(row1.Status() == NoteExportSession::FetchStatus::Ok);
+        REQUIRE(row1.Content() == "Title\nBold");
+        REQUIRE(row1.Url() == "https://example.com/1");
+        REQUIRE(row1.CreateTime() == "2026-01-10 08:00:00");
+        REQUIRE(row1.ModifyTime() == "2026-01-12 09:00:00");
+        REQUIRE(row1.StyleBlobData() != nullptr);
+        REQUIRE(row1.StyleBlobSize() == styleBlob.size());
+
+        const auto decodedStyles = DecodeStyleBlob(row1.StyleBlobData(), row1.StyleBlobSize());
+        REQUIRE(decodedStyles.size() == 3u);
+
+        const auto tags1 = session.FetchNoteTags(1, &err);
+        REQUIRE(tags1.size() == 2u);
+        REQUIRE(tags1[0] == "work");
+        REQUIRE(tags1[1].size() == 5u);
+        REQUIRE(tags1[1] == std::string("ab\0cd", 5));
+
+        // Serialize directly from raw UTF-8 view without wxString round-trips
+        ExportNoteMetadata meta;
+        meta.title = "Note One";
+        meta.url = std::string(row1.Url());
+        meta.createTime = std::string(row1.CreateTime());
+        meta.modifyTime = std::string(row1.ModifyTime());
+        meta.tags = tags1;
+        const std::string md = SerializeNote(row1.Content(), decodedStyles, { ExportFormat::Markdown, true }, meta);
+        REQUIRE(md.find("# Title\n**Bold**") != std::string::npos);
+
+        // Fetch note 2 using the same prepared statements
+        auto row2 = session.FetchNote(2, &err);
+        REQUIRE(row2.Status() == NoteExportSession::FetchStatus::Ok);
+        REQUIRE(row2.Content() == "Second note");
+        REQUIRE(row2.StyleBlobData() == nullptr);
+        REQUIRE(row2.StyleBlobSize() == 0u);
+        REQUIRE(row2.Url().empty());
+        REQUIRE(session.FetchNoteTags(2, &err).empty());
+    }
+    sqlite3_set_authorizer(db, nullptr, nullptr);
+
+    // Must have used exactly 1 transaction and 2 prepared SELECTs total (1 note query + 1 tag query)
+    REQUIRE(sqlite3_get_autocommit(db) != 0);
+    REQUIRE(stats.transactionBeginCount == 1);
+    REQUIRE(stats.transactionEndCount == 1);
+    REQUIRE(stats.selectPrepareCount == 2);
+    REQUIRE(stats.contentColumnPrepareCount == 1);
+    REQUIRE(stats.styleDataColumnPrepareCount == 1);
+    REQUIRE(stats.urlColumnPrepareCount == 1);
+    REQUIRE(stats.createTimeColumnPrepareCount == 1);
+    REQUIRE(stats.modifyTimeColumnPrepareCount == 1);
+    REQUIRE(stats.tagNameColumnPrepareCount == 1);
+
+    sqlite3_close(db);
+    fs::remove_all(workDir);
 }
 
 void TestRegressionByteIdenticalAndNoStyleDataRead() {
@@ -586,6 +768,7 @@ void RunBenchmark1000StyledNotes() {
 int main() {
     TestSanitizeExportFileName();
     TestUniqueNameDeduplicationAndPreexistingCollisions();
+    TestFullNoteExportSessionSingleQueryAndBinarySafeTags();
     TestRegressionByteIdenticalAndNoStyleDataRead();
     RunBenchmark1000StyledNotes();
     std::cout << "All note export tests passed!" << std::endl;

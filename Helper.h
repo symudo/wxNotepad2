@@ -367,26 +367,37 @@ inline wxString SanitizeAndGetUniqueName(
     const wxString& basePath,
     const wxString& originalName,
     bool isFolder,
-    std::unordered_set<std::wstring>& usedNames)
+    std::unordered_set<std::wstring>& usedNames,
+    const wxString& extension = _T("txt"))
 {
+    wxString normalizedExt = extension;
+    while (normalizedExt.StartsWith(L".")) {
+        normalizedExt = normalizedExt.Mid(1);
+    }
     const std::wstring uniqueName = MakeUniqueExportName(
         originalName.ToStdWstring(),
         isFolder,
         usedNames,
-        [&basePath](const std::wstring& candidateName, bool folder) {
-            wxFileName checkFile(basePath, wxString(candidateName), folder ? "" : "txt");
+        [&basePath, &normalizedExt](const std::wstring& candidateName, bool folder) {
+            wxFileName checkFile(basePath, wxString(candidateName), folder ? wxString() : normalizedExt);
             const wxString fullPath = checkFile.GetFullPath();
             if (folder) {
                 return wxFileName::DirExists(fullPath) || wxFileName::FileExists(fullPath);
             }
             return wxFileName::FileExists(fullPath) || wxFileName::DirExists(fullPath);
-        });
+        },
+        normalizedExt.ToStdWstring());
     return wxString(uniqueName);
 }
 
-inline wxString SanitizeAndGetUniqueName(const wxString& basePath, const wxString& originalName, bool isFolder) {
+inline wxString SanitizeAndGetUniqueName(
+    const wxString& basePath,
+    const wxString& originalName,
+    bool isFolder,
+    const wxString& extension = _T("txt"))
+{
     std::unordered_set<std::wstring> usedNames;
-    return SanitizeAndGetUniqueName(basePath, originalName, isFolder, usedNames);
+    return SanitizeAndGetUniqueName(basePath, originalName, isFolder, usedNames, extension);
 }
 
 

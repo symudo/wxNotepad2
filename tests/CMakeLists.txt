@@ -75,6 +75,8 @@ if(WX_TEST_LIBS)
     endforeach()
 endif()
 
+add_wxnotepad2_test(export_serializer_tests export_serializer_tests.cpp KEEP_ASSERTS)
+
 add_wxnotepad2_test(tree_save_gate_tests tree_save_gate_tests.cpp KEEP_ASSERTS)
 
 add_wxnotepad2_test(display_events_test display_events_test.cpp KEEP_ASSERTS)

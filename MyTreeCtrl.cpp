@@ -6,6 +6,7 @@
 #include "MyCardViewPanel.h"
 #include "CardViewHelpers.h"
 #include "MyTreeCtrl.h"
+#include "Dialogs.h"
 #include "NoteReadHelper.h"
 #include "Helper.h"
 #include "NoteExportHelper.h"
@@ -1051,6 +1052,34 @@ wxString MyTreeCtrl::GetNoteTags(sqlite3* db, int pathID){
         }
     }
     return result;
+}
+
+std::vector<std::string> MyTreeCtrl::GetNoteTagNames(sqlite3* db, int pathID){
+    std::vector<std::string> tags;
+    if (!db || pathID < 1){
+        return tags;
+    }
+    const char* sql =
+        "SELECT T.TAG_NAME "
+        "FROM PATHS_TAGS PT "
+        "JOIN TAGS T ON PT.TAG_ID = T.ID "
+        "WHERE PT.PATH_ID = ? "
+        "ORDER BY T.ID;";
+
+    SqliteStmt stmt(db, sql);
+    if (!stmt.ok()){
+        _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
+        return tags;
+    }
+    stmt.bindInt(1, pathID);
+    while (stmt.step() == SQLITE_ROW){
+        const unsigned char* rawTag = sqlite3_column_text(stmt.get(), 0);
+        const int byteLen = rawTag ? sqlite3_column_bytes(stmt.get(), 0) : 0;
+        if (rawTag && byteLen > 0){
+            tags.emplace_back(reinterpret_cast<const char*>(rawTag), static_cast<size_t>(byteLen));
+        }
+    }
+    return tags;
 }
 
 int MyTreeCtrl::CheckTagExits(wxString& name){
@@ -2543,6 +2572,7 @@ wxString MyTreeCtrl::GetWebNoteUrl(sqlite3* db, wxTreeItemId& item){
 void MyTreeCtrl::ExportNode(
     const wxString& currentBaseDir,
     const wxTreeItemId& item,
+    const ExportOptions& options,
     NoteExportSession& session,
     std::unordered_set<std::wstring>& usedNames)
 {
@@ -2550,26 +2580,81 @@ void MyTreeCtrl::ExportNode(
     if (!itemData) return;
 
     std::string errMsg;
-    auto contentView = session.FetchNoteContent(itemData->GetNoteID(), &errMsg);
-    if (contentView.Status() == NoteExportSession::FetchStatus::BindFailed){
+    auto noteView = session.FetchNote(itemData->GetNoteID(), &errMsg);
+    if (noteView.Status() == NoteExportSession::FetchStatus::BindFailed){
         _wxLogError("SQL bind failed: %s", errMsg.c_str());
-    } else if (contentView.Status() == NoteExportSession::FetchStatus::QueryFailed){
+    } else if (noteView.Status() == NoteExportSession::FetchStatus::QueryFailed){
         _wxLogError("No note content found or query failed: %s", errMsg.c_str());
     }
 
-    wxString safeName = SanitizeAndGetUniqueName(currentBaseDir, itemData->GetName(), false, usedNames);
+    const wxString ext = wxString::FromUTF8(ExportFormatExtension(options.format));
+    wxString safeName = SanitizeAndGetUniqueName(currentBaseDir, itemData->GetName(), false, usedNames, ext);
     // 构建完整的文件路径
-    wxFileName fileName(currentBaseDir, safeName, _T("txt"));
+    wxFileName fileName(currentBaseDir, safeName, ext);
     wxString fullFilePath = fileName.GetFullPath();
 
-    // 写入文件
+    // 写入文件（UTF-8 无 BOM）
     wxFile outFile;
     if (!outFile.Open(fullFilePath, wxFile::write)){
         _wxLogError("无法打开文件进行写入：%s", fullFilePath);
         return;
     }
-    if (contentView.Data() != nullptr && contentView.Size() > 0){
-        if (outFile.Write(contentView.Data(), contentView.Size()) != contentView.Size()){
+
+    // 纯文本且不含元数据：直接写入原始 UTF-8 字节，避免额外分配与编码往返
+    if (options.format == ExportFormat::PlainText && !options.includeMetadata){
+        if (noteView.Data() != nullptr && noteView.Size() > 0){
+            if (outFile.Write(noteView.Data(), noteView.Size()) != noteView.Size()){
+                _wxLogError("文件内容写入失败：%s", fullFilePath);
+            }
+        }
+        outFile.Close();
+        return;
+    }
+
+    auto toUtf8String = [](const wxString& str) -> std::string {
+        if (str.IsEmpty()) return {};
+        wxCharBuffer buf = str.ToUTF8();
+        const char* data = buf.data();
+        if (!data) return {};
+        return std::string(data, buf.length());
+    };
+
+    auto formatUtcTimestampToLocalUtf8 = [&toUtf8String](std::string_view utcTimestamp) -> std::string {
+        if (utcTimestamp.empty()) return {};
+        wxString timeStr = wxString::FromUTF8(utcTimestamp.data(), utcTimestamp.size());
+        wxDateTime dt;
+        if (dt.ParseDateTime(timeStr)){
+            dt.MakeFromTimezone(wxDateTime::UTC);
+            return toUtf8String(dt.Format("%Y-%m-%d %H:%M:%S"));
+        }
+        return std::string(utcTimestamp);
+    };
+
+    std::vector<uint32_t> styleData;
+    if (options.format != ExportFormat::PlainText &&
+        noteView.StyleBlobData() != nullptr &&
+        noteView.StyleBlobSize() > 0){
+        styleData = DecodeStyleBlob(noteView.StyleBlobData(), noteView.StyleBlobSize());
+    }
+
+    ExportNoteMetadata metadata;
+    metadata.title = toUtf8String(itemData->GetName());
+    if (options.includeMetadata){
+        if (noteView.Status() == NoteExportSession::FetchStatus::Ok){
+            metadata.createTime = formatUtcTimestampToLocalUtf8(noteView.CreateTime());
+            metadata.modifyTime = formatUtcTimestampToLocalUtf8(noteView.ModifyTime());
+            metadata.url.assign(noteView.Url());
+        }
+        std::string tagErr;
+        metadata.tags = session.FetchNoteTags(itemData->GetID(), &tagErr);
+        if (!tagErr.empty()){
+            _wxLogError("SQL tag query failed: %s", tagErr.c_str());
+        }
+    }
+
+    const std::string serialized = SerializeNote(noteView.Content(), styleData, options, metadata);
+    if (!serialized.empty()){
+        if (outFile.Write(serialized.data(), serialized.size()) != serialized.size()){
             _wxLogError("文件内容写入失败：%s", fullFilePath);
         }
     }
@@ -3015,13 +3100,46 @@ void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
 
 void MyTreeCtrl::OnExportItem(wxCommandEvent& event){
     auto item = GetMenuActionTarget();
+    if (!item.IsOk()) return;
     auto type = GetTreeItemType(item);
     if (type != FolderItemID && type != FolderRootID && type != WebCollectionItemID && type != WebCollectionRootID)return;
-    wxDirDialog dirDialog(this, L"导出");
-    if (dirDialog.ShowModal() != wxID_OK) return;
 
-    wxString base_dir = dirDialog.GetPath();
-    RecursiveExportNode(base_dir, item);
+    if (m_mainFrame){
+        m_mainFrame->SaveCurrentNoteIfModified();
+    }
+
+    wxString itemName = GetItemText(item);
+    wxString lastDir;
+    ExportFormat lastFormat = ExportFormat::Html;
+    bool lastIncludeMetadata = false;
+
+    if (wxConfigBase* config = wxConfigBase::Get()){
+        lastDir = config->Read("Export/LastDir", wxEmptyString);
+        long savedFormat = config->ReadLong("Export/Format", static_cast<long>(ExportFormat::Html));
+        if (savedFormat == static_cast<long>(ExportFormat::PlainText)){
+            lastFormat = ExportFormat::PlainText;
+        } else if (savedFormat == static_cast<long>(ExportFormat::Markdown)){
+            lastFormat = ExportFormat::Markdown;
+        } else{
+            lastFormat = ExportFormat::Html;
+        }
+        lastIncludeMetadata = config->ReadBool("Export/IncludeMetadata", false);
+    }
+
+    ExportDialog exportDialog(this, itemName, lastDir, lastFormat, lastIncludeMetadata);
+    if (exportDialog.ShowModal() != wxID_OK) return;
+
+    const ExportOptions options = exportDialog.GetExportOptions();
+    const wxString base_dir = exportDialog.GetTargetDirectory();
+
+    if (wxConfigBase* config = wxConfigBase::Get()){
+        config->Write("Export/LastDir", base_dir);
+        config->Write("Export/Format", static_cast<long>(options.format));
+        config->Write("Export/IncludeMetadata", options.includeMetadata);
+        config->Flush();
+    }
+
+    RecursiveExportNode(base_dir, item, options);
 }
 
 void MyTreeCtrl::OnImportFolder(wxCommandEvent& event){
@@ -3136,14 +3254,18 @@ void MyTreeCtrl::OnChangeIconColor(wxCommandEvent& event){
     SetItemImage(item, GetIconIndex(itemData->GetStateIcon()));
     UpdateStateIcon(db, item);
 }
-void MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item){
+void MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, const ExportOptions& options){
     if (!item.IsOk()) return;
     sqlite3* db = GetMyAppInstance()->db;
     if (!db) return;
 
     NoteExportSession session;
     std::string errMsg;
-    const auto initStatus = session.Begin(db, &errMsg);
+    const bool needFullNote = (options.format != ExportFormat::PlainText) || options.includeMetadata;
+    const auto queryMode = needFullNote
+        ? NoteExportSession::QueryMode::FullNote
+        : NoteExportSession::QueryMode::ContentOnly;
+    const auto initStatus = session.Begin(db, queryMode, options.includeMetadata, &errMsg);
     if (initStatus == NoteExportSession::InitStatus::BeginTransactionFailed){
         _wxLogError("SQL begin error: %s", errMsg.c_str());
         return;
@@ -3154,12 +3276,13 @@ void MyTreeCtrl::RecursiveExportNode(const wxString& currentBaseDir, const wxTre
     }
 
     std::unordered_set<std::wstring> rootUsedNames;
-    RecursiveExportNode(currentBaseDir, item, session, rootUsedNames);
+    RecursiveExportNode(currentBaseDir, item, options, session, rootUsedNames);
 }
 
 void MyTreeCtrl::RecursiveExportNode(
     const wxString& currentBaseDir,
     const wxTreeItemId& item,
+    const ExportOptions& options,
     NoteExportSession& session,
     std::unordered_set<std::wstring>& usedNames)
 {
@@ -3196,14 +3319,14 @@ void MyTreeCtrl::RecursiveExportNode(
             wxTreeItemId child = GetFirstChild(item, cookie);
             while (child.IsOk()){
                 // 递归调用，将当前创建的唯一路径作为子节点的 BaseDir
-                RecursiveExportNode(current_full_path, child, session, childUsedNames);
+                RecursiveExportNode(current_full_path, child, options, session, childUsedNames);
                 child = GetNextChild(item, cookie);
             }
         }
     }
-    // B. 笔记处理
+    // B. 笔记处理（将路径拼接交给 ExportNode）
     else{
-        ExportNode(currentBaseDir, item, session, usedNames);
+        ExportNode(currentBaseDir, item, options, session, usedNames);
     }
 }
 
