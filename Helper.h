@@ -27,6 +27,7 @@
 #include <wx/app.h>
 #include "App.h"
 #include "CustomLinkHelper.h"
+#include "HelperCore.h"
 #include "NoteExportHelper.h"
 #include <wx/iconbndl.h>
 
@@ -155,16 +156,6 @@ namespace ThemeColours {
     inline const wxColour LightCaret(0x00, 0x00, 0x00);          // 黑色光标
 }
 
-#define MAX_PREVIEW_LEN 250 //预览最大长度;
-#define MAX_PREVIEW_LINES 10 //预览最大行数;
-#define MAX_PREVIEW_FETCH_LEN 1024 //数据库预览查询最大抓取字符数;
-#define PREVIEW_STR_HELPER(x) #x
-#define PREVIEW_STR(x) PREVIEW_STR_HELPER(x)
-#define MAX_PREVIEW_FETCH_LEN_STR PREVIEW_STR(MAX_PREVIEW_FETCH_LEN)
-
-static_assert(MAX_PREVIEW_FETCH_LEN >= MAX_PREVIEW_LEN + 1,
-              "MAX_PREVIEW_FETCH_LEN must be at least MAX_PREVIEW_LEN + 1");
-
 inline wxString CutStringForPreview(const wxString& str) {
     if (str.IsEmpty()) {
         return wxEmptyString;
@@ -172,59 +163,7 @@ inline wxString CutStringForPreview(const wxString& str) {
     if (str.Length() <= MAX_PREVIEW_LEN) {
         return str;
     }
-
-    constexpr size_t limit = MAX_PREVIEW_LEN - 3;
-    wxString result;
-    result.reserve(MAX_PREVIEW_LEN);
-
-    const size_t totalLen = str.Length();
-    size_t pos = 0;
-    size_t currentLen = 0;
-    size_t lineCount = 0;
-    bool hasMoreLines = false;
-
-    while (pos <= totalLen && lineCount < MAX_PREVIEW_LINES) {
-        const size_t nlPos = str.find('\n', pos);
-        const bool foundNl = (nlPos != wxString::npos);
-        const size_t lineLen = foundNl ? (nlPos - pos) : (totalLen - pos);
-
-        const size_t sep = (lineCount > 0 ? 1 : 0);
-        if (currentLen + lineLen + sep > limit) {
-            if (currentLen + sep < limit) {
-                const size_t remaining = limit - currentLen - sep;
-                if (sep > 0) {
-                    result += "\n";
-                }
-                result += str.Mid(pos, remaining);
-            }
-            result += "...";
-            return result;
-        }
-
-        if (sep > 0) {
-            result += "\n";
-            currentLen++;
-        }
-        if (lineLen > 0) {
-            result += str.Mid(pos, lineLen);
-            currentLen += lineLen;
-        }
-        lineCount++;
-
-        if (!foundNl) {
-            break;
-        }
-        pos = nlPos + 1;
-        if (lineCount == MAX_PREVIEW_LINES) {
-            hasMoreLines = true;
-        }
-    }
-
-    if (hasMoreLines) {
-        result += "...";
-    }
-
-    return result;
+    return wxString(HelperCore::CutStringForPreview(str.ToStdWstring()));
 }
 
 inline bool IsDarkColour(const wxColour& colour) {
@@ -466,23 +405,9 @@ struct PathInfo {
     bool isDir;
     int depth;
     bool operator<(const PathInfo& other) const {
-        if (this->fullpath != other.fullpath) {
-            // 按路径组件逐段比较：将路径分隔符视为最小序数，保证 dir 及其子孙严格连续排在 dir1/dir-2 之前
-            const size_t n1 = this->fullpath.length();
-            const size_t n2 = other.fullpath.length();
-            const size_t minLen = std::min(n1, n2);
-            for (size_t i = 0; i < minLen; ++i) {
-                wxUniChar c1 = this->fullpath[i];
-                wxUniChar c2 = other.fullpath[i];
-                int k1 = (c1 == L'\\' || c1 == L'/') ? -1 : static_cast<int>(c1.GetValue());
-                int k2 = (c2 == L'\\' || c2 == L'/') ? -1 : static_cast<int>(c2.GetValue());
-                if (k1 != k2) {
-                    return k1 < k2;
-                }
-            }
-            return n1 < n2;
-        }
-        return this->isDir > other.isDir;
+        return HelperCore::ComparePathInfoLess(
+            this->fullpath.ToStdWstring(), this->isDir,
+            other.fullpath.ToStdWstring(), other.isDir);
     }
 };
 

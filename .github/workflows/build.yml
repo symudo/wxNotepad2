@@ -21,6 +21,27 @@ permissions:
   contents: write
 
 jobs:
+  test-linux:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install SQLite3 development headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev
+
+      - name: Configure and build standalone C++23 tests
+        run: |
+          cmake -S tests -B build-tests
+          cmake --build build-tests --parallel
+
+      - name: Run standalone C++23 tests (ctest)
+        run: ctest --test-dir build-tests --output-on-failure
+
+      - name: Run index.html accessibility tests
+        run: node tests/test_index_accessibility.mjs
+
   build:
     runs-on: windows-latest
 
@@ -110,6 +131,10 @@ jobs:
       - name: Run C++ tests
         shell: pwsh
         run: ctest --test-dir build --output-on-failure
+
+      - name: Run index.html accessibility tests
+        shell: pwsh
+        run: node tests/test_index_accessibility.mjs
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4

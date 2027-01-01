@@ -32,6 +32,7 @@ endfunction()
 add_wxnotepad2_test(custom_link_tests custom_link_tests.cpp)
 add_wxnotepad2_test(quick_switch_matcher_tests QuickSwitchMatcherTest.cpp KEEP_ASSERTS)
 add_wxnotepad2_test(file_url_validator_tests test_file_url_validator.cpp)
+add_wxnotepad2_test(helper_regression_tests helper_regression_tests.cpp)
 
 if(TARGET wx::stc)
     add_wxnotepad2_test(find_replace_regression_test find_replace_regression_test.cpp KEEP_ASSERTS)
