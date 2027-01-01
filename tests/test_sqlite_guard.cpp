@@ -41,11 +41,6 @@ static_assert(!std::is_copy_assignable_v<SqliteStmt>);
 static_assert(std::is_move_constructible_v<SqliteStmt>);
 static_assert(std::is_move_assignable_v<SqliteStmt>);
 
-static_assert(!std::is_copy_constructible_v<SqliteTransaction>);
-static_assert(!std::is_copy_assignable_v<SqliteTransaction>);
-static_assert(!std::is_move_constructible_v<SqliteTransaction>);
-static_assert(!std::is_move_assignable_v<SqliteTransaction>);
-
 sqlite3* OpenMemoryDb() {
     sqlite3* db = nullptr;
     int rc = sqlite3_open(":memory:", &db);
@@ -141,85 +136,34 @@ void TestStmtPutAndReuse() {
         EXPECT_EQ(stmt.step(), SQLITE_ROW);
         EXPECT_EQ(sqlite3_column_int(stmt.get(), 0), 42);
 
-        // Failed sqlite3_prepare_v2 via put() finalizes previous handle and leaves stmt empty
+        // Failed sqlite3_prepare_v2 via put() finalizes previous handle, leaves stmt empty,
+        // and reports a non-OK status rather than misleadingly returning SQLITE_OK
         rc = sqlite3_prepare_v2(db, "SELECT * FROM nonexistent_table;", -1, stmt.put(), nullptr);
         EXPECT_TRUE(rc != SQLITE_OK);
         EXPECT_FALSE(stmt.ok());
         EXPECT_TRUE(stmt.get() == nullptr);
+        EXPECT_TRUE(stmt.rc() != SQLITE_OK);
+
+        // Successful put() after failure restores ok() and SQLITE_OK rc(),
+        // and moving/finalizing it keeps status consistent
+        rc = sqlite3_prepare_v2(db, "SELECT val FROM entries;", -1, stmt.put(), nullptr);
+        EXPECT_EQ(rc, SQLITE_OK);
+        EXPECT_TRUE(stmt.ok());
+        EXPECT_EQ(stmt.rc(), SQLITE_OK);
+
+        SqliteStmt moved(std::move(stmt));
+        EXPECT_FALSE(stmt.ok());
+        EXPECT_EQ(stmt.rc(), SQLITE_OK);
+        EXPECT_TRUE(moved.ok());
+        EXPECT_EQ(moved.rc(), SQLITE_OK);
+
+        moved.finalize();
+        EXPECT_FALSE(moved.ok());
+        EXPECT_EQ(moved.rc(), SQLITE_OK);
     }
 
     EXPECT_EQ(CountRows(db, "entries"), 1);
     // sqlite3_close returns SQLITE_BUSY if any prepared statement from put() was leaked
-    EXPECT_EQ(sqlite3_close(db), SQLITE_OK);
-}
-
-void TestTransactionCommitAndAutoRollback() {
-    sqlite3* db = OpenMemoryDb();
-    EXPECT_EQ(sqlite3_exec(db, "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT);", nullptr, nullptr, nullptr), SQLITE_OK);
-
-    // Explicit commit persists rows
-    {
-        SqliteTransaction tx(db);
-        EXPECT_TRUE(tx.ok());
-        EXPECT_TRUE(tx.active());
-        {
-            SqliteStmt stmt(db, "INSERT INTO notes (body) VALUES (?);");
-            EXPECT_TRUE(stmt.ok());
-            EXPECT_EQ(stmt.bindText(1, "committed"), SQLITE_OK);
-            EXPECT_EQ(stmt.step(), SQLITE_DONE);
-        }
-        EXPECT_TRUE(tx.commit());
-        EXPECT_FALSE(tx.active());
-    }
-    EXPECT_EQ(CountRows(db, "notes"), 1);
-
-    // Early scope exit without commit rolls back automatically
-    {
-        SqliteTransaction tx(db);
-        EXPECT_TRUE(tx.ok());
-        {
-            SqliteStmt stmt(db, "INSERT INTO notes (body) VALUES (?);");
-            EXPECT_TRUE(stmt.ok());
-            EXPECT_EQ(stmt.bindText(1, "rolled_back"), SQLITE_OK);
-            EXPECT_EQ(stmt.step(), SQLITE_DONE);
-        }
-        // Leave scope without calling tx.commit()
-    }
-    EXPECT_EQ(CountRows(db, "notes"), 1);
-    EXPECT_TRUE(sqlite3_get_autocommit(db) != 0);
-
-    EXPECT_EQ(sqlite3_close(db), SQLITE_OK);
-}
-
-void TestTransactionFailedCommitRollback() {
-    sqlite3* db = OpenMemoryDb();
-    EXPECT_EQ(sqlite3_exec(db,
-        "PRAGMA foreign_keys = ON;"
-        "CREATE TABLE parents (id INTEGER PRIMARY KEY);"
-        "CREATE TABLE children (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL "
-        "REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED);",
-        nullptr, nullptr, nullptr), SQLITE_OK);
-
-    {
-        SqliteTransaction tx(db);
-        EXPECT_TRUE(tx.ok());
-        {
-            SqliteStmt stmt(db, "INSERT INTO children (parent_id) VALUES (?);");
-            EXPECT_TRUE(stmt.ok());
-            EXPECT_EQ(stmt.bindInt(1, 999), SQLITE_OK);
-            EXPECT_EQ(stmt.step(), SQLITE_DONE);
-        }
-
-        // Deferred FK violation causes COMMIT to fail
-        EXPECT_FALSE(tx.commit());
-        EXPECT_TRUE(tx.rc() != SQLITE_OK);
-        // Transaction remains marked active so destructor issues ROLLBACK
-        EXPECT_TRUE(tx.active());
-    }
-
-    // Connection must be back in autocommit mode with zero persisted rows
-    EXPECT_TRUE(sqlite3_get_autocommit(db) != 0);
-    EXPECT_EQ(CountRows(db, "children"), 0);
     EXPECT_EQ(sqlite3_close(db), SQLITE_OK);
 }
 
@@ -228,8 +172,6 @@ void TestTransactionFailedCommitRollback() {
 int main() {
     TestStmtFinalizationAndMove();
     TestStmtPutAndReuse();
-    TestTransactionCommitAndAutoRollback();
-    TestTransactionFailedCommitRollback();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " test(s) failed.\n";

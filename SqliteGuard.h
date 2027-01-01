@@ -20,13 +20,20 @@ public:
 
     SqliteStmt(SqliteStmt&& other) noexcept
         : m_stmt(std::exchange(other.m_stmt, nullptr)),
-          m_rc(std::exchange(other.m_rc, SQLITE_OK)) {}
+          m_rc(std::exchange(other.m_rc, SQLITE_OK)) {
+        if (m_stmt) {
+            m_rc = SQLITE_OK;
+        }
+    }
 
     SqliteStmt& operator=(SqliteStmt&& other) noexcept {
         if (this != &other) {
             finalize();
             m_stmt = std::exchange(other.m_stmt, nullptr);
             m_rc = std::exchange(other.m_rc, SQLITE_OK);
+            if (m_stmt) {
+                m_rc = SQLITE_OK;
+            }
         }
         return *this;
     }
@@ -48,18 +55,19 @@ public:
         if (m_stmt) {
             sqlite3_finalize(m_stmt);
             m_stmt = nullptr;
+            m_rc = SQLITE_OK;
         }
     }
 
     [[nodiscard]] sqlite3_stmt** put() noexcept {
         finalize();
-        m_rc = SQLITE_OK;
+        m_rc = SQLITE_ERROR;
         return &m_stmt;
     }
 
     [[nodiscard]] sqlite3_stmt* get() const noexcept { return m_stmt; }
-    [[nodiscard]] int rc() const noexcept { return m_rc; }
-    [[nodiscard]] bool ok() const noexcept { return m_rc == SQLITE_OK && m_stmt != nullptr; }
+    [[nodiscard]] int rc() const noexcept { return m_stmt ? SQLITE_OK : m_rc; }
+    [[nodiscard]] bool ok() const noexcept { return m_stmt != nullptr; }
     [[nodiscard]] explicit operator bool() const noexcept { return ok(); }
 
     int step() const noexcept {
@@ -99,57 +107,4 @@ public:
 private:
     sqlite3_stmt* m_stmt = nullptr;
     int m_rc = SQLITE_OK;
-};
-
-class SqliteTransaction {
-public:
-    explicit SqliteTransaction(sqlite3* db, const char* beginSql = "BEGIN TRANSACTION;") noexcept
-        : m_db(db) {
-        if (!m_db || !beginSql) {
-            m_rc = SQLITE_MISUSE;
-            return;
-        }
-        m_rc = sqlite3_exec(m_db, beginSql, nullptr, nullptr, nullptr);
-        m_active = (m_rc == SQLITE_OK);
-    }
-
-    ~SqliteTransaction() noexcept {
-        rollback();
-    }
-
-    SqliteTransaction(const SqliteTransaction&) = delete;
-    SqliteTransaction& operator=(const SqliteTransaction&) = delete;
-    SqliteTransaction(SqliteTransaction&&) = delete;
-    SqliteTransaction& operator=(SqliteTransaction&&) = delete;
-
-    [[nodiscard]] bool active() const noexcept { return m_active; }
-    [[nodiscard]] bool ok() const noexcept { return m_active; }
-    [[nodiscard]] explicit operator bool() const noexcept { return m_active; }
-    [[nodiscard]] int rc() const noexcept { return m_rc; }
-
-    [[nodiscard]] bool commit() noexcept {
-        if (!m_active) {
-            return false;
-        }
-        m_rc = sqlite3_exec(m_db, "COMMIT;", nullptr, nullptr, nullptr);
-        if (m_rc == SQLITE_OK) {
-            m_active = false;
-            return true;
-        }
-        // Leave m_active true so sqlite3_errmsg(db) stays intact for caller logging
-        // and the destructor (or an explicit rollback() call) issues ROLLBACK.
-        return false;
-    }
-
-    void rollback() noexcept {
-        if (m_active && m_db) {
-            sqlite3_exec(m_db, "ROLLBACK;", nullptr, nullptr, nullptr);
-            m_active = false;
-        }
-    }
-
-private:
-    sqlite3* m_db = nullptr;
-    int m_rc = SQLITE_OK;
-    bool m_active = false;
 };

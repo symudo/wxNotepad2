@@ -14,6 +14,7 @@
 #include "MongooseServer.h"
 #include "FindMatchCache.h"
 #include "SqliteGuard.h"
+#include "SqliteTransactionGuard.h"
 #include "resource.h"
 
 class FindReplaceBar : public wxPanel {
@@ -1267,9 +1268,9 @@ bool MainFrame::SaveNoteContent(int noteID) {
         sqlite3_bind_blob(targetStmt, paramIndex, buffer.data(), static_cast<int>(totalBytes), SQLITE_TRANSIENT);
     };
 
-    SqliteTransaction tx(db);
-    if (!tx.ok()) {
-        _wxLogError("SQL begin transaction failed: %s", sqlite3_errmsg(db));
+    SqliteTransactionGuard tx(db);
+    if (!tx.IsActive()) {
+        _wxLogError("SQL begin transaction failed: %s", tx.LastErrorMessage().c_str());
         return false;
     }
 
@@ -1313,8 +1314,8 @@ bool MainFrame::SaveNoteContent(int noteID) {
         return false;
     }
 
-    if (!tx.commit()) {
-        _wxLogError("SQL commit failed: %s", sqlite3_errmsg(db));
+    if (!tx.Commit()) {
+        _wxLogError("SQL commit failed: %s", tx.LastErrorMessage().c_str());
         return false;
     }
 
