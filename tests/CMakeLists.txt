@@ -38,3 +38,5 @@ if(TARGET wx::stc)
     target_link_libraries(find_replace_regression_test PRIVATE wx::core wx::base wx::stc)
     set_tests_properties(find_replace_regression_test PROPERTIES TIMEOUT 60)
 endif()
+
+add_wxnotepad2_test(tree_save_gate_tests tree_save_gate_tests.cpp KEEP_ASSERTS)
