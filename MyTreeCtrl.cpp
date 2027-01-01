@@ -655,23 +655,26 @@ void MyTreeCtrl::OnMyCardViewPanelDClick(wxCommandEvent& event){
     event.Skip();
 }
 
-void MyTreeCtrl::OnMyCardViewPanelContextMenu(wxCommandEvent& event){
+wxTreeItemId MyTreeCtrl::GetMenuActionTarget() const {
+    if (m_contextMenuTarget.IsOk() && IsTreeItemAlive(m_contextMenuTarget)) {
+        return m_contextMenuTarget;
+    }
+    return GetSelection();
+}
+
+void MyTreeCtrl::OnMyCardViewPanelContextMenu(wxContextMenuEvent& event){
     int nodeId = event.GetInt();
     wxTreeItemId targetItem = ResolveCardTargetItem(nodeId);
     if (!targetItem.IsOk()){
         event.Skip();
         return;
     }
-    wxPoint screenPos = wxGetMousePosition();
-    wxString posStr = event.GetString();
-    int commaPos = posStr.Find(',');
-    if (commaPos != wxNOT_FOUND){
-        long sx = 0, sy = 0;
-        if (posStr.Left(commaPos).ToLong(&sx) && posStr.Mid(commaPos + 1).ToLong(&sy)){
-            screenPos = wxPoint(static_cast<int>(sx), static_cast<int>(sy));
-        }
+    wxPoint screenPos = event.GetPosition();
+    if (screenPos == wxDefaultPosition){
+        screenPos = wxGetMousePosition();
     }
-    ShowItemContextMenu(targetItem, ScreenToClient(screenPos));
+    // 卡片右键菜单不调用 SelectItem，避免触发 OnSelChanged 导致从当前搜索/文件夹列表跳走
+    ShowItemContextMenu(targetItem, ScreenToClient(screenPos), false);
     event.Skip();
 }
 
@@ -1358,6 +1361,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
     //首先调用mainFrame方法选择要显示的面板，然后传递数据
     //构造事件内容，发送自定义事件，事件内容：要显示的信息。
     //节点分类：文件夹、笔记、标签、剪贴板
+    m_contextMenuTarget = wxTreeItemId();
     m_prev = event.GetOldItem();
     wxString info = wxEmptyString;
     auto currentItem = event.GetItem();
@@ -1965,10 +1969,10 @@ void MyTreeCtrl::OnHideSearch(wxCommandEvent& event){
 }
 
 void MyTreeCtrl::OnItemMenu(wxTreeEvent& event){
-    ShowItemContextMenu(event.GetItem(), event.GetPoint());
+    ShowItemContextMenu(event.GetItem(), event.GetPoint(), true);
 }
 
-void MyTreeCtrl::ShowItemContextMenu(const wxTreeItemId& clickedItem, const wxPoint& popupPos){
+void MyTreeCtrl::ShowItemContextMenu(const wxTreeItemId& clickedItem, const wxPoint& popupPos, bool selectItem){
     if (!clickedItem.IsOk()) return;
     m_currentItem = clickedItem;          // 存储到成员变量，以便菜单回调函数使用
     wxMenu menu; // 创建一个空的菜单
@@ -1978,7 +1982,12 @@ void MyTreeCtrl::ShowItemContextMenu(const wxTreeItemId& clickedItem, const wxPo
         PopupMenu(&menu, popupPos);
         return;
     }
-    SelectItem(clickedItem); // 选中该节点，以便菜单显示正确
+    if (selectItem){
+        m_contextMenuTarget = wxTreeItemId();
+        SelectItem(clickedItem); // 树节点右键选中该节点，保持原有交互
+    } else{
+        m_contextMenuTarget = clickedItem; // 卡片右键记录目标节点，不切换当前树选中项
+    }
     // 2. 获取节点数据和类型
   //  MyTreeItemData* itemData = static_cast<MyTreeItemData*>(GetItemData(clickedItem));
     int itemType = GetTreeItemType(clickedItem);
@@ -2109,6 +2118,9 @@ void MyTreeCtrl::ShowItemContextMenu(const wxTreeItemId& clickedItem, const wxPo
     }
     if (menu.GetMenuItemCount() > 0){
         PopupMenu(&menu, popupPos); // 弹出菜单
+    }
+    if (!selectItem){
+        CallAfter([this](){ m_contextMenuTarget = wxTreeItemId(); });
     }
 }
 
@@ -2424,12 +2436,12 @@ void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
 }
 
 void MyTreeCtrl::OnDeleteItem(wxCommandEvent& event){
-    DeleteTrashedItemWithConfirm(GetSelection());
+    DeleteTrashedItemWithConfirm(GetMenuActionTarget());
     event.Skip();
 }
 
 void MyTreeCtrl::OnRemoveToTrash(wxCommandEvent& event){
-    auto item = GetSelection();
+    auto item = GetMenuActionTarget();
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
     if ((GetTreeItemType(item) != FolderItemID) && (GetTreeItemType(item) != WebCollectionItemID)) return;
 
@@ -2437,14 +2449,15 @@ void MyTreeCtrl::OnRemoveToTrash(wxCommandEvent& event){
 }
 
 void MyTreeCtrl::OnRenameItem(wxCommandEvent& event){
-    wxTreeItemId selected = GetSelection();
+    wxTreeItemId selected = GetMenuActionTarget();
     if (selected.IsOk()){
+        EnsureVisible(selected);
         EditLabel(selected);
     }
 }
 
 void MyTreeCtrl::OnNewFolder(wxCommandEvent& event){
-    auto clickedItem = GetSelection();
+    auto clickedItem = GetMenuActionTarget();
     int itemType = GetTreeItemType(clickedItem);
     MyTreeItemData* clickedItemData = nullptr;
 
@@ -2554,7 +2567,7 @@ void MyTreeCtrl::OnNewNote(wxCommandEvent& event){
 }
 
 bool MyTreeCtrl::CreateNoteWithContent(const wxString& initialTitle, const wxString& initialContent, bool scheduleRename){
-    auto clickedItem = GetSelection();
+    auto clickedItem = GetMenuActionTarget();
     int itemType = GetTreeItemType(clickedItem);
     MyTreeItemData* clickedItemData = nullptr;
     if (itemType != FolderRootID && itemType != FolderItemID){
@@ -2727,12 +2740,12 @@ void MyTreeCtrl::OnNewTag(wxCommandEvent& event){
 }
 
 void MyTreeCtrl::OnRemoveTag(wxCommandEvent& event){
-    RemoveTagWithConfirm(GetSelection());
+    RemoveTagWithConfirm(GetMenuActionTarget());
     event.Skip();
 }
 
 void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
-    auto clickedItem = GetSelection();
+    auto clickedItem = GetMenuActionTarget();
     if (!clickedItem.IsOk()) return;
     int itemType = GetTreeItemType(clickedItem);
     if (itemType != FolderRootID && itemType != FolderItemID){
@@ -2794,7 +2807,7 @@ void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
 }
 
 void MyTreeCtrl::OnExportItem(wxCommandEvent& event){
-    auto item = GetSelection();
+    auto item = GetMenuActionTarget();
     auto type = GetTreeItemType(item);
     if (type != FolderItemID && type != FolderRootID && type != WebCollectionItemID && type != WebCollectionRootID)return;
     wxDirDialog dirDialog(this, L"导出");
@@ -2805,7 +2818,7 @@ void MyTreeCtrl::OnExportItem(wxCommandEvent& event){
 }
 
 void MyTreeCtrl::OnImportFolder(wxCommandEvent& event){
-    auto clickedItem = GetSelection();
+    auto clickedItem = GetMenuActionTarget();
     int itemType = GetTreeItemType(clickedItem);
     MyTreeItemData* clickedItemData = nullptr;
     if (itemType != FolderRootID && itemType != FolderItemID){
@@ -2853,7 +2866,7 @@ void MyTreeCtrl::OnHideRecent(wxCommandEvent& event){
 
 void MyTreeCtrl::OnChangeIconStyle(wxCommandEvent& event){
     int id = event.GetId();
-    auto item = GetSelection();
+    auto item = GetMenuActionTarget();
     if (!item.IsOk()) return;
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
     if (!itemData) return;
@@ -2894,7 +2907,7 @@ void MyTreeCtrl::OnChangeIconStyle(wxCommandEvent& event){
 
 void MyTreeCtrl::OnChangeIconColor(wxCommandEvent& event){
     int id = event.GetId() - MainFrame::MENU_ICON_CHANGE_COLOR_BASE;
-    auto item = GetSelection();
+    auto item = GetMenuActionTarget();
     if (!item.IsOk()) return;
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
     if (!itemData) return;
@@ -3400,22 +3413,21 @@ bool MyTreeCtrl::LoadFolderCardList(sqlite3* db, const wxTreeItemId& folderItem,
         cardData.name = childData->GetName();
 
         if (childData->IsFolder()){
-            wxString preview;
+            CardViewLayout::SubfolderPreviewBuilder previewBuilder(MAX_PREVIEW_LINES, MAX_PREVIEW_LEN);
             wxTreeItemIdValue childCookie;
             for (auto&& child = GetFirstChild(it, childCookie); child.IsOk(); child = GetNextChild(it, childCookie)){
                 auto childChildData = static_cast<MyTreeItemData*>(GetItemData(child));
                 if (!childChildData) continue;
-                if (childChildData->IsFolder()){
-                    preview += L"[" + childChildData->GetName() + L"]\n";
-                } else{
-                    preview += L"· " + childChildData->GetName() + L"\n";
+                if (!previewBuilder.AddChild(childChildData->IsFolder(), WxStringToUtf8StdString(childChildData->GetName()))){
+                    break;
                 }
             }
+            const std::string& previewUtf8 = previewBuilder.GetResult();
             cardData.type = 0;
             cardData.noteId = -1;
             cardData.info = wxEmptyString;
             cardData.date = wxEmptyString;
-            cardData.contentPreview = preview;
+            cardData.contentPreview = wxString::FromUTF8(previewUtf8.data(), previewUtf8.size());
         } else{
             int noteID = childData->GetNoteID();
             cardData.type = 1;

@@ -119,6 +119,14 @@ public:
                 GetParent()->Layout();
             }
         }
+        // FTS5 搜索不区分大小写且支持子串/分词命中，重置查找标志避免继承陈旧的区分大小写或全词匹配设置
+        if (m_caseCheck) {
+            m_caseCheck->SetValue(false);
+        }
+        if (m_wholeCheck) {
+            m_wholeCheck->SetValue(false);
+        }
+
         wxString query = initialText;
         query.Trim(true).Trim(false);
         int nlPos = query.Find('\n');
@@ -135,37 +143,38 @@ public:
         }
 
         if (m_stc && !query.IsEmpty()) {
-            const long docLen = m_stc->GetLength();
-            const int flags = GetSearchFlags();
-            long foundPos = m_stc->FindText(0, docLen, query, flags);
-            long matchByteLen = static_cast<long>(query.utf8_str().length());
+            const int docLen = m_stc->GetLength();
+            constexpr int flags = 0;
+            int foundEnd = -1;
+            int foundPos = m_stc->FindText(0, docLen, query, flags, &foundEnd);
 
             // 多词 FTS5 搜索若整串未连续出现，则回退定位到文档中最早命中的分词
             if (foundPos == -1) {
                 const auto tokens = CardViewHelpers::ExtractSearchJumpTokens(WxStringToUtf8StdString(query));
                 if (tokens.size() > 1) {
-                    long earliestPos = -1;
-                    long earliestLen = 0;
+                    int earliestPos = -1;
+                    int earliestEnd = -1;
                     for (const auto& tok : tokens) {
                         wxString tokWx = wxString::FromUTF8(tok.data(), tok.size());
-                        long pos = m_stc->FindText(0, docLen, tokWx, flags);
+                        int tokEnd = -1;
+                        int pos = m_stc->FindText(0, docLen, tokWx, flags, &tokEnd);
                         if (pos != -1 && (earliestPos == -1 || pos < earliestPos)) {
                             earliestPos = pos;
-                            earliestLen = static_cast<long>(tok.size());
+                            earliestEnd = tokEnd;
                         }
                     }
                     if (earliestPos != -1) {
                         foundPos = earliestPos;
-                        matchByteLen = earliestLen;
+                        foundEnd = earliestEnd;
                     }
                 }
             }
 
-            if (foundPos != -1 && matchByteLen > 0) {
+            if (foundPos != -1 && foundEnd > foundPos) {
                 const int matchLine = m_stc->LineFromPosition(foundPos);
                 m_stc->EnsureVisible(matchLine);
                 m_stc->ScrollToLine(std::max(0, matchLine - 3));
-                m_stc->SetSelection(foundPos, foundPos + matchByteLen);
+                m_stc->SetSelection(foundPos, foundEnd);
                 m_stc->EnsureCaretVisible();
             }
         }
