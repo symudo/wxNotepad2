@@ -398,7 +398,7 @@ public:
 
             std::printf("[BENCH] ReplaceAll 500KB (%zu KB, 10000 matches): Before = %.2f ms (calls=%d, mods=%d) | After = %.2f ms (calls=%d, mods=%d) (%.1fx faster)\n",
                         doc500k.size() / 1024, beforeMs, beforeCalls, beforeMods, afterMs, afterCalls, afterMods,
-                        beforeMs / std::max(afterMs, 0.001));
+                        beforeMs / (std::max)(afterMs, 0.001));
         }
 
         frame->Destroy();
