@@ -4,6 +4,7 @@
 #include "wx/treectrl.h"
 #include <wx/bmpbndl.h>
 #include <wx/vector.h>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -13,6 +14,7 @@
 struct sqlite3;
 struct CardData;
 class MainFrame;
+class NoteExportSession;
 class wxMenu;
 
 struct PathRecord{
@@ -223,8 +225,19 @@ private:
     wxString GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<uint32_t>& styleData);
     wxString GetWebNoteUrl(sqlite3* db, wxTreeItemId& item);
 
-    void ExportNode(const wxString& path, const wxTreeItemId& item, const ExportOptions& options);
+    void ExportNode(
+        const wxString& path,
+        const wxTreeItemId& item,
+        const ExportOptions& options,
+        NoteExportSession& session,
+        std::unordered_set<std::wstring>& usedNames);
     void RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, const ExportOptions& options);
+    void RecursiveExportNode(
+        const wxString& currentBaseDir,
+        const wxTreeItemId& item,
+        const ExportOptions& options,
+        NoteExportSession& session,
+        std::unordered_set<std::wstring>& usedNames);
     bool ImportSingleNote(const wxTreeItemId& root, const wxString& filepath, std::vector<int>* createdIds = nullptr);
     void RecursiveImportFolder(const wxTreeItemId& parentTreeItem, const wxString& currentFolderPath);
     //递归复制节点，并处理data，不涉及数据库

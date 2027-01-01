@@ -197,7 +197,18 @@ inline std::string EscapeYamlString(std::string_view value) {
     std::string out;
     out.reserve(value.size() + 4);
     out.push_back('"');
-    for (unsigned char ch : value) {
+    for (size_t i = 0; i < value.size(); ++i) {
+        const unsigned char ch = static_cast<unsigned char>(value[i]);
+        // Filter Unicode line/paragraph separators U+2028 (E2 80 A8) and U+2029 (E2 80 A9)
+        // so YAML parsers never interpret them as unescaped line breaks.
+        if (ch == 0xE2u && i + 2 < value.size() &&
+            static_cast<unsigned char>(value[i + 1]) == 0x80u &&
+            (static_cast<unsigned char>(value[i + 2]) == 0xA8u ||
+             static_cast<unsigned char>(value[i + 2]) == 0xA9u)) {
+            out.push_back(' ');
+            i += 2;
+            continue;
+        }
         switch (ch) {
         case '\\':
             out.append("\\\\");
@@ -215,7 +226,7 @@ inline std::string EscapeYamlString(std::string_view value) {
             out.append("\\t");
             break;
         default:
-            if (ch < 0x20u) {
+            if (ch < 0x20u || ch == 0x7Fu) {
                 out.push_back(' ');
             } else {
                 out.push_back(static_cast<char>(ch));
@@ -332,22 +343,105 @@ inline std::string_view TrimAsciiSpaces(std::string_view s) {
     return s.substr(start, end - start);
 }
 
+inline bool IsMarkdownTrimSpaceAt(std::string_view s, size_t pos, size_t& charLen) {
+    if (pos >= s.size()) {
+        charLen = 0;
+        return false;
+    }
+    const char ch = s[pos];
+    if (ch == ' ' || ch == '\t') {
+        charLen = 1;
+        return true;
+    }
+    // U+3000 IDEOGRAPHIC SPACE (UTF-8: E3 80 80) counts as Unicode whitespace in CommonMark.
+    if (pos + 2 < s.size() &&
+        static_cast<unsigned char>(s[pos]) == 0xE3u &&
+        static_cast<unsigned char>(s[pos + 1]) == 0x80u &&
+        static_cast<unsigned char>(s[pos + 2]) == 0x80u) {
+        charLen = 3;
+        return true;
+    }
+    charLen = 0;
+    return false;
+}
+
+inline bool EndsWithMarkdownTrimSpace(std::string_view s, size_t endPos, size_t minPos, size_t& charLen) {
+    if (endPos <= minPos) {
+        charLen = 0;
+        return false;
+    }
+    const char ch = s[endPos - 1];
+    if (ch == ' ' || ch == '\t') {
+        charLen = 1;
+        return true;
+    }
+    if (endPos >= minPos + 3 &&
+        static_cast<unsigned char>(s[endPos - 3]) == 0xE3u &&
+        static_cast<unsigned char>(s[endPos - 2]) == 0x80u &&
+        static_cast<unsigned char>(s[endPos - 1]) == 0x80u) {
+        charLen = 3;
+        return true;
+    }
+    charLen = 0;
+    return false;
+}
+
+inline bool IsMarkdownWhitespaceOnly(std::string_view s) {
+    size_t pos = 0;
+    while (pos < s.size()) {
+        size_t charLen = 0;
+        if (!IsMarkdownTrimSpaceAt(s, pos, charLen)) {
+            return false;
+        }
+        pos += charLen;
+    }
+    return true;
+}
+
+// Escapes characters that could inject raw HTML tags or break Markdown emphasis delimiters
+// when exporting rich-text notes to Markdown:
+// - '<' and '>' become "&lt;" / "&gt;" so raw HTML tags in note text render literally.
+// - '*' becomes "\\*" so literal asterisks never break *italic* / **bold** delimiters.
+// - '\\' becomes "\\\\" so trailing or pre-asterisk backslashes cannot escape closing markers.
+inline void AppendEscapedMarkdownText(std::string& out, std::string_view text) {
+    for (char ch : text) {
+        switch (ch) {
+        case '\\':
+            out.append("\\\\");
+            break;
+        case '*':
+            out.append("\\*");
+            break;
+        case '<':
+            out.append("&lt;");
+            break;
+        case '>':
+            out.append("&gt;");
+            break;
+        default:
+            out.push_back(ch);
+            break;
+        }
+    }
+}
+
 inline void AppendMarkdownWrapped(std::string& out, std::string_view text, std::string_view marker) {
-    if (IsAsciiWhitespaceOnly(text)) {
+    if (IsMarkdownWhitespaceOnly(text)) {
         out.append(text);
         return;
     }
     size_t lead = 0;
-    while (lead < text.size() && (text[lead] == ' ' || text[lead] == '\t')) {
-        ++lead;
+    size_t charLen = 0;
+    while (lead < text.size() && IsMarkdownTrimSpaceAt(text, lead, charLen)) {
+        lead += charLen;
     }
     size_t trail = text.size();
-    while (trail > lead && (text[trail - 1] == ' ' || text[trail - 1] == '\t')) {
-        --trail;
+    while (trail > lead && EndsWithMarkdownTrimSpace(text, trail, lead, charLen)) {
+        trail -= charLen;
     }
     out.append(text.substr(0, lead));
     out.append(marker);
-    out.append(text.substr(lead, trail - lead));
+    AppendEscapedMarkdownText(out, text.substr(lead, trail - lead));
     out.append(marker);
     out.append(text.substr(trail));
 }
@@ -542,7 +636,7 @@ inline std::string SerializeToMarkdown(
                 } else {
                     out.append("### ");
                 }
-                out.append(trimmed);
+                detail::AppendEscapedMarkdownText(out, trimmed);
             }
             continue;
         }
@@ -585,7 +679,7 @@ inline std::string SerializeToMarkdown(
                 break;
             case ExportStyle::Default:
             default:
-                out.append(seg.text);
+                detail::AppendEscapedMarkdownText(out, seg.text);
                 break;
             }
         }

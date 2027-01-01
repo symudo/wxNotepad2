@@ -27,6 +27,7 @@
 #include <wx/app.h>
 #include "App.h"
 #include "CustomLinkHelper.h"
+#include "NoteExportHelper.h"
 #include <wx/iconbndl.h>
 
 inline wxIconBundle LoadAppIconBundle() {
@@ -435,80 +436,37 @@ inline wxString SanitizeAndGetUniqueName(
     const wxString& basePath,
     const wxString& originalName,
     bool isFolder,
-    const wxString& extension = _T("txt")) {
-    // 1. 清理文件名中的控制字符与 Windows 非法字符：\ / : * ? " < > |
-    wxString cleanedName;
-    cleanedName.reserve(originalName.length());
-    for (size_t i = 0; i < originalName.length(); ++i) {
-        wxUniChar ch = originalName[i];
-        unsigned int code = ch.GetValue();
-        if (code < 0x20 || code == 0x7F) {
-            continue;
-        }
-        if (ch == L'\\' || ch == L'/' || ch == L':' || ch == L'*' ||
-            ch == L'?' || ch == L'"' || ch == L'<' || ch == L'>' || ch == L'|') {
-            cleanedName += L'_';
-        } else {
-            cleanedName += ch;
-        }
-    }
-
-    // 清理文件名首尾空白及末尾的点
-    cleanedName.Trim(false);
-    while (!cleanedName.IsEmpty()) {
-        wxUniChar last = cleanedName.Last();
-        if (last == L' ' || last == L'\t' || last == L'.') {
-            cleanedName.RemoveLast();
-        } else {
-            break;
-        }
-    }
-
-    // 如果清理后文件名为空，给一个默认名
-    if (cleanedName.IsEmpty()) {
-        cleanedName = L"未命名";
-    }
-
-    // 规避 Windows 保留设备名（CON/PRN/AUX/NUL/COM1-9/LPT1-9，含带扩展前缀如 CON.txt）
-    wxString baseStem = cleanedName;
-    int dotPos = baseStem.Find(L'.');
-    if (dotPos != wxNOT_FOUND) {
-        baseStem = baseStem.Left(dotPos);
-    }
-    wxString upperStem = baseStem.Upper();
-    if (upperStem == L"CON" || upperStem == L"PRN" || upperStem == L"AUX" || upperStem == L"NUL" ||
-        (upperStem.length() == 4 && (upperStem.StartsWith(L"COM") || upperStem.StartsWith(L"LPT")) &&
-         upperStem[3] >= L'1' && upperStem[3] <= L'9')) {
-        cleanedName += L"_";
-    }
-
-    // 2. 文件名去重
+    std::unordered_set<std::wstring>& usedNames,
+    const wxString& extension = _T("txt"))
+{
     wxString normalizedExt = extension;
-    if (normalizedExt.StartsWith(L".")) {
+    while (normalizedExt.StartsWith(L".")) {
         normalizedExt = normalizedExt.Mid(1);
     }
+    const std::wstring uniqueName = MakeUniqueExportName(
+        originalName.ToStdWstring(),
+        isFolder,
+        usedNames,
+        [&basePath, &normalizedExt](const std::wstring& candidateName, bool folder) {
+            wxFileName checkFile(basePath, wxString(candidateName), folder ? wxString() : normalizedExt);
+            const wxString fullPath = checkFile.GetFullPath();
+            if (folder) {
+                return wxFileName::DirExists(fullPath) || wxFileName::FileExists(fullPath);
+            }
+            return wxFileName::FileExists(fullPath) || wxFileName::DirExists(fullPath);
+        },
+        normalizedExt.ToStdWstring());
+    return wxString(uniqueName);
+}
 
-    wxString finalName = cleanedName;
-    int counter = 1;
-    bool exists = true;
-
-    while (exists) {
-        // 构建完整的待检查路径
-        // 注意：wxFileName 构造函数可以处理目录和文件名
-        wxFileName checkFile(basePath, finalName, isFolder ? wxString() : normalizedExt);
-        if (isFolder) {
-            exists = wxFileName::DirExists(checkFile.GetFullPath()) || wxFileName::FileExists(checkFile.GetFullPath());
-        } else {
-            exists = wxFileName::FileExists(checkFile.GetFullPath()) || wxFileName::DirExists(checkFile.GetFullPath());
-        }
-
-        if (exists) {
-            // 如果文件存在，则重命名： originalName(1), originalName(2)...
-            finalName = wxString::Format(L"%s(%d)", cleanedName, counter++);
-        }
-    }
-
-    return finalName; // 返回不含后缀的最终文件名
+inline wxString SanitizeAndGetUniqueName(
+    const wxString& basePath,
+    const wxString& originalName,
+    bool isFolder,
+    const wxString& extension = _T("txt"))
+{
+    std::unordered_set<std::wstring> usedNames;
+    return SanitizeAndGetUniqueName(basePath, originalName, isFolder, usedNames, extension);
 }
 
 

@@ -605,7 +605,7 @@ ExportDialog::ExportDialog(
     // 导出对象提示
     wxString targetLabelText = itemName.IsEmpty()
         ? wxString(L"选择导出格式和目标文件夹：")
-        : wxString::Format(L"导出对象：%s", itemName);
+        : wxString::Format(L"导出对象：%s", wxControl::EscapeMnemonics(itemName));
     mainSizer->Add(new wxStaticText(this, wxID_ANY, targetLabelText), 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
 
     // 格式选择分组

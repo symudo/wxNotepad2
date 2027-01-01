@@ -334,6 +334,50 @@ void TestMetadataHeadersAndWhitespaceEdgeCases() {
 
     // Multi-line bold run split cleanly per line
     EXPECT_EQ(SerializeNote("line1\r\nline2", spaceBold, { ExportFormat::Markdown, false }), "**line1**\n**line2**");
+
+    // U+3000 (full-width ideographic space, E3 80 80) moved outside Markdown emphasis markers
+    const std::string ideographicSpaced = "\xE3\x80\x80" "hello" "\xE3\x80\x80";
+    EXPECT_EQ(
+        SerializeNote(ideographicSpaced, spaceBold, { ExportFormat::Markdown, false }),
+        "\xE3\x80\x80**hello**\xE3\x80\x80");
+    const std::string ideographicOnly = "\xE3\x80\x80 \xE3\x80\x80";
+    EXPECT_EQ(
+        SerializeNote(ideographicOnly, spaceBold, { ExportFormat::Markdown, false }),
+        ideographicOnly);
+
+    // YAML front matter filters DEL (0x7F), U+2028 (Line Separator), and U+2029 (Paragraph Separator)
+    ExportNoteMetadata controlMeta;
+    controlMeta.title = std::string("A\x7F") + "B\xE2\x80\xA8" + "C\xE2\x80\xA9" + "D";
+    const std::string yamlMd = SerializeNote("Body", {}, { ExportFormat::Markdown, true }, controlMeta);
+    EXPECT_CONTAINS(yamlMd, "title: \"A B C D\"\n");
+    EXPECT_TRUE(IsValidUtf8(yamlMd));
+}
+
+void TestMarkdownRawHtmlAndLiteralAsterisks() {
+    // Default unstyled text with raw HTML tags and literal asterisks must be escaped
+    const std::string defaultText = "2 * 3 * 4 and <script>alert(1)</script> and <div>hi</div>";
+    const std::string defaultMd = SerializeNote(defaultText, {}, { ExportFormat::Markdown, false });
+    EXPECT_EQ(defaultMd, "2 \\* 3 \\* 4 and &lt;script&gt;alert(1)&lt;/script&gt; and &lt;div&gt;hi&lt;/div&gt;");
+
+    // Bold/italic runs containing literal *, **, trailing \, and raw HTML tags must not break delimiters
+    const std::vector<uint32_t> boldRun = { PackStyleRunV2(ExportStyle::Bold, 0) };
+    EXPECT_EQ(
+        SerializeNote("a**b*c\\", boldRun, { ExportFormat::Markdown, false }),
+        "**a\\*\\*b\\*c\\\\**");
+    EXPECT_EQ(
+        SerializeNote("<b>tag</b>", boldRun, { ExportFormat::Markdown, false }),
+        "**&lt;b&gt;tag&lt;/b&gt;**");
+
+    const std::vector<uint32_t> italicRun = { PackStyleRunV2(ExportStyle::ItalicGrey, 0) };
+    EXPECT_EQ(
+        SerializeNote("x*y", italicRun, { ExportFormat::Markdown, false }),
+        "*x\\*y*");
+
+    // Heading containing raw HTML and literal *
+    const std::vector<uint32_t> titleRun = { PackStyleRunV2(ExportStyle::Title, 0) };
+    EXPECT_EQ(
+        SerializeNote("Title <tag> *star*", titleRun, { ExportFormat::Markdown, false }),
+        "# Title &lt;tag&gt; \\*star\\*");
 }
 
 void TestExportFormatExtensions() {
@@ -352,6 +396,7 @@ int main() {
     TestHtmlEscaping();
     TestMultiByteUtf8CjkByteOffsetSlicing();
     TestMetadataHeadersAndWhitespaceEdgeCases();
+    TestMarkdownRawHtmlAndLiteralAsterisks();
     TestExportFormatExtensions();
 
     if (g_failures > 0) {
