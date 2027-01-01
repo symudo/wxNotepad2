@@ -570,6 +570,19 @@ void TestFullNoteExportSessionSingleQueryAndBinarySafeTags() {
     REQUIRE(sqlite3_get_autocommit(db) != 0);
     REQUIRE(stats.transactionBeginCount == 1);
     REQUIRE(stats.transactionEndCount == 1);
+    if (stats.selectPrepareCount != 2) {
+        std::cerr << "Unexpected selectPrepareCount=" << stats.selectPrepareCount
+                  << " sqlite=" << sqlite3_libversion()
+                  << " txBegin=" << stats.transactionBeginCount
+                  << " txEnd=" << stats.transactionEndCount
+                  << " content=" << stats.contentColumnPrepareCount
+                  << " style=" << stats.styleDataColumnPrepareCount
+                  << " url=" << stats.urlColumnPrepareCount
+                  << " ctime=" << stats.createTimeColumnPrepareCount
+                  << " mtime=" << stats.modifyTimeColumnPrepareCount
+                  << " tag=" << stats.tagNameColumnPrepareCount
+                  << std::endl;
+    }
     REQUIRE(stats.selectPrepareCount == 2);
     REQUIRE(stats.contentColumnPrepareCount == 1);
     REQUIRE(stats.styleDataColumnPrepareCount == 1);
