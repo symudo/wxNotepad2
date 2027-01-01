@@ -1147,6 +1147,9 @@ void MyTreeCtrl::DeleteItemAndData(sqlite3* db, wxTreeItemId item){
         return;
     }
     int i = itemData->GetID();
+    if (m_mainFrame && itemData->GetNoteID() > 0){
+        m_mainFrame->CancelPendingAccessTime(itemData->GetNoteID());
+    }
     m_idToItem.erase(i);
     m_idToData.erase(i);
     const char* sql = "DELETE FROM PATHS WHERE ID = ?;";
@@ -2318,7 +2321,8 @@ void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
 
     sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
     std::vector<int> itemsToDelete;
-    const char* sql = "DELETE FROM PATHS WHERE TRASHED = 1 RETURNING ID;";
+    std::vector<int> deletedNoteIds;
+    const char* sql = "DELETE FROM PATHS WHERE TRASHED = 1 RETURNING ID, NOTE_ID;";
     sqlite3_stmt* stmt = nullptr;
     int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
     if (rc != SQLITE_OK){
@@ -2329,10 +2333,20 @@ void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
     }
     while (sqlite3_step(stmt) == SQLITE_ROW){
         int id = sqlite3_column_int(stmt, 0);
+        int noteId = sqlite3_column_int(stmt, 1);
         itemsToDelete.push_back(id);
+        if (noteId > 0){
+            deletedNoteIds.push_back(noteId);
+        }
     }
     sqlite3_finalize(stmt);
     sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+
+    if (m_mainFrame){
+        for (int noteId : deletedNoteIds){
+            m_mainFrame->CancelPendingAccessTime(noteId);
+        }
+    }
 
     for (auto&& id : itemsToDelete){
         m_idToItem.erase(id);
@@ -3842,6 +3856,9 @@ wxTreeItemId MyTreeCtrl::TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem
             auto dIt = m_idToData.find(subId);
             if (dIt != m_idToData.end() && dIt->second){
                 dIt->second->SetTrashed(newTrashed);
+                if (flag == 2 && m_mainFrame && dIt->second->GetNoteID() > 0){
+                    m_mainFrame->CancelPendingAccessTime(dIt->second->GetNoteID());
+                }
             }
         }
     }

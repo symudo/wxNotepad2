@@ -977,7 +977,7 @@ void MainFrame::InitBind() {
     Bind(wxEVT_TOOL, &MainFrame::OnToolbarStyleButtonClicked, this, TOOLBAR_SET_STYLE);
     //窗口事件
     Bind(wxEVT_CLOSE_WINDOW, &MainFrame::OnClose, this);
-    Bind(wxEVT_ICONIZE, [this](wxIconizeEvent&) {if (IsIconized() && m_minimizeToTray) { if (m_tree) { m_tree->CommitPendingLabelEdit(); } FlushAutoSave(); Hide(); }; });
+    Bind(wxEVT_ICONIZE, [this](wxIconizeEvent&) {if (IsIconized() && m_minimizeToTray) { if (m_tree) { m_tree->CommitPendingLabelEdit(); } FlushAutoSave(); FlushPendingAccessTime(); Hide(); }; });
     Bind(wxEVT_ACTIVATE, &MainFrame::OnActivate, this);
     Bind(wxEVT_TIMER, &MainFrame::OnAutoSaveTimer, this, ID_TIMER_AUTOSAVE);
     Bind(wxEVT_TIMER, &MainFrame::OnAccessTimeTimer, this, ID_TIMER_ACCESS_TIME);
@@ -1329,9 +1329,7 @@ bool MainFrame::SaveNoteContent(int noteID) {
     if (noteID == m_currentNoteID) {
         m_autoSaveTimer.Stop();
     }
-    if (m_accessTimeDebouncer.ClearIfMatches(noteID)) {
-        m_accessTimeTimer.Stop();
-    }
+    CancelPendingAccessTime(noteID);
     if (contentModified || styleModified) {
         m_scintilla->SetSavePoint();
         m_scintilla->m_styleModified = false;
@@ -2161,6 +2159,12 @@ void MainFrame::FlushPendingAccessTime() {
     m_accessTimeTimer.Stop();
     sqlite3* db = GetMyAppInstance()->db;
     m_accessTimeDebouncer.Flush(db);
+}
+
+void MainFrame::CancelPendingAccessTime(int noteID) {
+    if (m_accessTimeDebouncer.ClearIfMatches(noteID)) {
+        m_accessTimeTimer.Stop();
+    }
 }
 
 void MainFrame::OnAccessTimeTimer(wxTimerEvent& WXUNUSED(event)) {

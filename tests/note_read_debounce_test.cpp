@@ -430,7 +430,16 @@ void TestAccessTimeDebouncingAndFlushing() {
     EXPECT_TRUE(!debouncer.Flush(db));
     EXPECT_EQ(counters.updateCount, 0);
 
-    // PersistStateBeforeExit / OnClose flushes pending note.
+    // Trashing / deleting a note within the debounce window cancels pending ACCESS_TIME write.
+    counters.Reset();
+    debouncer.Schedule(notes[6].noteID);
+    EXPECT_TRUE(debouncer.ClearIfMatches(notes[6].noteID));
+    EXPECT_TRUE(!debouncer.HasPending());
+    EXPECT_TRUE(!debouncer.Flush(db));
+    EXPECT_EQ(counters.updateCount, 0);
+    EXPECT_EQ(QueryAccessTime(db, notes[6].noteID), std::string("2020-01-01 00:00:00"));
+
+    // PersistStateBeforeExit / OnClose / wxEVT_ICONIZE flushes pending note.
     debouncer.Schedule(notes[7].noteID);
     EXPECT_TRUE(debouncer.Flush(db));
     EXPECT_EQ(counters.updateCount, 1);
@@ -504,12 +513,46 @@ void TestSourceRegressionGuards() {
         std::string closeBody = frameSrc.substr(onClosePos, 350);
         EXPECT_TRUE(closeBody.find("FlushPendingAccessTime()") != std::string::npos);
     }
+    auto iconizePos = frameSrc.find("Bind(wxEVT_ICONIZE,");
+    EXPECT_TRUE(iconizePos != std::string::npos);
+    if (iconizePos != std::string::npos) {
+        std::string iconizeLine = frameSrc.substr(iconizePos, 250);
+        EXPECT_TRUE(iconizeLine.find("FlushPendingAccessTime()") != std::string::npos);
+    }
     auto savePos = frameSrc.find("bool MainFrame::SaveNoteContent(");
     auto schedPos = frameSrc.find("void MainFrame::ScheduleAutoSave(", savePos);
     EXPECT_TRUE(savePos != std::string::npos && schedPos != std::string::npos);
     if (savePos != std::string::npos && schedPos != std::string::npos) {
         std::string saveBody = frameSrc.substr(savePos, schedPos - savePos);
-        EXPECT_TRUE(saveBody.find("m_accessTimeDebouncer.ClearIfMatches(noteID)") != std::string::npos);
+        EXPECT_TRUE(saveBody.find("CancelPendingAccessTime(noteID)") != std::string::npos);
+    }
+    auto cancelPos = frameSrc.find("void MainFrame::CancelPendingAccessTime(");
+    EXPECT_TRUE(cancelPos != std::string::npos);
+    if (cancelPos != std::string::npos) {
+        std::string cancelBody = frameSrc.substr(cancelPos, 200);
+        EXPECT_TRUE(cancelBody.find("m_accessTimeDebouncer.ClearIfMatches(noteID)") != std::string::npos);
+    }
+
+    // Verify deletion, recycle bin empty, and trash-move cancel pending ACCESS_TIME updates.
+    auto deleteDataPos = treeSrc.find("void MyTreeCtrl::DeleteItemAndData(");
+    auto deleteConfirmPos = treeSrc.find("void MyTreeCtrl::DeleteTrashedItemWithConfirm(", deleteDataPos);
+    EXPECT_TRUE(deleteDataPos != std::string::npos && deleteConfirmPos != std::string::npos);
+    if (deleteDataPos != std::string::npos && deleteConfirmPos != std::string::npos) {
+        std::string deleteDataBody = treeSrc.substr(deleteDataPos, deleteConfirmPos - deleteDataPos);
+        EXPECT_TRUE(deleteDataBody.find("CancelPendingAccessTime(") != std::string::npos);
+    }
+    auto emptyBinPos = treeSrc.find("void MyTreeCtrl::OnEmptyRecycleBin(");
+    auto onDeletePos = treeSrc.find("void MyTreeCtrl::OnDeleteItem(", emptyBinPos);
+    EXPECT_TRUE(emptyBinPos != std::string::npos && onDeletePos != std::string::npos);
+    if (emptyBinPos != std::string::npos && onDeletePos != std::string::npos) {
+        std::string emptyBinBody = treeSrc.substr(emptyBinPos, onDeletePos - emptyBinPos);
+        EXPECT_TRUE(emptyBinBody.find("CancelPendingAccessTime(") != std::string::npos);
+    }
+    auto moveItemPos = treeSrc.find("wxTreeItemId MyTreeCtrl::TreeMoveItem(");
+    EXPECT_TRUE(moveItemPos != std::string::npos);
+    if (moveItemPos != std::string::npos) {
+        std::string moveBody = treeSrc.substr(moveItemPos);
+        EXPECT_TRUE(moveBody.find("CancelPendingAccessTime(") != std::string::npos);
     }
 #endif
 }
@@ -561,10 +604,15 @@ void RunBaselineNoteSwitch(sqlite3* db, int pathID, int noteID) {
 }
 
 void RunBeforeAfterBenchmark() {
-    const std::string dbPath = "/tmp/wxnotepad2_note_switch_bench.db";
-    std::filesystem::remove(dbPath);
-    std::filesystem::remove(dbPath + "-wal");
-    std::filesystem::remove(dbPath + "-shm");
+    const std::filesystem::path benchDir = std::filesystem::temp_directory_path();
+    const std::filesystem::path benchDbPath = benchDir / "wxnotepad2_note_switch_bench.db";
+    const std::filesystem::path benchWalPath = benchDir / "wxnotepad2_note_switch_bench.db-wal";
+    const std::filesystem::path benchShmPath = benchDir / "wxnotepad2_note_switch_bench.db-shm";
+    const std::string dbPath = benchDbPath.string();
+    std::error_code removeEc;
+    std::filesystem::remove(benchDbPath, removeEc);
+    std::filesystem::remove(benchWalPath, removeEc);
+    std::filesystem::remove(benchShmPath, removeEc);
 
     sqlite3* db = OpenTestDatabase(dbPath);
     EXPECT_TRUE(db != nullptr);
@@ -642,9 +690,9 @@ void RunBeforeAfterBenchmark() {
     EXPECT_TRUE(afterUs < beforeUs);
 
     sqlite3_close(db);
-    std::filesystem::remove(dbPath);
-    std::filesystem::remove(dbPath + "-wal");
-    std::filesystem::remove(dbPath + "-shm");
+    std::filesystem::remove(benchDbPath, removeEc);
+    std::filesystem::remove(benchWalPath, removeEc);
+    std::filesystem::remove(benchShmPath, removeEc);
 }
 
 } // namespace

@@ -38,6 +38,7 @@ public:
     void ScheduleAutoSave();
     void FlushAutoSave();
     void FlushPendingAccessTime();
+    void CancelPendingAccessTime(int noteID);
     void ResetAutoSaveSession();
     bool SaveCurrentNoteIfModified();
     int GetCurrentNoteID() const { return m_currentNoteID; }
