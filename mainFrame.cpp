@@ -1387,7 +1387,6 @@ bool MainFrame::SaveNoteContent(int noteID, bool forceRevision) {
             &revOk);
         if (!revOk) {
             _wxLogError("SQL capture revision failed: %s", sqlite3_errmsg(db));
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
             return false;
         }
 
