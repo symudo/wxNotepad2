@@ -10,9 +10,10 @@
 #include "Helper.h"
 #include <wx/display.h>
 #include <algorithm>
+#include <type_traits>
 
 void MySTC::InitHotLinks() {
-    static_assert(std::size(m_customLinks) == kCustomLinkCount);
+    static_assert(std::extent_v<decltype(m_customLinks)> == kCustomLinkCount);
     auto App = GetMyAppInstance();
     wxFileConfig config{ wxEmptyString, wxEmptyString, App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE };
     wxString linkValue;

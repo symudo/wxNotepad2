@@ -7,6 +7,7 @@
 #include "MyTreeCtrl.h"
 #include "App.h"
 #include "Helper.h"
+#include "SVG_ICON.h"
 
 MySTC::MySTC(wxWindow* parent, MainFrame* mainFrame, wxWindowID id) : wxStyledTextCtrl(parent, id), m_mainFrame(mainFrame) {
     wxConfigBase* config = wxConfigBase::Get();

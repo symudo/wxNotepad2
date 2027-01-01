@@ -5,6 +5,7 @@
 #include "NoteLinkHelper.h"
 #include "mainFrame.h"
 #include "Helper.h"
+#include "SVG_ICON.h"
 #include <algorithm>
 
 void MySTC::InitRegExprAndIndicators() {
