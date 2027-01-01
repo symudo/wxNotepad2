@@ -1,7 +1,7 @@
 #pragma once
 #ifndef _MYTREECTRL_H_
 #define _MYTREECTRL_H_
-#include "wx/treectrl.h"
+#include <wx/treectrl.h>
 #include <wx/bmpbndl.h>
 #include <wx/vector.h>
 #include <cstdint>
@@ -9,7 +9,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-#include "wx/fdrepdlg.h"
+#include <wx/fdrepdlg.h>
 #include "ExportSerializer.h"
 
 struct sqlite3;

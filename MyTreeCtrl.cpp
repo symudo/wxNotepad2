@@ -96,7 +96,6 @@ MyTreeCtrl::~MyTreeCtrl(){
 
 void MyTreeCtrl::ShowRecent(){
     //Recent是主功能下第二个节点，从map中检查是否存在TagsRootId
-    sqlite3* db = GetMyAppInstance()->db;
     Freeze();
     MyTreeItemData* recentRootData = new MyTreeItemData(RecentRootID, HiddenRootID, L"最近的笔记", 3, TreeIcon::ICON_HISTORY, -1, true, false, false);
     wxTreeItemId recentRootItem;
@@ -111,9 +110,9 @@ void MyTreeCtrl::ShowRecent(){
     MyTreeItemData* recentCreatedData = new MyTreeItemData(RecentCreatedID, RecentRootID, L"最近创建", 0, TreeIcon::ICON_HISTORY, -1, true, false, false);
     MyTreeItemData* recentModifiedData = new MyTreeItemData(RecentModifiedID, RecentRootID, L"最近修改", 1, TreeIcon::ICON_HISTORY, -1, true, false, false);
     MyTreeItemData* recentAccessedData = new MyTreeItemData(RecentAccessedID, RecentRootID, L"最近访问", 2, TreeIcon::ICON_HISTORY, -1, true, false, false);
-    wxTreeItemId recentCreatedItem = AppendItem(recentRootItem, L"最近创建", TreeIcon::ICON_HISTORY, -1, recentCreatedData);
-    wxTreeItemId recentModifiedItem = AppendItem(recentRootItem, L"最近修改", TreeIcon::ICON_HISTORY, -1, recentModifiedData);
-    wxTreeItemId recentAccessedItem = AppendItem(recentRootItem, L"最近访问", TreeIcon::ICON_HISTORY, -1, recentAccessedData);
+    AppendItem(recentRootItem, L"最近创建", TreeIcon::ICON_HISTORY, -1, recentCreatedData);
+    AppendItem(recentRootItem, L"最近修改", TreeIcon::ICON_HISTORY, -1, recentModifiedData);
+    AppendItem(recentRootItem, L"最近访问", TreeIcon::ICON_HISTORY, -1, recentAccessedData);
     Thaw();
     //SelectItem(recentRootItem);
 }
@@ -143,7 +142,6 @@ void MyTreeCtrl::HideRecent(){
 
 void MyTreeCtrl::ShowTags(){
     //Tags是主功能下第一个节点，使用插入方法;从m_TagsList中读取
-    sqlite3* db = GetMyAppInstance()->db;
     Freeze();
     MyTreeItemData* tagsRootData = new MyTreeItemData(TagsRootID, HiddenRootID, L"标签", 2, TreeIcon::ICON_TAGS, -1, true, false, false);
     wxTreeItemId tagsRootItem = InsertItem(m_hiddenRoot, m_idToItem[TrashRootID], L"标签", TreeIcon::ICON_TAGS, -1, tagsRootData);
@@ -151,11 +149,9 @@ void MyTreeCtrl::ShowTags(){
     m_idToData[TagsRootID] = tagsRootData;
     m_idToItem[TagsRootID] = tagsRootItem;
 
-    int id;
-    wxString name;
     for (const auto& [id, name] : m_TagsList){
         MyTreeItemData* tagData = new MyTreeItemData(id, TagsRootID, name, 0, TreeIcon::ICON_TAG, -1, true, false, false);
-        wxTreeItemId tagItem = AppendItem(tagsRootItem, name, TreeIcon::ICON_TAG, -1, tagData);
+        AppendItem(tagsRootItem, name, TreeIcon::ICON_TAG, -1, tagData);
     }
 
     Thaw();
@@ -248,7 +244,7 @@ void MyTreeCtrl::Initialization(){
                 record.stateIcon = sqlite3_column_int(stmt.get(), 5);
                 record.noteID = sqlite3_column_int(stmt.get(), 6);
                 record.isTrashed = (sqlite3_column_int(stmt.get(), 7) == 1);
-                if (record.isFolder && typeBit & 2){ stateExpanded.push_back(record.ID); };
+                if (record.isFolder && (typeBit & 2)){ stateExpanded.push_back(record.ID); }
                 if (typeBit & 4)focusItemId = record.ID;
                 pathRecords.push_back(std::move(record));
             }
@@ -862,7 +858,7 @@ void MyTreeCtrl::ApplyNoteTagChanges(const wxString& newTagsText, const std::vec
     for (const auto& [newTagID, tagName] : pendingNewTags){
         m_TagsList[newTagID] = tagName;
         if (m_idToItem.count(TagsRootID) && m_idToItem[TagsRootID].IsOk()){
-            auto order = GetChildrenCount(m_idToItem[TagsRootID], false);
+            int order = static_cast<int>(GetChildrenCount(m_idToItem[TagsRootID], false));
             MyTreeItemData* newTagData = new MyTreeItemData(newTagID, TagsRootID, tagName, order, TreeIcon::ICON_TAG, -1, false, false, false);
             AppendItem(m_idToItem[TagsRootID], tagName, TreeIcon::ICON_TAG, -1, newTagData);
         }
@@ -1844,7 +1840,7 @@ bool MyTreeCtrl::AddWebCollection(const wxString& url, const wxString& title, co
     wxString newNoteName = (title == wxEmptyString) ? wxString(L"新记录") : title;
     const auto& parentItem = rootItemIt->second;
     const auto& parentData = rootDataIt->second;
-    int order = GetChildrenCount(parentItem, false);
+    int order = static_cast<int>(GetChildrenCount(parentItem, false));
     int parentID = parentData->GetID();
 
     long long newItemID = -1;
@@ -1860,7 +1856,7 @@ bool MyTreeCtrl::AddWebCollection(const wxString& url, const wxString& title, co
             _wxLogError(L"无法在数据库PATHS中创建新笔记。");
             return false;
         }
-        noteID = AppendNewRecordToNotes(db, content, newItemID, url);
+        noteID = AppendNewRecordToNotes(db, content, static_cast<int>(newItemID), url);
         if (noteID == -1){
             _wxLogError(L"无法在数据库NOTES中创建新笔记。");
             return false;
@@ -1881,7 +1877,7 @@ bool MyTreeCtrl::AddWebCollection(const wxString& url, const wxString& title, co
     }
 
     // 数据库提交成功后，再创建树节点并更新内存映射
-    auto noteData = new MyTreeItemData(newItemID, parentID, newNoteName, order, TreeIcon::ICON_NOTE, noteID, false, false, false);
+    auto noteData = new MyTreeItemData(static_cast<int>(newItemID), parentID, newNoteName, order, TreeIcon::ICON_NOTE, static_cast<int>(noteID), false, false, false);
     auto noteItem = AppendItem(parentItem, newNoteName, TreeIcon::ICON_NOTE, -1, noteData);
     if (!noteItem.IsOk()){
         _wxLogError(L"无法创建树节点。");
@@ -1889,8 +1885,8 @@ bool MyTreeCtrl::AddWebCollection(const wxString& url, const wxString& title, co
         return false;
     }
 
-    m_idToItem[newItemID] = noteItem;
-    m_idToData[newItemID] = noteData;
+    m_idToItem[static_cast<int>(newItemID)] = noteItem;
+    m_idToData[static_cast<int>(newItemID)] = noteData;
     return true;
 }
 
@@ -2860,16 +2856,15 @@ void MyTreeCtrl::OnDeleteItem(wxCommandEvent& event){
     event.Skip();
 }
 
-void MyTreeCtrl::OnRemoveToTrash(wxCommandEvent& event){
+void MyTreeCtrl::OnRemoveToTrash(wxCommandEvent&){
     auto item = GetMenuActionTarget();
-    auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
     if ((GetTreeItemType(item) != FolderItemID) && (GetTreeItemType(item) != WebCollectionItemID)) return;
 
     TreeMoveItem(item, m_idToItem[TrashRootID], 2);
     if (m_mainFrame) m_mainFrame->RefreshBacklinks();
 }
 
-void MyTreeCtrl::OnRestoreFromTrash(wxCommandEvent& event){
+void MyTreeCtrl::OnRestoreFromTrash(wxCommandEvent&){
     auto item = GetSelection();
     if (!item.IsOk() || GetTreeItemType(item) != TrashItemID) return;
     auto folderRootIt = m_idToItem.find(FolderRootID);
@@ -2882,7 +2877,7 @@ void MyTreeCtrl::OnRestoreFromTrash(wxCommandEvent& event){
     }
 }
 
-void MyTreeCtrl::OnRenameItem(wxCommandEvent& event){
+void MyTreeCtrl::OnRenameItem(wxCommandEvent&){
     wxTreeItemId selected = GetMenuActionTarget();
     if (selected.IsOk()){
         EnsureVisible(selected);
@@ -2907,7 +2902,7 @@ wxTreeItemId MyTreeCtrl::InsertTreeNodeWithSiblingOrder(
     int parentID = 0;
     if (clickedItemData->IsFolder()){
         parentItem = clickedItem;
-        order = GetChildrenCount(parentItem, false);
+        order = static_cast<int>(GetChildrenCount(parentItem, false));
         parentID = clickedItemData->GetID();
     } else{
         parentItem = GetItemParent(clickedItem);
@@ -3017,7 +3012,7 @@ wxTreeItemId MyTreeCtrl::InsertTreeNodeWithSiblingOrder(
     return newItem;
 }
 
-void MyTreeCtrl::OnNewFolder(wxCommandEvent& event){
+void MyTreeCtrl::OnNewFolder(wxCommandEvent&){
     auto clickedItem = GetMenuActionTarget();
     int itemType = GetTreeItemType(clickedItem);
 
@@ -3032,7 +3027,7 @@ void MyTreeCtrl::OnNewFolder(wxCommandEvent& event){
     ScheduleEditLabel(folderItem);
 }
 
-void MyTreeCtrl::OnNewNote(wxCommandEvent& event){
+void MyTreeCtrl::OnNewNote(wxCommandEvent&){
     CreateNoteWithContent(L"新笔记", wxEmptyString, true);
 }
 
@@ -3055,7 +3050,7 @@ bool MyTreeCtrl::CreateNoteWithContent(const wxString& initialTitle, const wxStr
     return true;
 }
 
-void MyTreeCtrl::OnNewTag(wxCommandEvent& event){
+void MyTreeCtrl::OnNewTag(wxCommandEvent&){
     auto tagsRootIt = m_idToItem.find(TagsRootID);
     if (tagsRootIt == m_idToItem.end() || !tagsRootIt->second.IsOk()){
         return;
@@ -3105,7 +3100,7 @@ void MyTreeCtrl::OnNewTag(wxCommandEvent& event){
         return;
     }
 
-    auto order = GetChildrenCount(parentItem, false);
+    int order = static_cast<int>(GetChildrenCount(parentItem, false));
     MyTreeItemData* newTagData = new MyTreeItemData(newTagID, TagsRootID, tagName, order, TreeIcon::ICON_TAG, -1, false, false, false);
     auto newTagItem = AppendItem(parentItem, tagName, TreeIcon::ICON_TAG, -1, newTagData);
     if (!newTagItem.IsOk()){
@@ -3123,7 +3118,7 @@ void MyTreeCtrl::OnRemoveTag(wxCommandEvent& event){
     event.Skip();
 }
 
-void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
+void MyTreeCtrl::OnImportNote(wxCommandEvent&){
     auto clickedItem = GetMenuActionTarget();
     if (!clickedItem.IsOk()) return;
     int itemType = GetTreeItemType(clickedItem);
@@ -3197,7 +3192,7 @@ void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
     PostEventToCardViewPanel(clickedItem);
 }
 
-void MyTreeCtrl::OnExportItem(wxCommandEvent& event){
+void MyTreeCtrl::OnExportItem(wxCommandEvent&){
     auto item = GetMenuActionTarget();
     if (!item.IsOk()) return;
     auto type = GetTreeItemType(item);
@@ -3241,7 +3236,7 @@ void MyTreeCtrl::OnExportItem(wxCommandEvent& event){
     RecursiveExportNode(base_dir, item, options);
 }
 
-void MyTreeCtrl::OnImportFolder(wxCommandEvent& event){
+void MyTreeCtrl::OnImportFolder(wxCommandEvent&){
     auto clickedItem = GetMenuActionTarget();
     int itemType = GetTreeItemType(clickedItem);
     MyTreeItemData* clickedItemData = nullptr;
@@ -3268,22 +3263,22 @@ void MyTreeCtrl::OnImportFolder(wxCommandEvent& event){
     PostEventToCardViewPanel(clickedItem);
 }
 
-void MyTreeCtrl::OnShowTags(wxCommandEvent& event){
+void MyTreeCtrl::OnShowTags(wxCommandEvent&){
     ShowTags();
     m_mainFrame->m_showTags = true;
 }
 
-void MyTreeCtrl::OnHideTags(wxCommandEvent& event){
+void MyTreeCtrl::OnHideTags(wxCommandEvent&){
     HideTags();
     m_mainFrame->m_showTags = false;
 }
 
-void MyTreeCtrl::OnShowRecent(wxCommandEvent& event){
+void MyTreeCtrl::OnShowRecent(wxCommandEvent&){
     ShowRecent();
     m_mainFrame->m_showRecent = true;
 }
 
-void MyTreeCtrl::OnHideRecent(wxCommandEvent& event){
+void MyTreeCtrl::OnHideRecent(wxCommandEvent&){
     HideRecent();
     m_mainFrame->m_showRecent = false;
 }
@@ -3510,7 +3505,7 @@ bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& file
         return false;
     }
 
-    int order = GetChildrenCount(root, false);
+    int order = static_cast<int>(GetChildrenCount(root, false));
     int parentID = rootData->GetID();
     wxFileName file{ filepath };
     auto name = file.GetName();
@@ -3524,7 +3519,7 @@ bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& file
         _wxLogError(L"无法在数据库PATHS中创建新笔记。");
         return false;
     }
-    auto noteID = AppendNewRecordToNotes(db, noteString, newItemID);
+    auto noteID = AppendNewRecordToNotes(db, noteString, static_cast<int>(newItemID));
     if (noteID == -1){
         _wxLogError(L"无法在数据库NOTES中创建新笔记。");
         return false;
@@ -3540,15 +3535,15 @@ bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& file
         }
     }
 
-    auto noteData = new MyTreeItemData(newItemID, parentID, name, order, TreeIcon::ICON_NOTE, noteID, false, false, false);
+    auto noteData = new MyTreeItemData(static_cast<int>(newItemID), parentID, name, order, TreeIcon::ICON_NOTE, static_cast<int>(noteID), false, false, false);
     auto noteItem = AppendItem(root, name, TreeIcon::ICON_NOTE, -1, noteData);
     if (!noteItem.IsOk()){
         _wxLogError(L"无法创建树节点。");
         delete noteData;
         return false;
     }
-    m_idToItem[newItemID] = noteItem;
-    m_idToData[newItemID] = noteData;
+    m_idToItem[static_cast<int>(newItemID)] = noteItem;
+    m_idToData[static_cast<int>(newItemID)] = noteData;
     if (createdIds){
         createdIds->push_back(static_cast<int>(newItemID));
     }
@@ -3595,7 +3590,7 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
                 auto parentID = folderIndex[parentIndex];
                 auto parentItem = m_idToItem[parentID];
                 if (currentPath.isDir){
-                    auto order = GetChildrenCount(parentItem, false);
+                    int order = static_cast<int>(GetChildrenCount(parentItem, false));
                     auto name = currentPath.name;
 
                     auto newItemID = AppendNewRecordToPaths(db, name, parentID, TreeIcon::ICON_DEFAULT_FOLDER, order, TreeIcon::ICON_DEFAULT_FOLDER, -1);
@@ -3604,7 +3599,7 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
                         _wxLogError(L"无法在数据库中创建新文件夹。");
                         break;
                     }
-                    auto folderData = new MyTreeItemData(newItemID, parentID, name, order, TreeIcon::ICON_DEFAULT_FOLDER, -1, true, false, false);
+                    auto folderData = new MyTreeItemData(static_cast<int>(newItemID), parentID, name, order, TreeIcon::ICON_DEFAULT_FOLDER, -1, true, false, false);
                     auto folderItem = AppendItem(parentItem, name, TreeIcon::ICON_DEFAULT_FOLDER, -1, folderData);
                     if (!folderItem.IsOk()){
                         _wxLogError(L"无法创建树节点。");
@@ -3613,10 +3608,10 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
                         break;
                     }
 
-                    m_idToItem[newItemID] = folderItem;
-                    m_idToData[newItemID] = folderData;
+                    m_idToItem[static_cast<int>(newItemID)] = folderItem;
+                    m_idToData[static_cast<int>(newItemID)] = folderData;
                     createdIds.push_back(static_cast<int>(newItemID));
-                    folderIndex[currentPath.depth] = newItemID;
+                    folderIndex[currentPath.depth] = static_cast<int>(newItemID);
                 } else{
                     wxString pathAfterCorrection = currentPath.fullpath;
                     if (!redundantPrefix.IsEmpty() && pathAfterCorrection.StartsWith(redundantPrefix)){
@@ -4116,7 +4111,7 @@ wxTreeItemId MyTreeCtrl::FindOrCreateWebCollectionNote(const wxTreeItemId& paren
     if (!db) return wxTreeItemId();
     auto parentData = static_cast<MyTreeItemData*>(GetItemData(parentItem));
     if (!parentData) return wxTreeItemId();
-    int order = GetChildrenCount(parentItem, false);
+    int order = static_cast<int>(GetChildrenCount(parentItem, false));
     int parentID = parentData->GetID();
 
     long long newItemID = -1;
@@ -4133,7 +4128,7 @@ wxTreeItemId MyTreeCtrl::FindOrCreateWebCollectionNote(const wxTreeItemId& paren
             return wxTreeItemId();
         }
         wxString noteString = wxEmptyString;
-        noteID = AppendNewRecordToNotes(db, noteString, newItemID);
+        noteID = AppendNewRecordToNotes(db, noteString, static_cast<int>(newItemID));
         if (noteID == -1){
             _wxLogError(L"无法在数据库NOTES中创建新笔记。");
             return wxTreeItemId();
@@ -4155,7 +4150,7 @@ wxTreeItemId MyTreeCtrl::FindOrCreateWebCollectionNote(const wxTreeItemId& paren
     }
 
     // 数据库提交成功后，再创建树节点并更新内存映射
-    auto noteData = new MyTreeItemData(newItemID, parentID, targetText, order, TreeIcon::ICON_NOTE, noteID, false, false, false);
+    auto noteData = new MyTreeItemData(static_cast<int>(newItemID), parentID, targetText, order, TreeIcon::ICON_NOTE, static_cast<int>(noteID), false, false, false);
     auto noteItem = AppendItem(parentItem, targetText, TreeIcon::ICON_NOTE, -1, noteData);
     if (!noteItem.IsOk()){
         _wxLogError(L"无法创建树节点。");
@@ -4163,8 +4158,8 @@ wxTreeItemId MyTreeCtrl::FindOrCreateWebCollectionNote(const wxTreeItemId& paren
         return wxTreeItemId();
     }
 
-    m_idToItem[newItemID] = noteItem;
-    m_idToData[newItemID] = noteData;
+    m_idToItem[static_cast<int>(newItemID)] = noteItem;
+    m_idToData[static_cast<int>(newItemID)] = noteData;
     if (!IsExpanded(parentItem)){ Expand(parentItem); }
     return noteItem;
 }

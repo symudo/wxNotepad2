@@ -5,9 +5,9 @@
 #include <memory>
 #include <mutex>
 #include <set>
-#define HYPLNK_REGEX_FULL  "\(?:(?:https?|ftp|file)://|www\\.|ftp\\.)(?:\\./|[^\\s/$.?#]).[^\\s]*"
-static const char* s_pUrlRegEx = HYPLNK_REGEX_FULL;
-static const char* s_pColorRegEx = "#([0-9a-fA-F]){8}|#([0-9a-fA-F]){6}";
+#define HYPLNK_REGEX_FULL  "(?:(?:https?|ftp|file)://|www\\.|ftp\\.)(?:\\./|[^\\s/$.?#]).[^\\s]*"
+inline constexpr const char* s_pUrlRegEx = HYPLNK_REGEX_FULL;
+inline constexpr const char* s_pColorRegEx = "#([0-9a-fA-F]){8}|#([0-9a-fA-F]){6}";
 
 class MainFrame;
 class WikiLinkPopup;
@@ -34,7 +34,7 @@ private:
         int inFlight = 0;
     };
     std::shared_ptr<AliveGuard> m_aliveGuard = std::make_shared<AliveGuard>();
-    void OnTimer(wxTimerEvent& event) { CleanCache(); };
+    void OnTimer(wxTimerEvent&) { CleanCache(); }
     void OnImageLoaded(wxThreadEvent& event);
 
     wxStaticBitmap* m_bitmap;

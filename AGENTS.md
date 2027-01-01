@@ -55,6 +55,8 @@ cmake -B build -S . -G Ninja `
   -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
 ```
 
+> **Strict Compiler Warnings:** The `wxNotepad2` target enables `/W4 /WX /permissive-` on MSVC (and `-Wall -Wextra -Werror` on GCC/Clang) by default via `WXNOTEPAD2_WARNINGS_AS_ERRORS=ON`, with third-party headers isolated via `/external:anglebrackets /external:W0` and `SYSTEM` include directories. For temporary local debugging you can pass `-DWXNOTEPAD2_WARNINGS_AS_ERRORS=OFF` at configure time, but re-enable the default (`ON`) and fix all warnings before pushing.
+
 ### 3. Build
 
 ```powershell

@@ -4,7 +4,7 @@
 #include "SettingDialog.h"
 #include "Helper.h"
 #include "NoteRevisionManager.h"
-#include "wx/spinctrl.h"
+#include <wx/spinctrl.h>
 #include "mainFrame.h"
 
 bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& title,
@@ -504,7 +504,7 @@ void SettingDialog::GetControlState() {
     changedData.dm_token = m_token->GetValue();
 }
 
-void SettingDialog::OnOK(wxCommandEvent& event) {
+void SettingDialog::OnOK(wxCommandEvent&) {
     // 主动同步并校验数字输入框，任一非法即阻止关闭对话框
     for (wxTextCtrl* ctrl : { m_ImagePreviewMaxSize, m_RecentItemMaxValue }) {
         if (ctrl) {

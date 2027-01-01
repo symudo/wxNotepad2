@@ -26,9 +26,9 @@ enum {
 // ----------------------------------------------------------------------
 TagDialog::TagDialog(MainFrame* parent, const std::unordered_set<int>& existingTagIds, const std::unordered_map<int, wxString>& allTagsList) :
     wxDialog(parent, wxID_ANY, L"批量编辑标签", wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE),
+    m_parent(parent),
     m_allTagsList(allTagsList),
-    m_initialTagIds(existingTagIds), // 保存初始ID
-    m_parent(parent) {
+    m_initialTagIds(existingTagIds) { // 保存初始ID
     SetSize(wxSize(FromDIP(600), FromDIP(520)));
     // 1. 创建 UI 控件和布局
     CreateControls();
@@ -141,7 +141,8 @@ void TagDialog::PopulateAvailableTags() {
         }
         m_availableTagSizer->Add(emptyHint, 0, wxALL, 6);
     } else {
-        for (const auto& [tagId, tagName] : candidates) {
+        for (const auto& entry : candidates) {
+            const wxString& tagName = entry.second;
             wxButton* chipBtn = new wxButton(m_availableTagPanel, wxID_ANY, L"+ " + tagName, wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT);
             chipBtn->SetToolTip(L"点击快速添加标签：" + tagName);
             if (isDarkMode) {
@@ -291,12 +292,12 @@ void TagDialog::OnTagTokenDelete(wxCommandEvent& event) {
     }
 }
 
-void TagDialog::OnOK(wxCommandEvent& event) {
+void TagDialog::OnOK(wxCommandEvent&) {
     // 结果由调用方在 ShowModal() == wxID_OK 后同步读取，避免异步事件裸指针泄漏
     EndModal(wxID_OK);
 }
 
-void TagDialog::OnCancel(wxCommandEvent& event) {
+void TagDialog::OnCancel(wxCommandEvent&) {
     // 退出对话框
     EndModal(wxID_CANCEL);
 }

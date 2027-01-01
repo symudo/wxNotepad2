@@ -8,6 +8,7 @@ project(wxNotepad2 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_C_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+option(WXNOTEPAD2_WARNINGS_AS_ERRORS "Treat compiler warnings as errors on wxNotepad2" ON)
 
 set(wxWidgets_USE_STATIC ON)
 find_package(wxWidgets CONFIG REQUIRED COMPONENTS core base stc adv net)
@@ -35,7 +36,27 @@ set(RESOURCE_FILES
    )
 add_executable(wxNotepad2 ${SOURCE_FILES} ${RESOURCE_FILES} )
 target_precompile_headers(wxNotepad2 PRIVATE  "pch.h")
-target_include_directories(wxNotepad2 PRIVATE ${PICOJSON_INCLUDE_DIRS})
+target_include_directories(wxNotepad2 SYSTEM PRIVATE ${PICOJSON_INCLUDE_DIRS})
+
+if(MSVC)
+    target_compile_options(wxNotepad2 PRIVATE
+        /W4
+        /permissive-
+        /external:anglebrackets
+        /external:W0
+    )
+    if(WXNOTEPAD2_WARNINGS_AS_ERRORS)
+        target_compile_options(wxNotepad2 PRIVATE /WX)
+    endif()
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(wxNotepad2 PRIVATE
+        -Wall
+        -Wextra
+    )
+    if(WXNOTEPAD2_WARNINGS_AS_ERRORS)
+        target_compile_options(wxNotepad2 PRIVATE -Werror)
+    endif()
+endif()
 
 if(WIN32)
     set_target_properties(wxNotepad2 PROPERTIES

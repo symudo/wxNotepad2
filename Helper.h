@@ -1,6 +1,6 @@
 #pragma once
 #include "MyTreeCtrl.h"
-#include "wx/filename.h"
+#include <wx/filename.h>
 #include <array>
 #include <set>
 #include <wx/convauto.h>
@@ -447,13 +447,13 @@ inline std::set<PathInfo> GetTextFilesAndDirs(const wxString& path, int& maxDept
             currentRelativePath += dirs[i]; // 示例: "a", 然后 "a/b"
 
             // 深度从 1 开始
-            int dirDepth = i + 1;
+            int dirDepth = static_cast<int>(i) + 1;
             result.insert({ dirs[i], currentRelativePath, true, dirDepth });
         }
 
         // --- 2. 添加文件信息 ---
         // 文件深度等于其所在目录的深度 + 1 (例如 /a/b/c.txt 深度为 3)
-        int fileDepth = dirs.GetCount() + 1;
+        int fileDepth = static_cast<int>(dirs.GetCount()) + 1;
         maxDepth = wxMax(maxDepth, fileDepth);
 
         // 文件 fullpath 是完整的相对路径 (不以分隔符结尾)

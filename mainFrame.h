@@ -2,12 +2,12 @@
 #ifndef _MAINFRAME_H_
 #define _MAINFRAME_H_
 
-#include "wx/wxprec.h" 
+#include <wx/wxprec.h>
 #ifndef WX_PRECOMP
-#include "wx/wx.h" 
+#include <wx/wx.h>
 #endif
-#include "wx/splitter.h"  
-#include "wx/simplebook.h"  
+#include <wx/splitter.h>
+#include <wx/simplebook.h>
 #include <wx/webrequest.h>
 #include "MySTC.h"
 #include "NoteReadHelper.h"

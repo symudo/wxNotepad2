@@ -2031,7 +2031,7 @@ void MainFrame::OnUpdateEditorMenu(wxUpdateUIEvent& event) {
     }
 }
 
-void MainFrame::OnUpdateQuickSwitchMenu(wxUpdateUIEvent& event) {
+void MainFrame::OnUpdateQuickSwitchMenu(wxUpdateUIEvent&) {
     if (!m_tree || !GetMenuBar())return;
 
     wxMenuBar* menuBar = GetMenuBar();
@@ -2135,13 +2135,13 @@ void MainFrame::SyncFindBarReadOnlyState() {
     }
 }
 
-void MainFrame::OnSearchAndReplace(wxCommandEvent& event) {
+void MainFrame::OnSearchAndReplace(wxCommandEvent&) {
     if (!m_scintilla || !m_findBar || m_simplebook->GetSelection() != ID_ScintillaPage) return;
     wxString selectedText = m_scintilla->GetSelectedText();
     m_findBar->Open(selectedText);
 }
 
-void MainFrame::OnFindSql(wxCommandEvent& event) {
+void MainFrame::OnFindSql(wxCommandEvent&) {
     wxString initialText = m_lastGlobalSearchText;
     if (m_scintilla && m_simplebook->GetSelection() == ID_ScintillaPage) {
         wxString sel = m_scintilla->GetSelectedText();
@@ -3136,7 +3136,7 @@ void MainFrame::OnCopyNoteLink(bool asWikiLink) {
     }
 }
 
-void MainFrame::OnEditTags(wxCommandEvent& event) {
+void MainFrame::OnEditTags(wxCommandEvent&) {
     auto selectedItem = m_tree->GetSelection();
     if (!selectedItem.IsOk())return;
     int type = m_tree->GetTreeItemType(selectedItem);
@@ -3154,7 +3154,7 @@ void MainFrame::OnEditTags(wxCommandEvent& event) {
     }
 }
 
-void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
+void MainFrame::OnGlobalSettings(wxCommandEvent&) {
     SettingDialog settingsDialog(this);
     UnregisterGlobalHotKey();
     int modalRes = settingsDialog.ShowModal();
@@ -3221,7 +3221,7 @@ void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
 
         if (settingsDialog.originData.dm_stcFont != settingsDialog.changedData.dm_stcFont) {
             m_scintilla->ChangeEditorFont(settingsDialog.changedData.dm_stcFont);
-        };
+        }
 
         m_scintilla->SetPreviewPicLength(settingsDialog.changedData.dm_ImagePreviewMaxSize);
 
@@ -3250,7 +3250,7 @@ void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
     RegisterGlobalHotkey();
 }
 
-void MainFrame::OnCheckUpdate(wxCommandEvent& event) {
+void MainFrame::OnCheckUpdate(wxCommandEvent&) {
     if (m_updateRequest.IsOk() && m_updateRequest.GetState() == wxWebRequest::State_Active) {
         return;
     }
@@ -3407,7 +3407,7 @@ void FontStylePanel::ApplyTheme(bool isDark, bool updateBitmaps) {
     Refresh();
 }
 
-FontStylePanel::FontStylePanel(MainFrame* parent, wxSize size) :wxPopupTransientWindow((wxWindow*)parent), m_parent(parent), iconSize(size) {
+FontStylePanel::FontStylePanel(MainFrame* parent, wxSize size) :wxPopupTransientWindow((wxWindow*)parent), iconSize(size), m_parent(parent) {
     bool isDark = GetMyAppInstance()->GetDarkMode();
     m_mainPanel = new wxPanel(this);
     wxGridSizer* sizer = new wxGridSizer(3, 4, 2, 2);

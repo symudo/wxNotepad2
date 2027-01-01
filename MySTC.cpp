@@ -248,7 +248,6 @@ private:
     bool m_isDark = false;
 };
 MySTC::MySTC(wxWindow* parent, MainFrame* mainFrame, wxWindowID id) : wxStyledTextCtrl(parent, id), m_mainFrame(mainFrame) {
-    wxConfigBase* config = wxConfigBase::Get();
     SetCodePage(wxSTC_CP_UTF8);
     SetTechnology(wxSTC_TECHNOLOGY_DIRECTWRITE);
     StyleClearAll();
@@ -525,7 +524,7 @@ void MySTC::UpdateUrlIndicators() {
     int search_start = 0;
     OnigRegion* region = onig_region_new();
 
-    while (search_start < text_utf8.length()) {
+    while (search_start < static_cast<int>(text_utf8.length())) {
         int r = onig_search(s_urlRegex, search_target, search_target_end,
             search_target + search_start, search_target_end,
             region, ONIG_OPTION_NONE);
@@ -903,11 +902,9 @@ void MySTC::UpdateMatchesIndicator() {
     if (selectedText.IsEmpty() || selectedText.Find('\n') != wxNOT_FOUND || selectedText.Find('\r') != wxNOT_FOUND || selectedText.Find(' ') != wxNOT_FOUND)return;
     wxScopedCharBuffer utf8Buffer = selectedText.ToUTF8();
     const char* searchBytes = utf8Buffer.data();
-    int searchLen = utf8Buffer.length(); // 以字节计的长度
 
     int searchFlags = wxSTC_FIND_MATCHCASE | wxSTC_FIND_WHOLEWORD; //匹配大小写
     SetSearchFlags(searchFlags);
-    int matchEnd = -1;
 
     TextToFind ttf = { 0 };
     ttf.chrg.cpMax = endPos; // 终点保持不变
@@ -917,7 +914,7 @@ void MySTC::UpdateMatchesIndicator() {
         ttf.chrg.cpMin = startPos;
 
         // SCI_FINDTEXT(wParam=flags, lParam=TextToFind* 结构体指针)
-        int foundPos = SendMsg(SCI_FINDTEXT, searchFlags, (LPARAM)&ttf);
+        int foundPos = static_cast<int>(SendMsg(SCI_FINDTEXT, searchFlags, (LPARAM)&ttf));
 
         if (foundPos == -1) {
             break;
@@ -933,7 +930,7 @@ void MySTC::UpdateMatchesIndicator() {
         startPos = matchEnd;
 
         if (matchStart == matchEnd) {
-            startPos = SendMsg(SCI_POSITIONAFTER, matchEnd);
+            startPos = static_cast<int>(SendMsg(SCI_POSITIONAFTER, matchEnd));
         }
 
         if (startPos >= endPos) {
@@ -1039,7 +1036,7 @@ void MySTC::SetStyleData(std::vector<uint32_t>& styles) {
         if (position < 0 || position >= docLen) continue;
         int endPos = docLen;
         if (i + 1 < styles.size()) {
-            auto [nextStyle, nextPosition] = DecompressStyleInfo(styles[i + 1]);
+            const int nextPosition = DecompressStyleInfo(styles[i + 1]).second;
             if (nextPosition > position && nextPosition < docLen) {
                 endPos = nextPosition;
             } else if (nextPosition <= position) {
@@ -1090,10 +1087,10 @@ void MySTC::FindOutlineRanges(std::vector<OutlineRange>& ranges) {
 
 void MySTC::ExtractOutlineItems(const std::vector<OutlineRange>& ranges, std::vector<OutlineItem>& items) {
     items.clear();
-    const int MAX_OUTLINE_LENGTH = 80; // 大纲标题的最大长度
+    const size_t MAX_OUTLINE_LENGTH = 80; // 大纲标题的最大长度
     int docLength = GetTextLength();
     if (ranges.empty() || docLength == 0)return;
-    for (int i = 0; i < ranges.size(); i++) {
+    for (size_t i = 0; i < ranges.size(); i++) {
         const OutlineRange& currentRangeInfo = ranges[i];
         int currentStyle = currentRangeInfo.styleId;
         if (currentStyle != STYLE_TITLE && currentStyle != STYLE_LEVEL1 && currentStyle != STYLE_LEVEL2) { continue; }
@@ -1115,7 +1112,7 @@ void MySTC::ExtractOutlineItems(const std::vector<OutlineRange>& ranges, std::ve
         // 遍历每一行文本
         for (wxString& line : lines) {
             // 计算当前行文本（包含尾部空白）的字节长度（用于更新偏移量）
-            int lineByteLength = line.ToUTF8().length();
+            int lineByteLength = static_cast<int>(line.ToUTF8().length());
 
             // 提取有效内容并修剪
             wxString trimmedLine = line.Trim(true).Trim(false);
@@ -1325,8 +1322,6 @@ void MySTC::OnKeyDown2(wxKeyEvent& event) {
     wxPoint screenPt = wxGetMousePosition();
     wxPoint clientPt = ScreenToClient(screenPt);
     int pos = PositionFromPoint(clientPt);
-    int x = clientPt.x;
-    int y = clientPt.y;
 
     if (IndicatorValueAt(INDIC_URL_HIGHLIGHT, pos) > 0) {
         //鼠标位置 pos 不在文件内容的末尾之后
@@ -1556,7 +1551,7 @@ void MySTC::AcceptWikiLinkSelection(const wxString& noteTitle) {
     UpdateNoteLinkIndicators();
 }
 
-void MySTC::OnUpdatingTimer(wxTimerEvent& event) {
+void MySTC::OnUpdatingTimer(wxTimerEvent&) {
     m_updatingIndicators = true;
     m_updatingCustomFolding = true;
     UpdateRegionIndicators();
@@ -2225,7 +2220,7 @@ void MySTC::OnStcModified(wxStyledTextEvent& event) {
     event.Skip();
 }
 
-void MySTC::OnStcPainted(wxStyledTextEvent& event) {
+void MySTC::OnStcPainted(wxStyledTextEvent&) {
     if (m_updatingIndicators) {
         UpdateRegionIndicators();
     }
@@ -2233,9 +2228,6 @@ void MySTC::OnStcPainted(wxStyledTextEvent& event) {
 
 void MySTC::OnStcDwellStart(wxStyledTextEvent& event) {
     int pos = event.GetPosition();
-
-    wxMouseState mouseState = wxGetMouseState();
-    wxPoint clientPt(event.GetX(), event.GetY());
 
     if (pos == -1) {
         if (m_imagePreview && m_imagePreview->IsShown()) {
@@ -2324,10 +2316,10 @@ void MySTC::OnStcCharAdded(wxStyledTextEvent& event) {
         int prevLineStartPos = PositionFromLine(prevLine);
         int prevLineEndPos = GetLineEndPosition(prevLine);
         int posBefore = prevLineEndPos;
-        char chBefore = GetCharAt(posBefore);
+        char chBefore = static_cast<char>(GetCharAt(posBefore));
         for (; IsBlankChar(chBefore) && (posBefore > prevLineStartPos);) {
             posBefore = PositionBefore(posBefore);
-            chBefore = GetCharAt(posBefore);
+            chBefore = static_cast<char>(GetCharAt(posBefore));
         }
         if (chBefore == '=') {
             wxCharBuffer line_utf8 = GetLineRaw(prevLine);
@@ -2454,7 +2446,7 @@ void MySTC::OnStcZoom(wxStyledTextEvent& event) {
     event.Skip();
 }
 
-void MySTC::OnContextMenu(wxCommandEvent& event) {
+void MySTC::OnContextMenu(wxCommandEvent&) {
     wxMenu Menu;
 
     wxMenu* lineMenu = new wxMenu();
@@ -2520,7 +2512,7 @@ CompositeDropTarget::CompositeDropTarget(MySTC* stc) :wxDropTarget(), m_stc(stc)
     SetDataObject(data);
 }
 
-bool CompositeDropTarget::OnDrop(wxCoord x, wxCoord y) {
+bool CompositeDropTarget::OnDrop(wxCoord, wxCoord) {
     if (m_stc && m_stc->GetReadOnly()) {
         return false;
     }
@@ -2530,7 +2522,7 @@ bool CompositeDropTarget::OnDrop(wxCoord x, wxCoord y) {
     return false;
 }
 
-wxDragResult CompositeDropTarget::OnData(wxCoord x, wxCoord y, wxDragResult defResult) {
+wxDragResult CompositeDropTarget::OnData(wxCoord x, wxCoord y, wxDragResult) {
     if (!GetData()) return wxDragNone;
 
     wxDataObjectComposite* dataobjComp = static_cast<wxDataObjectComposite*>(GetDataObject());
@@ -2609,7 +2601,7 @@ wxDragResult CompositeDropTarget::OnData(wxCoord x, wxCoord y, wxDragResult defR
         }
         m_stc->InsertText(position, textToInsert);
         std::string text_utf8{ textToInsert.ToUTF8() };
-        m_stc->GotoPos(position + text_utf8.length());
+        m_stc->GotoPos(position + static_cast<int>(text_utf8.length()));
 
         return wxDragCopy;
     }

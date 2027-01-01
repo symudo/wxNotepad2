@@ -5,11 +5,11 @@
 #include "NoteLinkDb.h"
 #include "SqliteGuard.h"
 #include "SqliteTransactionGuard.h"
-#include "wx/cmdline.h"
+#include <wx/cmdline.h>
 #include "Helper.h"
 #include "Fts5CharTokenizer.h"
 #include "SVG_ICON.h"
-#include "wx/imagwebp.h"
+#include <wx/imagwebp.h>
 #include <wx/file.h>
 #include <chrono>
 #include <ctime>
