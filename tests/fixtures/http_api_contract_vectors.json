@@ -1,0 +1,528 @@
+{
+  "defaultPort": 8080,
+  "customPort": 18923,
+  "validToken": "Abc_123-xyz",
+  "tokenPlaceholder": "PASTE_TOKEN_FROM_WXNOTEPAD2_SETTINGS",
+  "tokenValidation": [
+    { "name": "empty", "token": "", "valid": false },
+    { "name": "single_alpha", "token": "a", "valid": true },
+    { "name": "single_digit", "token": "9", "valid": true },
+    { "name": "single_underscore", "token": "_", "valid": true },
+    { "name": "single_hyphen", "token": "-", "valid": true },
+    { "name": "mixed_valid", "token": "AbZ_09-token", "valid": true },
+    {
+      "name": "exact_128_chars",
+      "token": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-",
+      "valid": true
+    },
+    {
+      "name": "too_long_129_chars",
+      "token": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-a",
+      "valid": false
+    },
+    { "name": "invalid_space", "token": "abc def", "valid": false },
+    { "name": "invalid_slash", "token": "abc/def", "valid": false },
+    { "name": "invalid_plus", "token": "abc+def", "valid": false },
+    { "name": "invalid_equals", "token": "abc=def", "valid": false },
+    { "name": "invalid_dot", "token": "abc.def", "valid": false },
+    { "name": "invalid_newline", "token": "abc\ndef", "valid": false },
+    { "name": "invalid_quote", "token": "abc'def", "valid": false },
+    { "name": "invalid_unicode", "token": "密钥123", "valid": false }
+  ],
+  "guardCases": [
+    {
+      "name": "missing_host",
+      "port": 8080,
+      "method": "GET",
+      "uri": "/",
+      "hasHost": false,
+      "host": "",
+      "hasOrigin": false,
+      "origin": "",
+      "hasToken": false,
+      "token": "",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 403,
+      "expectedBody": "Forbidden: Localhost Only"
+    },
+    {
+      "name": "foreign_host_dns_rebinding",
+      "port": 8080,
+      "method": "POST",
+      "uri": "/api",
+      "hasHost": true,
+      "host": "evil.example:8080",
+      "hasOrigin": false,
+      "origin": "",
+      "hasToken": true,
+      "token": "Abc_123-xyz",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 403,
+      "expectedBody": "Forbidden: Localhost Only"
+    },
+    {
+      "name": "wrong_port_host",
+      "port": 8080,
+      "method": "GET",
+      "uri": "/",
+      "hasHost": true,
+      "host": "127.0.0.1:9999",
+      "hasOrigin": false,
+      "origin": "",
+      "hasToken": false,
+      "token": "",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 403,
+      "expectedBody": "Forbidden: Localhost Only"
+    },
+    {
+      "name": "options_preflight_rejected",
+      "port": 8080,
+      "method": "OPTIONS",
+      "uri": "/api",
+      "hasHost": true,
+      "host": "127.0.0.1:8080",
+      "hasOrigin": true,
+      "origin": "http://127.0.0.1:8080",
+      "hasToken": false,
+      "token": "",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 403,
+      "expectedBody": "Forbidden: CORS Preflight Not Allowed"
+    },
+    {
+      "name": "cross_origin_web_rejected",
+      "port": 8080,
+      "method": "POST",
+      "uri": "/api",
+      "hasHost": true,
+      "host": "127.0.0.1:8080",
+      "hasOrigin": true,
+      "origin": "https://evil.example",
+      "hasToken": true,
+      "token": "Abc_123-xyz",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 403,
+      "expectedBody": "Forbidden: Cross-Origin Request Not Allowed"
+    },
+    {
+      "name": "empty_origin_header_rejected",
+      "port": 8080,
+      "method": "POST",
+      "uri": "/api",
+      "hasHost": true,
+      "host": "localhost:8080",
+      "hasOrigin": true,
+      "origin": "",
+      "hasToken": true,
+      "token": "Abc_123-xyz",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 403,
+      "expectedBody": "Forbidden: Cross-Origin Request Not Allowed"
+    },
+    {
+      "name": "bare_chrome_extension_origin_rejected",
+      "port": 8080,
+      "method": "POST",
+      "uri": "/api",
+      "hasHost": true,
+      "host": "127.0.0.1:8080",
+      "hasOrigin": true,
+      "origin": "chrome-extension://",
+      "hasToken": true,
+      "token": "Abc_123-xyz",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 403,
+      "expectedBody": "Forbidden: Cross-Origin Request Not Allowed"
+    },
+    {
+      "name": "bare_moz_extension_origin_rejected",
+      "port": 8080,
+      "method": "POST",
+      "uri": "/api",
+      "hasHost": true,
+      "host": "127.0.0.1:8080",
+      "hasOrigin": true,
+      "origin": "moz-extension://",
+      "hasToken": true,
+      "token": "Abc_123-xyz",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 403,
+      "expectedBody": "Forbidden: Cross-Origin Request Not Allowed"
+    },
+    {
+      "name": "get_root_serves_index_127",
+      "port": 8080,
+      "method": "GET",
+      "uri": "/",
+      "hasHost": true,
+      "host": "127.0.0.1:8080",
+      "hasOrigin": false,
+      "origin": "",
+      "hasToken": false,
+      "token": "",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "ServeIndex",
+      "expectedStatus": 200,
+      "expectedBody": ""
+    },
+    {
+      "name": "get_root_serves_index_localhost_with_same_origin",
+      "port": 18923,
+      "method": "GET",
+      "uri": "/",
+      "hasHost": true,
+      "host": "localhost:18923",
+      "hasOrigin": true,
+      "origin": "HTTP://LOCALHOST:18923",
+      "hasToken": false,
+      "token": "",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "ServeIndex",
+      "expectedStatus": 200,
+      "expectedBody": ""
+    },
+    {
+      "name": "get_unknown_route_404",
+      "port": 8080,
+      "method": "GET",
+      "uri": "/api",
+      "hasHost": true,
+      "host": "127.0.0.1:8080",
+      "hasOrigin": false,
+      "origin": "",
+      "hasToken": false,
+      "token": "",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 404,
+      "expectedBody": "Not Found"
+    },
+    {
+      "name": "post_non_api_route_404",
+      "port": 8080,
+      "method": "POST",
+      "uri": "/other",
+      "hasHost": true,
+      "host": "127.0.0.1:8080",
+      "hasOrigin": false,
+      "origin": "",
+      "hasToken": true,
+      "token": "Abc_123-xyz",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": true,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 404,
+      "expectedBody": "Not Found"
+    },
+    {
+      "name": "put_method_not_allowed_405",
+      "port": 8080,
+      "method": "PUT",
+      "uri": "/api",
+      "hasHost": true,
+      "host": "127.0.0.1:8080",
+      "hasOrigin": false,
+      "origin": "",
+      "hasToken": true,
+      "token": "Abc_123-xyz",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": true,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 405,
+      "expectedBody": "Method Not Allowed"
+    },
+    {
+      "name": "delete_method_not_allowed_405",
+      "port": 8080,
+      "method": "DELETE",
+      "uri": "/",
+      "hasHost": true,
+      "host": "localhost:8080",
+      "hasOrigin": false,
+      "origin": "",
+      "hasToken": false,
+      "token": "",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 405,
+      "expectedBody": "Method Not Allowed"
+    },
+    {
+      "name": "post_api_missing_token_401",
+      "port": 8080,
+      "method": "POST",
+      "uri": "/api",
+      "hasHost": true,
+      "host": "127.0.0.1:8080",
+      "hasOrigin": false,
+      "origin": "",
+      "hasToken": false,
+      "token": "",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 401,
+      "expectedBody": "{\"status\":\"error\",\"message\":\"Unauthorized: Invalid Token\"}"
+    },
+    {
+      "name": "post_api_empty_token_401",
+      "port": 8080,
+      "method": "POST",
+      "uri": "/api",
+      "hasHost": true,
+      "host": "127.0.0.1:8080",
+      "hasOrigin": false,
+      "origin": "",
+      "hasToken": true,
+      "token": "",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 401,
+      "expectedBody": "{\"status\":\"error\",\"message\":\"Unauthorized: Invalid Token\"}"
+    },
+    {
+      "name": "post_api_mismatched_token_401",
+      "port": 8080,
+      "method": "POST",
+      "uri": "/api",
+      "hasHost": true,
+      "host": "127.0.0.1:8080",
+      "hasOrigin": true,
+      "origin": "chrome-extension://abcdefghijklmnop",
+      "hasToken": true,
+      "token": "wrong-token",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 401,
+      "expectedBody": "{\"status\":\"error\",\"message\":\"Unauthorized: Invalid Token\"}"
+    },
+    {
+      "name": "post_api_empty_expected_token_401",
+      "port": 8080,
+      "method": "POST",
+      "uri": "/api",
+      "hasHost": true,
+      "host": "127.0.0.1:8080",
+      "hasOrigin": false,
+      "origin": "",
+      "hasToken": true,
+      "token": "",
+      "expectedToken": "",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 401,
+      "expectedBody": "{\"status\":\"error\",\"message\":\"Unauthorized: Invalid Token\"}"
+    },
+    {
+      "name": "post_api_health_probe_200_online",
+      "port": 8080,
+      "method": "POST",
+      "uri": "/api",
+      "hasHost": true,
+      "host": "127.0.0.1:8080",
+      "hasOrigin": true,
+      "origin": "chrome-extension://abcdefghijklmnop",
+      "hasToken": true,
+      "token": "Abc_123-xyz",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": false,
+      "serverReady": true,
+      "expectedKind": "Reply",
+      "expectedStatus": 200,
+      "expectedBody": "{\"status\":\"online\"}"
+    },
+    {
+      "name": "post_api_server_not_ready_503",
+      "port": 8080,
+      "method": "POST",
+      "uri": "/api",
+      "hasHost": true,
+      "host": "127.0.0.1:8080",
+      "hasOrigin": true,
+      "origin": "moz-extension://1234-5678",
+      "hasToken": true,
+      "token": "Abc_123-xyz",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": true,
+      "serverReady": false,
+      "expectedKind": "Reply",
+      "expectedStatus": 503,
+      "expectedBody": "{\"status\":\"error\",\"message\":\"Service Unavailable\"}"
+    },
+    {
+      "name": "post_api_dispatch_action",
+      "port": 8080,
+      "method": "POST",
+      "uri": "/api",
+      "hasHost": true,
+      "host": "127.0.0.1:8080",
+      "hasOrigin": true,
+      "origin": "moz-extension://1234-5678",
+      "hasToken": true,
+      "token": "Abc_123-xyz",
+      "expectedToken": "Abc_123-xyz",
+      "hasAction": true,
+      "serverReady": true,
+      "expectedKind": "DispatchAction",
+      "expectedStatus": 200,
+      "expectedBody": ""
+    }
+  ],
+  "actions": {
+    "probe": {
+      "method": "POST",
+      "path": "/api",
+      "statusCode": 200,
+      "response": {
+        "status": "online"
+      }
+    },
+    "unauthorized": {
+      "method": "POST",
+      "path": "/api",
+      "statusCode": 401,
+      "response": {
+        "status": "error",
+        "message": "Unauthorized: Invalid Token"
+      }
+    },
+    "get_by_url_ok": {
+      "action": "get_by_url",
+      "url": "https://example.com/article",
+      "statusCode": 200,
+      "response": {
+        "status": "ok",
+        "title": "Example \"Quoted\" Title",
+        "content": "Line 1\nLine \"2\" \\ end"
+      }
+    },
+    "get_by_url_not_found": {
+      "action": "get_by_url",
+      "url": "https://example.com/missing",
+      "statusCode": 404,
+      "response": {
+        "status": "error",
+        "content": "",
+        "message": "No note found for this URL"
+      }
+    },
+    "get_by_url_db_error": {
+      "action": "get_by_url",
+      "url": "https://example.com/db-error",
+      "statusCode": 500,
+      "response": {
+        "status": "error",
+        "content": "",
+        "message": "Database unavailable"
+      }
+    },
+    "save_by_url_success": {
+      "action": "save_by_url",
+      "url": "https://example.com/article",
+      "title": "Saved Note",
+      "body": "Clipped body text",
+      "statusCode": 200,
+      "response": {
+        "status": "success"
+      }
+    },
+    "save_by_url_db_error": {
+      "action": "save_by_url",
+      "statusCode": 500,
+      "response": {
+        "status": "error",
+        "message": "Failed to save note to database"
+      }
+    },
+    "save_by_url_tree_unavailable": {
+      "action": "save_by_url",
+      "statusCode": 503,
+      "response": {
+        "status": "error",
+        "message": "Tree control unavailable"
+      }
+    },
+    "append_to_note_success": {
+      "action": "append_to_note",
+      "title": "Appended Section",
+      "body": "Extra paragraph",
+      "statusCode": 200,
+      "response": {
+        "status": "success"
+      }
+    },
+    "append_to_note_target_unavailable": {
+      "action": "append_to_note",
+      "statusCode": 503,
+      "response": {
+        "status": "error",
+        "message": "target note unavailable"
+      }
+    },
+    "append_to_note_mismatch": {
+      "action": "append_to_note",
+      "statusCode": 409,
+      "response": {
+        "status": "error",
+        "message": "target note mismatch"
+      }
+    },
+    "append_to_note_editor_unavailable": {
+      "action": "append_to_note",
+      "statusCode": 503,
+      "response": {
+        "status": "error",
+        "message": "editor unavailable"
+      }
+    },
+    "unknown_action": {
+      "action": "does_not_exist",
+      "statusCode": 400,
+      "response": {
+        "status": "error",
+        "message": "unknown action"
+      }
+    }
+  }
+}
