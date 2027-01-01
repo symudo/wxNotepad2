@@ -100,8 +100,19 @@ inline int ResolveUniqueActiveNoteIdByTitle(sqlite3* db, std::string_view titleU
     return (count == 1) ? firstId : 0;
 }
 
+// Transaction-scoped cache for wikilink and note:// target resolution.
+// Must only be shared across calls within a single transaction while PATHS is unchanged.
+struct LinkResolveCache {
+    std::unordered_map<std::string, int> titleResolveCache;
+    std::unordered_map<int, bool> idExistsCache;
+};
+
 // Replaces all outgoing NOTE_LINKS rows for sourcePathId inside the caller's active transaction.
-inline bool SyncOutgoingLinksInTxn(sqlite3* db, int sourcePathId, std::string_view contentUtf8) {
+inline bool SyncOutgoingLinksInTxn(
+    sqlite3* db,
+    int sourcePathId,
+    std::string_view contentUtf8,
+    LinkResolveCache* cache = nullptr) {
     if (!db || sourcePathId <= 0) {
         return false;
     }
@@ -135,8 +146,10 @@ inline bool SyncOutgoingLinksInTxn(sqlite3* db, int sourcePathId, std::string_vi
         return false;
     }
 
-    std::unordered_map<std::string, int> titleResolveCache;
-    std::unordered_map<int, bool> idExistsCache;
+    LinkResolveCache localCache;
+    LinkResolveCache& activeCache = cache ? *cache : localCache;
+    auto& titleResolveCache = activeCache.titleResolveCache;
+    auto& idExistsCache = activeCache.idExistsCache;
 
     for (const auto& link : links) {
         int resolvedTargetId = 0;
@@ -224,6 +237,7 @@ inline bool EnsureNoteLinksSchemaAndBackfill(sqlite3* db) {
         return false;
     }
 
+    LinkResolveCache resolveCache;
     int stepRc = SQLITE_OK;
     while ((stepRc = sqlite3_step(selStmt)) == SQLITE_ROW) {
         int pathId = sqlite3_column_int(selStmt, 0);
@@ -231,7 +245,7 @@ inline bool EnsureNoteLinksSchemaAndBackfill(sqlite3* db) {
         int txtLen = sqlite3_column_bytes(selStmt, 1);
         if (pathId > 0 && txt && txtLen > 0) {
             std::string_view contentView(reinterpret_cast<const char*>(txt), static_cast<size_t>(txtLen));
-            if (!SyncOutgoingLinksInTxn(db, pathId, contentView)) {
+            if (!SyncOutgoingLinksInTxn(db, pathId, contentView, &resolveCache)) {
                 sqlite3_finalize(selStmt);
                 sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
                 return false;
@@ -482,6 +496,7 @@ inline bool SyncLinksOnNoteRenameInTxn(
             return false;
         }
 
+        LinkResolveCache resolveCache;
         for (const auto& row : candidates) {
             auto rewritten = NoteLinkHelper::RewriteWikiLinksForRename(row.content, oldTitleUtf8, newTitleUtf8);
             if (rewritten.replacementCount == 0) {
@@ -522,7 +537,7 @@ inline bool SyncLinksOnNoteRenameInTxn(
             sqlite3_reset(updStmt);
             sqlite3_clear_bindings(updStmt);
 
-            if (!SyncOutgoingLinksInTxn(db, row.sourcePathId, rewritten.content)) {
+            if (!SyncOutgoingLinksInTxn(db, row.sourcePathId, rewritten.content, &resolveCache)) {
                 sqlite3_finalize(updStmt);
                 return false;
             }
