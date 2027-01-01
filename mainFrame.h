@@ -10,6 +10,7 @@
 #include "wx/simplebook.h"  
 #include <wx/webrequest.h>
 #include "MySTC.h"
+#include "NoteReadHelper.h"
 #include "NoteRevisionManager.h"
 
 class MyTreeCtrl;
@@ -38,6 +39,8 @@ public:
     bool SaveNoteContent(int noteID, bool forceRevision = false);
     void ScheduleAutoSave();
     void FlushAutoSave(bool forceRevision = false);
+    void FlushPendingAccessTime();
+    void CancelPendingAccessTime(int noteID);
     void ResetAutoSaveSession();
     bool SaveCurrentNoteIfModified(bool forceRevision = false);
     bool IsExiting() const { return m_exiting; }
@@ -195,6 +198,7 @@ public:
         ID_HOTKEY_FOCUSTREE,
         ID_HOTKEY_FOCUSEDITOR,
         ID_TIMER_AUTOSAVE,
+        ID_TIMER_ACCESS_TIME,
         //快速切换菜单，由OnUpdateQuickSwitchMenu管理
         MENU_QUICK_SWITCH_BASE = wxID_HIGHEST + 200, // 快速切换子菜单的基ID
         MENU_DELETE_HOTKEY_BASE = wxID_HIGHEST + 250,
@@ -241,6 +245,8 @@ private:
     int m_autoSaveDelayMs = 1000;
     NoteRevision::RevisionConfig m_revisionConfig;
     wxTimer m_autoSaveTimer;
+    wxTimer m_accessTimeTimer;
+    NoteReadHelper::AccessTimeDebouncer m_accessTimeDebouncer;
     wxWebRequest m_updateRequest;
     HWND m_hMainFrame;
     MongooseServer* m_server;
@@ -270,6 +276,8 @@ private:
     void OnNewNoteFromClipboard(wxCommandEvent& event);
     void OnToggleTree(wxCommandEvent& event);
     void TouchNoteAccessTime(int noteID);
+    void ScheduleTouchNoteAccessTime(int noteID);
+    void OnAccessTimeTimer(wxTimerEvent& event);
     void OnAutoSaveTimer(wxTimerEvent& event);
     void OnActivate(wxActivateEvent& event);
     void OnShowNoteContent(ShowNoteContentEvent& event);

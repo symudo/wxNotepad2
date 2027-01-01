@@ -75,6 +75,10 @@ target_link_libraries(fts5_style_v2_regression_test PRIVATE ${SQLITE3_TEST_TARGE
 add_wxnotepad2_test(sqlite_guard_tests test_sqlite_guard.cpp KEEP_ASSERTS)
 target_link_libraries(sqlite_guard_tests PRIVATE ${SQLITE3_TEST_TARGET})
 
+add_wxnotepad2_test(note_read_debounce_test note_read_debounce_test.cpp KEEP_ASSERTS)
+target_link_libraries(note_read_debounce_test PRIVATE ${SQLITE3_TEST_TARGET})
+target_compile_definitions(note_read_debounce_test PRIVATE WXNOTEPAD2_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/..")
+
 add_wxnotepad2_test(theme_helper_tests theme_helper_tests.cpp KEEP_ASSERTS)
 
 add_wxnotepad2_test(http_append_guard_tests test_http_append_guard.cpp KEEP_ASSERTS)

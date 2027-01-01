@@ -5,6 +5,7 @@
 #include "mainFrame.h"
 #include "MyCardViewPanel.h"
 #include "MyTreeCtrl.h"
+#include "NoteReadHelper.h"
 #include "Helper.h"
 #include "NoteExportHelper.h"
 #include "StyleCodec.h"
@@ -1050,7 +1051,12 @@ std::vector<int> MyTreeCtrl::GetRecentNotes(sqlite3* db, int type, int maxCount)
     switch (type){
     case 0: timeField = "CREATE_TIME"; break;
     case 1: timeField = "MODIFY_TIME"; break;
-    case 2: timeField = "ACCESS_TIME"; break;
+    case 2:
+        if (m_mainFrame){
+            m_mainFrame->FlushPendingAccessTime();
+        }
+        timeField = "ACCESS_TIME";
+        break;
     default: return pathIDs;
     }
 
@@ -1254,6 +1260,12 @@ void MyTreeCtrl::DeleteTrashedItemWithConfirm(wxTreeItemId item){
 
     // 数据库提交成功后，再同步清理内存映射、兄弟节点排序与 UI 树节点
     for (int id : deletedIds){
+        if (m_mainFrame){
+            auto dIt = m_idToData.find(id);
+            if (dIt != m_idToData.end() && dIt->second && dIt->second->GetNoteID() > 0){
+                m_mainFrame->CancelPendingAccessTime(dIt->second->GetNoteID());
+            }
+        }
         m_idToItem.erase(id);
         m_idToData.erase(id);
     }
@@ -1404,24 +1416,26 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             m_mainFrame->SetStatusText(info, 0);
             PostEventToCardViewPanel(currentItem);
         } else{
+            auto payload = std::make_shared<NoteContentPayload>();
+            NoteSelectionData noteData;
+            LoadNoteForSelection(db, currentItem, noteData, payload->styleData);
             if (itemType == WebCollectionItemID){
                 //为网摘节点生成网址的statustext
-                info = GetWebNoteUrl(db, currentItem);
+                info = noteData.url;
             } else{
-                info += L"\t\t标签: " + GetNoteTags(db, itemData->GetID()) + L"\t\t创建时间: " + GetNoteTimestamp(db, itemData->GetNoteID(), 0);
+                info += L"\t\t标签: " + noteData.tags + L"\t\t创建时间: " + noteData.createTime;
                 if (itemType == TrashItemID){
                     info = L"[回收站 · 只读] " + info;
                 }
             }
             m_mainFrame->SetStatusText(info, 0);
             m_mainFrame->switchToScintillaCtrl();
-            auto payload = std::make_shared<NoteContentPayload>();
             payload->generation = generation;
             payload->noteID = itemData->GetNoteID();
             payload->itemType = itemType;
             payload->isFolder = itemData->IsFolder();
             payload->indicatorState = itemData->GetStateIcon() << 1 | (itemType == TrashItemID ? 1 : 0);
-            payload->content = GetNoteContent(db, currentItem, payload->styleData);
+            payload->content = std::move(noteData.content);
             ShowNoteContentEvent evt(EVT_SHOW_NOTE_CONTENT, GetId(), std::move(payload));
             wxPostEvent(m_mainFrame, evt);
         }
@@ -1571,6 +1585,9 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             timeField = "NOTES.MODIFY_TIME";
             timePrefix = L"修改时间：";
         } else if (itemType == RecentAccessedID){
+            if (m_mainFrame){
+                m_mainFrame->FlushPendingAccessTime();
+            }
             timeField = "NOTES.ACCESS_TIME";
             timePrefix = L"访问时间：";
         } else{
@@ -2302,6 +2319,35 @@ wxString MyTreeCtrl::MakePath(const wxTreeItemId& Id, const wxTreeItemId& rootId
     return path;
 }
 
+bool MyTreeCtrl::LoadNoteForSelection(sqlite3* db, wxTreeItemId item, NoteSelectionData& outData, std::vector<uint32_t>& styleData){
+    styleData.clear();
+    outData.content.clear();
+    outData.createTime.clear();
+    outData.url.clear();
+    outData.tags = L"无标签";
+
+    auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
+    if (!db || itemData == nullptr || itemData->GetNoteID() == -1){
+        return false;
+    }
+
+    NoteReadHelper::NoteRecord record;
+    std::string errMsg;
+    if (!NoteReadHelper::LoadNoteRecord(db, itemData->GetID(), itemData->GetNoteID(), record, &errMsg)){
+        _wxLogError("No note content found or query failed: %s", errMsg.c_str());
+        return false;
+    }
+
+    outData.content = wxString::FromUTF8(record.contentUtf8.data(), record.contentUtf8.size());
+    outData.createTime = CovertToLocalTime(record.createTimeUtc.c_str());
+    outData.url = wxString::FromUTF8(record.urlUtf8.data(), record.urlUtf8.size());
+    outData.tags = record.tagsUtf8.empty()
+        ? wxString(L"无标签")
+        : wxString::FromUTF8(record.tagsUtf8.data(), record.tagsUtf8.size());
+    styleData = std::move(record.styleData);
+    return true;
+}
+
 wxString MyTreeCtrl::GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<uint32_t>& styleData){
     styleData.clear();
     wxString content = wxEmptyString;
@@ -2431,6 +2477,7 @@ void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
     }
 
     std::vector<int> itemsToDelete;
+    std::vector<int> deletedNoteIds;
     bool commitOk = false;
     {
         SqliteTransactionGuard tx(db);
@@ -2440,7 +2487,7 @@ void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
             int rc = SQLITE_OK;
             bool prepared = false;
             {
-                const char* sql = "DELETE FROM PATHS WHERE TRASHED = 1 RETURNING ID;";
+                const char* sql = "DELETE FROM PATHS WHERE TRASHED = 1 RETURNING ID, NOTE_ID;";
                 SqliteStmt stmt(db, sql);
                 if (!stmt.ok()){
                     _wxLogError("SQL error preparing statement: %s", sqlite3_errmsg(db));
@@ -2448,7 +2495,11 @@ void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
                     prepared = true;
                     while ((rc = stmt.step()) == SQLITE_ROW){
                         int id = sqlite3_column_int(stmt.get(), 0);
+                        int noteId = sqlite3_column_int(stmt.get(), 1);
                         itemsToDelete.push_back(id);
+                        if (noteId > 0){
+                            deletedNoteIds.push_back(noteId);
+                        }
                     }
                 }
             }
@@ -2467,6 +2518,12 @@ void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
     if (!commitOk){
         wxMessageBox(L"清空回收站失败：数据库操作出错，更改已回滚。", L"清空失败", wxOK | wxICON_ERROR, m_mainFrame);
         return;
+    }
+
+    if (m_mainFrame){
+        for (int noteId : deletedNoteIds){
+            m_mainFrame->CancelPendingAccessTime(noteId);
+        }
     }
 
     //处理焦点：无论当前是否停留在回收站子项，清空前都切回回收站根节点，防止后续事件携带已删除子项的失效句柄
@@ -3976,6 +4033,9 @@ wxTreeItemId MyTreeCtrl::TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem
             auto dIt = m_idToData.find(subId);
             if (dIt != m_idToData.end() && dIt->second){
                 dIt->second->SetTrashed(newTrashed);
+                if (flag == 2 && m_mainFrame && dIt->second->GetNoteID() > 0){
+                    m_mainFrame->CancelPendingAccessTime(dIt->second->GetNoteID());
+                }
             }
         }
     }
