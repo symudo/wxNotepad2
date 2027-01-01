@@ -129,3 +129,4 @@ target_link_libraries(note_link_tests PRIVATE ${SQLITE3_TEST_TARGET})
 add_wxnotepad2_test(theme_helper_tests theme_helper_tests.cpp KEEP_ASSERTS)
 
 add_wxnotepad2_test(http_append_guard_tests test_http_append_guard.cpp KEEP_ASSERTS)
+add_wxnotepad2_test(navigation_history_tests navigation_history_tests.cpp KEEP_ASSERTS)

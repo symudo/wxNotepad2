@@ -377,6 +377,9 @@ void MyTreeCtrl::Initialization(){
     } else{
         m_currentItem = m_idToItem[FolderRootID];
     }
+    if (m_currentItem.IsOk()){
+        m_navHistory.Record(m_currentItem);
+    }
 
 }
 
@@ -1495,12 +1498,14 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
     //构造事件内容，发送自定义事件，事件内容：要显示的信息。
     //节点分类：文件夹、笔记、标签、剪贴板
     m_contextMenuTarget = wxTreeItemId();
-    m_prev = event.GetOldItem();
     const uint64_t generation = AdvanceSelectionGeneration();
     wxString info = wxEmptyString;
     auto currentItem = event.GetItem();
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(currentItem));
     int itemType = GetTreeItemType(currentItem);
+    if (!m_navigatingHistory && currentItem.IsOk() && itemType != ErrorTypeID && itemType != HiddenRootID){
+        m_navHistory.Record(currentItem);
+    }
     sqlite3* db = GetMyAppInstance()->db;
 
     switch (itemType){
@@ -3725,13 +3730,51 @@ bool MyTreeCtrl::IsTreeItemAlive(const wxTreeItemId& target) const{
     return false;
 }
 
-bool MyTreeCtrl::SelectPrevItem(){
-    if (!IsTreeItemAlive(m_prev)){
-        m_prev.Unset();
+bool MyTreeCtrl::SelectHistoryTarget(const wxTreeItemId& target){
+    if (!target.IsOk()){
         return false;
     }
-    SelectItem(m_prev);
-    return true;
+    struct ScopedNavGuard {
+        bool& flag;
+        bool previous;
+        explicit ScopedNavGuard(bool& f) : flag(f), previous(f) { flag = true; }
+        ~ScopedNavGuard() { flag = previous; }
+    };
+    const uint64_t beforeGen = m_selectionGeneration;
+    ScopedNavGuard guard(m_navigatingHistory);
+    EnsureVisible(target);
+    SelectItem(target);
+    return m_selectionGeneration != beforeGen || GetSelection() == target;
+}
+
+bool MyTreeCtrl::SelectPrevItem(){
+    auto isAlive = [this](const wxTreeItemId& item) {
+        return IsTreeItemAlive(item);
+    };
+    return m_navHistory.NavigateBack(isAlive, [this](const wxTreeItemId& target) {
+        return SelectHistoryTarget(target);
+    });
+}
+
+bool MyTreeCtrl::SelectNextItem(){
+    auto isAlive = [this](const wxTreeItemId& item) {
+        return IsTreeItemAlive(item);
+    };
+    return m_navHistory.NavigateForward(isAlive, [this](const wxTreeItemId& target) {
+        return SelectHistoryTarget(target);
+    });
+}
+
+bool MyTreeCtrl::CanSelectPrevItem(){
+    return m_navHistory.CanGoBack([this](const wxTreeItemId& item) {
+        return IsTreeItemAlive(item);
+    });
+}
+
+bool MyTreeCtrl::CanSelectNextItem(){
+    return m_navHistory.CanGoForward([this](const wxTreeItemId& item) {
+        return IsTreeItemAlive(item);
+    });
 }
 
 std::vector<QuickSwitchEntry> MyTreeCtrl::CollectQuickSwitchEntries(int recentLimit){

@@ -11,6 +11,7 @@
 #include <vector>
 #include "wx/fdrepdlg.h"
 #include "ExportSerializer.h"
+#include "NavigationHistory.h"
 
 struct sqlite3;
 struct CardData;
@@ -122,6 +123,9 @@ public:
     inline int GetTreeItemType(wxTreeItemId item);
     void RestoreNoteContent();//通过重新发送事件来还原笔记内容
     bool SelectPrevItem();
+    bool SelectNextItem();
+    bool CanSelectPrevItem();
+    bool CanSelectNextItem();
     std::vector<QuickSwitchEntry> CollectQuickSwitchEntries(int recentLimit = 50);
     bool SelectNoteById(int pathId);
     std::unordered_set<int> GetNoteTagList(sqlite3* db, int pathID);
@@ -148,7 +152,6 @@ public:
 
     std::unordered_map<int, wxTreeItemId> m_idToItem;
     std::unordered_map<int, wxString> m_TagsList;		//保存tag表，用于右键菜单
-    wxTreeItemId m_prev{ 0 };
     //特殊节点ID，从-1开始的负数（0留空，避免与数据库ID冲突）
     enum SpecialTreeIDs{
         TagItemID = -19,
@@ -179,6 +182,8 @@ private:
     wxTreeItemId m_currentItem;	//当前节点
     wxTreeItemId m_contextMenuTarget;	//卡片右键菜单目标节点（不切换树选中项）
     wxTreeItemId m_draggedItem;	//拖动节点
+    NavigationHistory<wxTreeItemId> m_navHistory;
+    bool m_navigatingHistory = false;
     std::unordered_map<int, MyTreeItemData*> m_idToData;
     int m_IconCache[12][8] = { 0 };
 
@@ -208,6 +213,7 @@ private:
     //事件辅助，非数据库操作
     inline bool IsTreeItemDescendant(wxTreeItemId parent, wxTreeItemId child);
     bool IsTreeItemAlive(const wxTreeItemId& target) const;
+    bool SelectHistoryTarget(const wxTreeItemId& target);
     wxTreeItemId ResolveCardTargetItem(int nodeId);
     wxTreeItemId GetMenuActionTarget() const;
     void ShowItemContextMenu(const wxTreeItemId& clickedItem, const wxPoint& popupPos, bool selectItem = true);
