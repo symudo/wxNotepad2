@@ -2963,7 +2963,7 @@ wxTreeItemId MyTreeCtrl::InsertTreeNodeWithSiblingOrder(
             const char* orderSql = "UPDATE PATHS SET NODE_ORDER = ? WHERE ID = ?;";
             SqliteStmt orderStmt(db, orderSql);
             if (!orderStmt.ok()){
-                _wxLogError(L"SQL 语句准备失败: %s", sqlite3_errmsg(db));
+                _wxLogError(L"SQL 语句准备失败: %s", wxString::FromUTF8(sqlite3_errmsg(db)));
                 return wxTreeItemId();
             }
 

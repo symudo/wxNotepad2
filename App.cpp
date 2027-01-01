@@ -10,6 +10,99 @@
 #include "Fts5CharTokenizer.h"
 #include "SVG_ICON.h"
 #include "wx/imagwebp.h"
+#include <wx/file.h>
+#include <chrono>
+#include <ctime>
+#include <iomanip>
+#include <mutex>
+#include <sstream>
+
+namespace wxNotepadLog {
+    namespace {
+        constexpr wxULongLong_t kMaxErrorLogSizeBytes = 1024ULL * 1024ULL; // 1 MB 轮转上限
+        std::mutex g_errorLogMutex;
+        wxString g_errorLogPath;
+        bool g_errorLogReady = false;
+    }
+
+    void InitErrorLog(const wxString& userDataDir) {
+        std::lock_guard<std::mutex> lock(g_errorLogMutex);
+        if (userDataDir.IsEmpty()) {
+            g_errorLogPath.Clear();
+            g_errorLogReady = false;
+            return;
+        }
+        g_errorLogPath = userDataDir + wxFileName::GetPathSeparator() + L"wxNotePad_error.log";
+        g_errorLogReady = true;
+    }
+
+    void ShutdownErrorLog() {
+        std::lock_guard<std::mutex> lock(g_errorLogMutex);
+        g_errorLogReady = false;
+    }
+
+    wxString GetErrorLogPath() {
+        std::lock_guard<std::mutex> lock(g_errorLogMutex);
+        return g_errorLogPath;
+    }
+
+    void WriteErrorEntry(const wxString& message) {
+        std::lock_guard<std::mutex> lock(g_errorLogMutex);
+        if (!g_errorLogReady || g_errorLogPath.IsEmpty()) {
+            return;
+        }
+
+        // 抑制 wxFile / wxRenameFile 内部日志弹窗，避免底层写日志失败递归触发模态框
+        wxLogNull noLog;
+
+        wxULongLong fileSize = wxFileName::GetSize(g_errorLogPath);
+        if (fileSize != wxInvalidSize && fileSize.GetValue() >= kMaxErrorLogSizeBytes) {
+            wxString backupPath = g_errorLogPath + L".1";
+            if (wxFileName::FileExists(backupPath)) {
+                wxRemoveFile(backupPath);
+            }
+            wxRenameFile(g_errorLogPath, backupPath, true);
+        }
+
+        auto now = std::chrono::system_clock::now();
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
+        std::time_t tt = std::chrono::system_clock::to_time_t(now);
+        std::tm localTm{};
+#ifdef _WIN32
+        localtime_s(&localTm, &tt);
+#else
+        localtime_r(&tt, &localTm);
+#endif
+        std::ostringstream ts;
+        ts << std::put_time(&localTm, "%Y-%m-%d %H:%M:%S")
+           << '.' << std::setfill('0') << std::setw(3) << ms.count();
+
+        wxString sanitized = message;
+        sanitized.Replace(L"\r\n", L" ");
+        sanitized.Replace(L"\n", L" ");
+        sanitized.Replace(L"\r", L" ");
+
+        wxString line = wxString::Format(L"[%s] [ERROR] %s\n", wxString::FromUTF8(ts.str().c_str()), sanitized);
+        wxScopedCharBuffer utf8 = line.ToUTF8();
+        if (utf8.data() && utf8.length() > 0) {
+            wxFile logFile;
+            if (logFile.Open(g_errorLogPath, wxFile::write_append)) {
+                logFile.Write(utf8.data(), utf8.length());
+                logFile.Close();
+            }
+        }
+    }
+}
+
+static void ShowStartupErrorDialog(const wxString& stage, const wxString& targetPath, const wxString& detail) {
+    wxString errDetail = detail.IsEmpty() ? wxString(L"未知错误") : detail;
+    _wxLogError(L"启动失败 [%s] 路径: %s | 错误: %s", stage, targetPath, errDetail);
+    wxString msg = wxString::Format(
+        L"wxNotePad2 启动失败。\n\n失败阶段：%s\n目标路径：%s\n错误详情：%s\n\n请检查目录权限、磁盘空间，或确认数据库文件未被其他程序独占且未损坏。",
+        stage, targetPath, errDetail
+    );
+    wxMessageBox(msg, L"启动失败 - wxNotePad2", wxOK | wxICON_ERROR);
+}
 
 wxIMPLEMENT_APP(MyApp);
 
@@ -92,10 +185,14 @@ bool MyApp::OnInit() {
 
         if (!wxFileName::DirExists(UserDataDir)) {
             if (!wxFileName::Mkdir(UserDataDir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
+                ShowStartupErrorDialog(L"创建用户数据目录", UserDataDir, wxSysErrorMsg());
                 return false;
             }
         }
     }
+
+    // 初始化 Release 轮转错误日志（位于用户数据目录）
+    wxNotepadLog::InitErrorLog(UserDataDir);
 
     if (!m_useExternalDB) {
         DBFilePath = UserDataDir + wxFileName::GetPathSeparator() + L"wxNotePad.db";
@@ -111,34 +208,40 @@ bool MyApp::OnInit() {
 
     int rc = sqlite3_open_v2(dbPathBuffer.data(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL);
     if (rc != SQLITE_OK) {
+        wxString errDetail = db ? wxString::FromUTF8(sqlite3_errmsg(db)) : wxString::FromUTF8(sqlite3_errstr(rc));
         if (db) {
             sqlite3_close(db);
             db = nullptr;
         }
+        ShowStartupErrorDialog(L"打开数据库文件", DBFilePath, wxString::Format(L"%s (错误码 %d)", errDetail, rc));
         return false;
     }
     // 设置 5 秒锁等待超时，避免短暂文件/WAL 锁冲突导致 SQLITE_BUSY 直接退出
     sqlite3_busy_timeout(db, 5000);
     rc = sqlite3_db_config(db, SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, 1, NULL);
     if (rc != SQLITE_OK) {
-        fprintf(stderr, "Failed to enable extension loading: %s\n", sqlite3_errmsg(db));
+        wxString errDetail = wxString::FromUTF8(sqlite3_errmsg(db));
         sqlite3_close(db);
         db = nullptr;
+        ShowStartupErrorDialog(L"启用数据库扩展支持", DBFilePath, wxString::Format(L"%s (错误码 %d)", errDetail, rc));
         return false;
     }
     char* zErrMsg = 0;
     rc = register_char_tokenizer(db, &zErrMsg);
     if (rc != SQLITE_OK) {
-        fprintf(stderr, "Failed to initialize char tokenizer: %s\n", zErrMsg ? zErrMsg : sqlite3_errmsg(db));
+        wxString errDetail = wxString::FromUTF8(zErrMsg ? zErrMsg : sqlite3_errmsg(db));
         sqlite3_free(zErrMsg);
         sqlite3_close(db);
         db = nullptr;
+        ShowStartupErrorDialog(L"注册全文搜索分词器", DBFilePath, wxString::Format(L"%s (错误码 %d)", errDetail, rc));
         return false;
     }
     rc = sqlite3_exec(db, "PRAGMA foreign_keys = ON;", NULL, NULL, NULL);//启用了约束和级联删除功能
     if (rc != SQLITE_OK) {
+        wxString errDetail = wxString::FromUTF8(sqlite3_errmsg(db));
         sqlite3_close(db);
         db = nullptr;
+        ShowStartupErrorDialog(L"启用数据库外键约束", DBFilePath, wxString::Format(L"%s (错误码 %d)", errDetail, rc));
         return false;
     }
     // 启用 WAL 模式与内存性能优化
@@ -163,9 +266,11 @@ bool MyApp::OnInit() {
         ;
     rc = sqlite3_exec(db, sql_batch, 0, 0, &err_msg);
     if (rc != SQLITE_OK) {
+        wxString errDetail = wxString::FromUTF8(err_msg ? err_msg : sqlite3_errmsg(db));
         sqlite3_free(err_msg);
         sqlite3_close(db);
         db = nullptr;
+        ShowStartupErrorDialog(L"初始化数据库表结构", DBFilePath, wxString::Format(L"%s (错误码 %d)", errDetail, rc));
         return false;
     }
     //临时增加字段（在后继版本中合并到sql_batch中）
@@ -296,6 +401,7 @@ int MyApp::OnExit() {
         db = NULL;
     }
     delete m_singleInstanceChecker;
+    wxNotepadLog::ShutdownErrorLog();
 
     return wxApp::OnExit();
 }

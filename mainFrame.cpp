@@ -1811,14 +1811,14 @@ bool MainFrame::SaveNoteContent(int noteID, bool forceRevision) {
 
         success = stmt.step() == SQLITE_DONE;
         if (!success) {
-            _wxLogError(L"无法更新笔记内容: %s", sqlite3_errmsg(db));
+            _wxLogError(L"无法更新笔记内容: %s", wxString::FromUTF8(sqlite3_errmsg(db)));
         }
 
         if (success) {
             int sourcePathId = NoteLinkDb::LookupPathIdForNoteId(db, noteID);
             if (sourcePathId > 0) {
                 if (!NoteLinkDb::SyncOutgoingLinksInTxn(db, sourcePathId, newContentUtf8)) {
-                    _wxLogError(L"无法同步笔记链接关系: %s", sqlite3_errmsg(db));
+                    _wxLogError(L"无法同步笔记链接关系: %s", wxString::FromUTF8(sqlite3_errmsg(db)));
                     success = false;
                 }
             }
@@ -1836,7 +1836,7 @@ bool MainFrame::SaveNoteContent(int noteID, bool forceRevision) {
 
         success = stmt.step() == SQLITE_DONE;
         if (!success) {
-            _wxLogError(L"无法更新样式内容: %s", sqlite3_errmsg(db));
+            _wxLogError(L"无法更新样式内容: %s", wxString::FromUTF8(sqlite3_errmsg(db)));
         }
     }
 
