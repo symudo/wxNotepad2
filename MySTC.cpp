@@ -10,9 +10,11 @@
 #include "AppConfigHelper.h"
 #include "CustomLinkHelper.h"
 #include "HelperCore.h"
+#include "StyleCodec.h"
 #include "ThemeColours.h"
 #include "WxStringHelper.h"
 #include "SVG_ICON.h"
+#include <uxtheme.h>
 #include <wx/dcbuffer.h>
 #include <wx/display.h>
 #include <algorithm>
