@@ -298,7 +298,7 @@ public:
         static constexpr const char* kSelectFullNoteSql =
             "SELECT CONTENT, STYLEDATA, URL, CREATE_TIME, MODIFY_TIME FROM NOTES WHERE ID = ?;";
         const char* noteSql = (mode == QueryMode::FullNote) ? kSelectFullNoteSql : kSelectContentSql;
-        const int prepareRc = sqlite3_prepare_v2(m_db, noteSql, -1, &m_stmt, nullptr);
+        const int prepareRc = sqlite3_prepare_v3(m_db, noteSql, -1, SQLITE_PREPARE_PERSISTENT, &m_stmt, nullptr);
         if (prepareRc != SQLITE_OK) {
             if (outError) {
                 *outError = sqlite3_errmsg(m_db);
@@ -313,8 +313,8 @@ public:
                 "FROM PATHS_TAGS PT "
                 "JOIN TAGS T ON PT.TAG_ID = T.ID "
                 "WHERE PT.PATH_ID = ? "
-                "ORDER BY T.ID;";
-            const int tagsRc = sqlite3_prepare_v2(m_db, kSelectTagsSql, -1, &m_tagsStmt, nullptr);
+                "ORDER BY PT.TAG_ID;";
+            const int tagsRc = sqlite3_prepare_v3(m_db, kSelectTagsSql, -1, SQLITE_PREPARE_PERSISTENT, &m_tagsStmt, nullptr);
             if (tagsRc != SQLITE_OK) {
                 if (outError) {
                     *outError = sqlite3_errmsg(m_db);

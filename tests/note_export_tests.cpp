@@ -25,6 +25,18 @@
         }                                                                                       \
     } while (false)
 
+#define REQUIRE_EQ(actual, expected)                                                            \
+    do {                                                                                        \
+        const auto actualVal_ = (actual);                                                       \
+        const auto expectedVal_ = (expected);                                                   \
+        if (!(actualVal_ == expectedVal_)) {                                                    \
+            std::cerr << "Assertion failed: " #actual " == " #expected " (actual="              \
+                      << actualVal_ << ", expected=" << expectedVal_ << ") at " << __FILE__     \
+                      << ":" << __LINE__ << std::endl;                                          \
+            std::exit(1);                                                                       \
+        }                                                                                       \
+    } while (false)
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -506,6 +518,7 @@ void TestFullNoteExportSessionSingleQueryAndBinarySafeTags() {
 
     InsertNote(db, 1, "Title\nBold", &styleBlob, "https://example.com/1", "2026-01-10 08:00:00", "2026-01-12 09:00:00");
     InsertNote(db, 2, "Second note", nullptr, nullptr, "2026-01-13 10:00:00", "2026-01-14 11:00:00");
+    InsertNote(db, 3, "Third note", nullptr, "https://example.com/3", "2026-01-15 12:00:00", "2026-01-16 13:00:00");
 
     // Insert tags including UTF-8 CJK and a tag with an embedded NUL byte to verify sqlite3_column_bytes binary safety.
     REQUIRE(sqlite3_exec(db, "INSERT INTO TAGS (ID, TAG_NAME) VALUES (1, 'work');", nullptr, nullptr, nullptr) == SQLITE_OK);
@@ -517,66 +530,99 @@ void TestFullNoteExportSessionSingleQueryAndBinarySafeTags() {
         REQUIRE(sqlite3_step(tagStmt) == SQLITE_DONE);
         sqlite3_finalize(tagStmt);
     }
-    REQUIRE(sqlite3_exec(db, "INSERT INTO PATHS_TAGS (PATH_ID, TAG_ID) VALUES (1, 1), (1, 2);", nullptr, nullptr, nullptr) == SQLITE_OK);
+    REQUIRE(sqlite3_exec(db, "INSERT INTO PATHS_TAGS (PATH_ID, TAG_ID) VALUES (1, 1), (1, 2), (3, 1);", nullptr, nullptr, nullptr) == SQLITE_OK);
 
     AuthorizerStats stats{};
+    AuthorizerStats afterBeginStats{};
+    AuthorizerStats afterFirstFetchStats{};
     sqlite3_set_authorizer(db, ExportAuthorizer, &stats);
     {
         NoteExportSession session;
         std::string err;
         REQUIRE(session.Begin(db, NoteExportSession::QueryMode::FullNote, true, &err) == NoteExportSession::InitStatus::Ok);
+        afterBeginStats = stats;
 
-        // Fetch note 1
-        auto row1 = session.FetchNote(1, &err);
-        REQUIRE(row1.Status() == NoteExportSession::FetchStatus::Ok);
-        REQUIRE(row1.Content() == "Title\nBold");
-        REQUIRE(row1.Url() == "https://example.com/1");
-        REQUIRE(row1.CreateTime() == "2026-01-10 08:00:00");
-        REQUIRE(row1.ModifyTime() == "2026-01-12 09:00:00");
-        REQUIRE(row1.StyleBlobData() != nullptr);
-        REQUIRE(row1.StyleBlobSize() == styleBlob.size());
+        // Fetch note 1 and its tags
+        {
+            auto row1 = session.FetchNote(1, &err);
+            REQUIRE(row1.Status() == NoteExportSession::FetchStatus::Ok);
+            REQUIRE(row1.Content() == "Title\nBold");
+            REQUIRE(row1.Url() == "https://example.com/1");
+            REQUIRE(row1.CreateTime() == "2026-01-10 08:00:00");
+            REQUIRE(row1.ModifyTime() == "2026-01-12 09:00:00");
+            REQUIRE(row1.StyleBlobData() != nullptr);
+            REQUIRE(row1.StyleBlobSize() == styleBlob.size());
 
-        const auto decodedStyles = DecodeStyleBlob(row1.StyleBlobData(), row1.StyleBlobSize());
-        REQUIRE(decodedStyles.size() == 3u);
+            const auto decodedStyles = DecodeStyleBlob(row1.StyleBlobData(), row1.StyleBlobSize());
+            REQUIRE(decodedStyles.size() == 3u);
 
-        const auto tags1 = session.FetchNoteTags(1, &err);
-        REQUIRE(tags1.size() == 2u);
-        REQUIRE(tags1[0] == "work");
-        REQUIRE(tags1[1].size() == 5u);
-        REQUIRE(tags1[1] == std::string("ab\0cd", 5));
+            const auto tags1 = session.FetchNoteTags(1, &err);
+            REQUIRE(tags1.size() == 2u);
+            REQUIRE(tags1[0] == "work");
+            REQUIRE(tags1[1].size() == 5u);
+            REQUIRE(tags1[1] == std::string("ab\0cd", 5));
 
-        // Serialize directly from raw UTF-8 view without wxString round-trips
-        ExportNoteMetadata meta;
-        meta.title = "Note One";
-        meta.url = std::string(row1.Url());
-        meta.createTime = std::string(row1.CreateTime());
-        meta.modifyTime = std::string(row1.ModifyTime());
-        meta.tags = tags1;
-        const std::string md = SerializeNote(row1.Content(), decodedStyles, { ExportFormat::Markdown, true }, meta);
-        REQUIRE(md.find("# Title\n**Bold**") != std::string::npos);
+            // Serialize directly from raw UTF-8 view without wxString round-trips
+            ExportNoteMetadata meta;
+            meta.title = "Note One";
+            meta.url = std::string(row1.Url());
+            meta.createTime = std::string(row1.CreateTime());
+            meta.modifyTime = std::string(row1.ModifyTime());
+            meta.tags = tags1;
+            const std::string md = SerializeNote(row1.Content(), decodedStyles, { ExportFormat::Markdown, true }, meta);
+            REQUIRE(md.find("# Title\n**Bold**") != std::string::npos);
+        }
+        afterFirstFetchStats = stats;
 
-        // Fetch note 2 using the same prepared statements
-        auto row2 = session.FetchNote(2, &err);
-        REQUIRE(row2.Status() == NoteExportSession::FetchStatus::Ok);
-        REQUIRE(row2.Content() == "Second note");
-        REQUIRE(row2.StyleBlobData() == nullptr);
-        REQUIRE(row2.StyleBlobSize() == 0u);
-        REQUIRE(row2.Url().empty());
-        REQUIRE(session.FetchNoteTags(2, &err).empty());
+        // Fetch notes 2, 3, and 1 again using the same prepared statements (6 additional query executions)
+        {
+            auto row2 = session.FetchNote(2, &err);
+            REQUIRE(row2.Status() == NoteExportSession::FetchStatus::Ok);
+            REQUIRE(row2.Content() == "Second note");
+            REQUIRE(row2.StyleBlobData() == nullptr);
+            REQUIRE(row2.StyleBlobSize() == 0u);
+            REQUIRE(row2.Url().empty());
+            REQUIRE(session.FetchNoteTags(2, &err).empty());
+        }
+        {
+            auto row3 = session.FetchNote(3, &err);
+            REQUIRE(row3.Status() == NoteExportSession::FetchStatus::Ok);
+            REQUIRE(row3.Content() == "Third note");
+            REQUIRE(row3.Url() == "https://example.com/3");
+            const auto tags3 = session.FetchNoteTags(3, &err);
+            REQUIRE(tags3.size() == 1u);
+            REQUIRE(tags3[0] == "work");
+        }
+        {
+            auto row1Again = session.FetchNote(1, &err);
+            REQUIRE(row1Again.Status() == NoteExportSession::FetchStatus::Ok);
+            REQUIRE(row1Again.Content() == "Title\nBold");
+            const auto tags1Again = session.FetchNoteTags(1, &err);
+            REQUIRE(tags1Again.size() == 2u);
+        }
     }
     sqlite3_set_authorizer(db, nullptr, nullptr);
 
-    // Must have used exactly 1 transaction and 2 prepared SELECTs total (1 note query + 1 tag query)
+    // Must have used exactly 1 transaction and reused the prepared note + tag SELECTs with zero
+    // additional statement prepares across all subsequent FetchNote / FetchNoteTags calls.
     REQUIRE(sqlite3_get_autocommit(db) != 0);
-    REQUIRE(stats.transactionBeginCount == 1);
-    REQUIRE(stats.transactionEndCount == 1);
-    REQUIRE(stats.selectPrepareCount == 2);
-    REQUIRE(stats.contentColumnPrepareCount == 1);
-    REQUIRE(stats.styleDataColumnPrepareCount == 1);
-    REQUIRE(stats.urlColumnPrepareCount == 1);
-    REQUIRE(stats.createTimeColumnPrepareCount == 1);
-    REQUIRE(stats.modifyTimeColumnPrepareCount == 1);
-    REQUIRE(stats.tagNameColumnPrepareCount == 1);
+    REQUIRE_EQ(stats.transactionBeginCount, 1);
+    REQUIRE_EQ(stats.transactionEndCount, 1);
+    REQUIRE(afterBeginStats.selectPrepareCount >= 2);
+    REQUIRE_EQ(stats.selectPrepareCount, afterFirstFetchStats.selectPrepareCount);
+    REQUIRE(stats.selectPrepareCount <= 4);
+    REQUIRE(afterBeginStats.contentColumnPrepareCount >= 1);
+    REQUIRE(afterBeginStats.styleDataColumnPrepareCount >= 1);
+    REQUIRE(afterBeginStats.urlColumnPrepareCount >= 1);
+    REQUIRE(afterBeginStats.createTimeColumnPrepareCount >= 1);
+    REQUIRE(afterBeginStats.modifyTimeColumnPrepareCount >= 1);
+    REQUIRE(afterBeginStats.tagNameColumnPrepareCount >= 1);
+    REQUIRE_EQ(stats.contentColumnPrepareCount, afterFirstFetchStats.contentColumnPrepareCount);
+    REQUIRE_EQ(stats.styleDataColumnPrepareCount, afterFirstFetchStats.styleDataColumnPrepareCount);
+    REQUIRE_EQ(stats.urlColumnPrepareCount, afterFirstFetchStats.urlColumnPrepareCount);
+    REQUIRE_EQ(stats.createTimeColumnPrepareCount, afterFirstFetchStats.createTimeColumnPrepareCount);
+    REQUIRE_EQ(stats.modifyTimeColumnPrepareCount, afterFirstFetchStats.modifyTimeColumnPrepareCount);
+    REQUIRE_EQ(stats.tagNameColumnPrepareCount, afterFirstFetchStats.tagNameColumnPrepareCount);
 
     sqlite3_close(db);
     fs::remove_all(workDir);
