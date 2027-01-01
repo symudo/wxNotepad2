@@ -10,8 +10,10 @@
 #include "TreeSaveGate.h"
 #include "SVG_ICON.h"
 #include "SqliteTransactionGuard.h"
+#include <algorithm>
 #include <commctrl.h>
 #include <memory>
+#include <string>
 #include <wx/weakref.h>
 
 MyTreeCtrl::MyTreeCtrl(wxWindow* parent, MainFrame* mainFrame, wxWindowID id, const wxPoint& pos, const wxSize& size, long style)
@@ -1767,115 +1769,13 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
     }
     case SearchRootID:
     {
-        info = MakePath(currentItem) + GetItemText(currentItem);
-
-        m_mainFrame->switchToCardViewPanel();
-        auto cardList = std::make_shared<std::vector<CardData>>();
-        auto searchRootData = static_cast<MyTreeItemData*>(GetItemData(m_idToItem[SearchRootID]));
-        auto findText = searchRootData->GetName();
-        std::unordered_set<int> matchedPathIds;
-
-        auto formatUtcToLocal = [](const char* timeText) -> wxString {
-            if (!timeText) return wxEmptyString;
-            wxDateTime dt;
-            if (dt.ParseDateTime(wxString::FromUTF8(timeText))) {
-                dt.MakeFromTimezone(wxDateTime::UTC);
-                return dt.Format("%Y-%m-%d %H:%M:%S");
-            }
-            return wxEmptyString;
-        };
-
-        // 1. FTS5 正文全文搜索（经安全转义，避免特殊字符触发语法报错）
-        wxString ftsQuery = BuildFts5Query(findText);
-        if (!ftsQuery.IsEmpty()) {
-            const char* sql =
-                "SELECT p.ID, snippet(NOTES_FTS, 0, '', '', '...', 10) AS preview, n.MODIFY_TIME "
-                "FROM NOTES_FTS "
-                "JOIN NOTES n ON NOTES_FTS.rowid = n.ID "
-                "JOIN PATHS p ON n.PATH_ID = p.ID "
-                "WHERE p.TRASHED = 0 AND NOTES_FTS MATCH ? "
-                "ORDER BY p.ID;";
-            sqlite3_stmt* stmt = nullptr;
-            int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-            if (rc == SQLITE_OK) {
-                rc = sqlite3_bind_text(stmt, 1, ftsQuery.utf8_str(), -1, SQLITE_TRANSIENT);
-                if (rc == SQLITE_OK) {
-                    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
-                        int pathID = sqlite3_column_int(stmt, 0);
-                        if (m_idToItem.count(pathID) == 0) continue;
-                        matchedPathIds.insert(pathID);
-                        const unsigned char* preview = sqlite3_column_text(stmt, 1);
-                        wxString context = preview ? wxString::FromUTF8(reinterpret_cast<const char*>(preview)) : wxString();
-
-                        auto name = m_idToData[pathID]->GetName();
-                        auto notePath = MakePath(m_idToItem[pathID]);
-                        auto noteID = m_idToData[pathID]->GetNoteID();
-                        wxString noteTimestamp = formatUtcToLocal(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2)));
-                        CardData cardData{ 1, name, notePath, L"修改时间：" + noteTimestamp, context, pathID, m_idToItem[pathID], noteID };
-                        cardList->push_back(std::move(cardData));
-                    }
-                    if (rc != SQLITE_DONE) {
-                        _wxLogError("FTS search step failed: %s", sqlite3_errmsg(db));
-                    }
-                } else {
-                    _wxLogError("FTS search bind failed: %s", sqlite3_errmsg(db));
-                }
-                sqlite3_finalize(stmt);
-            } else {
-                _wxLogError("FTS search prepare failed: %s", sqlite3_errmsg(db));
+        auto searchRootIt = m_idToItem.find(SearchRootID);
+        if (searchRootIt != m_idToItem.end() && searchRootIt->second.IsOk()) {
+            auto searchRootData = static_cast<MyTreeItemData*>(GetItemData(searchRootIt->second));
+            if (searchRootData) {
+                RunGlobalSearch(searchRootData->GetName());
             }
         }
-
-        // 2. 补充按笔记标题检索（去重合并，支持仅通过标题查找笔记）
-        wxString trimmedFind = findText;
-        trimmedFind.Trim(true).Trim(false);
-        if (!trimmedFind.IsEmpty()) {
-            wxString escapedLike = trimmedFind;
-            escapedLike.Replace("\\", "\\\\");
-            escapedLike.Replace("%", "\\%");
-            escapedLike.Replace("_", "\\_");
-            wxString likePattern = "%" + escapedLike + "%";
-
-            const char* sqlTitle =
-                "SELECT p.ID, substr(n.CONTENT, 1, " MAX_PREVIEW_FETCH_LEN_STR "), n.MODIFY_TIME "
-                "FROM PATHS p "
-                "JOIN NOTES n ON n.PATH_ID = p.ID "
-                "WHERE p.NOTE_ID != -1 AND p.TRASHED = 0 AND p.NAME LIKE ? ESCAPE '\\' "
-                "ORDER BY p.ID;";
-            sqlite3_stmt* stmtTitle = nullptr;
-            if (sqlite3_prepare_v2(db, sqlTitle, -1, &stmtTitle, nullptr) == SQLITE_OK) {
-                if (sqlite3_bind_text(stmtTitle, 1, likePattern.utf8_str(), -1, SQLITE_TRANSIENT) == SQLITE_OK) {
-                    while (sqlite3_step(stmtTitle) == SQLITE_ROW) {
-                        int pathID = sqlite3_column_int(stmtTitle, 0);
-                        if (matchedPathIds.count(pathID) > 0 || m_idToItem.count(pathID) == 0) continue;
-                        matchedPathIds.insert(pathID);
-
-                        const unsigned char* contentCol = sqlite3_column_text(stmtTitle, 1);
-                        wxString contentStr = contentCol ? wxString::FromUTF8(reinterpret_cast<const char*>(contentCol)) : wxString();
-                        wxString preview = CutStringForPreview(contentStr);
-                        if (preview.IsEmpty()) {
-                            preview = L"（标题匹配）";
-                        }
-
-                        auto name = m_idToData[pathID]->GetName();
-                        auto notePath = MakePath(m_idToItem[pathID]);
-                        auto noteID = m_idToData[pathID]->GetNoteID();
-                        wxString noteTimestamp = formatUtcToLocal(reinterpret_cast<const char*>(sqlite3_column_text(stmtTitle, 2)));
-                        CardData cardData{ 1, name, notePath, L"修改时间：" + noteTimestamp, preview, pathID, m_idToItem[pathID], noteID };
-                        cardList->push_back(std::move(cardData));
-                    }
-                }
-                sqlite3_finalize(stmtTitle);
-            }
-        }
-
-        int resultCount = static_cast<int>(cardList->size());
-        ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList));
-        wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
-
-        info += wxString::Format(L"\t\t找到%d条结果", resultCount);
-
-        m_mainFrame->SetStatusText(info, 0);
         break;
     }
     }
@@ -2012,6 +1912,202 @@ int MyTreeCtrl::SwitchToWebCollectionNote(){
     return noteID;
 }
 
+void MyTreeCtrl::RunGlobalSearch(const wxString& findText){
+    if (!m_mainFrame) {
+        return;
+    }
+    auto searchRootIt = m_idToItem.find(SearchRootID);
+    if (searchRootIt == m_idToItem.end() || !searchRootIt->second.IsOk()) {
+        return;
+    }
+    const wxTreeItemId searchRootItem = searchRootIt->second;
+    auto* app = GetMyAppInstance();
+    sqlite3* db = app ? app->db : nullptr;
+
+    wxString info = MakePath(searchRootItem) + GetItemText(searchRootItem);
+    const uint64_t generation = AdvanceSelectionGeneration();
+
+    m_mainFrame->switchToCardViewPanel();
+    auto cardList = std::make_shared<std::vector<CardData>>();
+    std::unordered_set<int> matchedPathIds;
+
+    auto formatUtcToLocal = [](const char* timeText) -> wxString {
+        if (!timeText) return wxEmptyString;
+        wxDateTime dt;
+        if (dt.ParseDateTime(wxString::FromUTF8(timeText))) {
+            dt.MakeFromTimezone(wxDateTime::UTC);
+            return dt.Format("%Y-%m-%d %H:%M:%S");
+        }
+        return wxEmptyString;
+    };
+
+    // 1. FTS5 正文全文搜索（经安全转义，避免特殊字符触发语法报错）
+    wxString ftsQuery = BuildFts5Query(findText);
+    if (!ftsQuery.IsEmpty() && db) {
+        const char* sql =
+            "SELECT p.ID, snippet(NOTES_FTS, 0, '', '', '...', 10) AS preview, n.MODIFY_TIME "
+            "FROM NOTES_FTS "
+            "JOIN NOTES n ON NOTES_FTS.rowid = n.ID "
+            "JOIN PATHS p ON n.PATH_ID = p.ID "
+            "WHERE p.TRASHED = 0 AND NOTES_FTS MATCH ? "
+            "ORDER BY p.ID;";
+        sqlite3_stmt* stmt = nullptr;
+        int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
+        if (rc == SQLITE_OK) {
+            rc = sqlite3_bind_text(stmt, 1, ftsQuery.utf8_str(), -1, SQLITE_TRANSIENT);
+            if (rc == SQLITE_OK) {
+                while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+                    int pathID = sqlite3_column_int(stmt, 0);
+                    if (m_idToItem.count(pathID) == 0) continue;
+                    matchedPathIds.insert(pathID);
+                    const unsigned char* preview = sqlite3_column_text(stmt, 1);
+                    wxString context = preview ? wxString::FromUTF8(reinterpret_cast<const char*>(preview)) : wxString();
+
+                    auto name = m_idToData[pathID]->GetName();
+                    auto notePath = MakePath(m_idToItem[pathID]);
+                    auto noteID = m_idToData[pathID]->GetNoteID();
+                    wxString noteTimestamp = formatUtcToLocal(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2)));
+                    CardData cardData{ 1, name, notePath, L"修改时间：" + noteTimestamp, context, pathID, m_idToItem[pathID], noteID };
+                    cardList->push_back(std::move(cardData));
+                }
+                if (rc != SQLITE_DONE) {
+                    _wxLogError("FTS search step failed: %s", sqlite3_errmsg(db));
+                }
+            } else {
+                _wxLogError("FTS search bind failed: %s", sqlite3_errmsg(db));
+            }
+            sqlite3_finalize(stmt);
+        } else {
+            _wxLogError("FTS search prepare failed: %s", sqlite3_errmsg(db));
+        }
+    }
+
+    // 2. 补充按笔记标题内存检索（去重合并，按主键批量抓取预览，避免全表扫描 PATHS.NAME）
+    wxString trimmedFind = findText;
+    trimmedFind.Trim(true).Trim(false);
+    if (!trimmedFind.IsEmpty()) {
+        const wxString lowerFind = trimmedFind.Lower();
+        struct TitleMatchCandidate {
+            int pathId;
+            int noteId;
+            MyTreeItemData* data;
+            wxTreeItemId item;
+        };
+        std::vector<TitleMatchCandidate> titleMatches;
+        for (const auto& [pathId, data] : m_idToData) {
+            if (pathId <= 0 || data == nullptr) {
+                continue;
+            }
+            if (data->IsFolder() || data->IsTrashed() || data->GetNoteID() <= 0) {
+                continue;
+            }
+            if (matchedPathIds.count(pathId) > 0) {
+                continue;
+            }
+            auto itemIt = m_idToItem.find(pathId);
+            if (itemIt == m_idToItem.end() || !itemIt->second.IsOk()) {
+                continue;
+            }
+            if (data->GetName().Lower().Find(lowerFind) == wxNOT_FOUND) {
+                continue;
+            }
+            titleMatches.push_back(TitleMatchCandidate{ pathId, data->GetNoteID(), data, itemIt->second });
+        }
+
+        if (!titleMatches.empty() && db) {
+            std::sort(titleMatches.begin(), titleMatches.end(),
+                [](const TitleMatchCandidate& a, const TitleMatchCandidate& b) {
+                    return a.pathId < b.pathId;
+                });
+
+            struct TitlePreviewRow {
+                wxString preview;
+                wxString timestamp;
+            };
+            constexpr size_t kTitlePreviewBatchSize = 500;
+            for (size_t batchStart = 0; batchStart < titleMatches.size(); batchStart += kTitlePreviewBatchSize) {
+                const size_t batchEnd = std::min(batchStart + kTitlePreviewBatchSize, titleMatches.size());
+                std::string sqlTitle =
+                    "SELECT n.PATH_ID, substr(n.CONTENT, 1, " MAX_PREVIEW_FETCH_LEN_STR "), n.MODIFY_TIME "
+                    "FROM NOTES n WHERE n.ID IN (";
+                for (size_t i = batchStart; i < batchEnd; ++i) {
+                    if (i > batchStart) {
+                        sqlTitle += ',';
+                    }
+                    sqlTitle += '?';
+                }
+                sqlTitle += ");";
+
+                sqlite3_stmt* stmtTitle = nullptr;
+                int rc = sqlite3_prepare_v2(db, sqlTitle.c_str(), -1, &stmtTitle, nullptr);
+                if (rc != SQLITE_OK) {
+                    _wxLogError("Title preview search prepare failed: %s", sqlite3_errmsg(db));
+                    continue;
+                }
+
+                bool bindOk = true;
+                for (size_t i = batchStart; i < batchEnd; ++i) {
+                    if (sqlite3_bind_int(stmtTitle, static_cast<int>(i - batchStart + 1), titleMatches[i].noteId) != SQLITE_OK) {
+                        _wxLogError("Title preview search bind failed: %s", sqlite3_errmsg(db));
+                        bindOk = false;
+                        break;
+                    }
+                }
+
+                std::unordered_map<int, TitlePreviewRow> batchPreviews;
+                if (bindOk) {
+                    batchPreviews.reserve(batchEnd - batchStart);
+                    while ((rc = sqlite3_step(stmtTitle)) == SQLITE_ROW) {
+                        int pathID = sqlite3_column_int(stmtTitle, 0);
+                        const unsigned char* contentCol = sqlite3_column_text(stmtTitle, 1);
+                        wxString contentStr = contentCol ? wxString::FromUTF8(reinterpret_cast<const char*>(contentCol)) : wxString();
+                        wxString preview = CutStringForPreview(contentStr);
+                        if (preview.IsEmpty()) {
+                            preview = L"（标题匹配）";
+                        }
+                        wxString noteTimestamp = formatUtcToLocal(reinterpret_cast<const char*>(sqlite3_column_text(stmtTitle, 2)));
+                        batchPreviews.emplace(pathID, TitlePreviewRow{ std::move(preview), std::move(noteTimestamp) });
+                    }
+                    if (rc != SQLITE_DONE) {
+                        _wxLogError("Title preview search step failed: %s", sqlite3_errmsg(db));
+                    }
+                }
+                sqlite3_finalize(stmtTitle);
+
+                for (size_t i = batchStart; i < batchEnd; ++i) {
+                    const auto& candidate = titleMatches[i];
+                    auto previewIt = batchPreviews.find(candidate.pathId);
+                    if (previewIt == batchPreviews.end()) {
+                        continue;
+                    }
+                    matchedPathIds.insert(candidate.pathId);
+                    auto name = candidate.data->GetName();
+                    auto notePath = MakePath(candidate.item);
+                    CardData cardData{
+                        1,
+                        name,
+                        notePath,
+                        L"修改时间：" + previewIt->second.timestamp,
+                        std::move(previewIt->second.preview),
+                        candidate.pathId,
+                        candidate.item,
+                        candidate.noteId
+                    };
+                    cardList->push_back(std::move(cardData));
+                }
+            }
+        }
+    }
+
+    int resultCount = static_cast<int>(cardList->size());
+    ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList));
+    wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
+
+    info += wxString::Format(L"\t\t找到%d条结果", resultCount);
+
+    m_mainFrame->SetStatusText(info, 0);
+}
+
 void MyTreeCtrl::ExecuteGlobalSearch(const wxString& findText){
     if (findText.IsEmpty()) {
         return;
@@ -2023,8 +2119,7 @@ void MyTreeCtrl::ExecuteGlobalSearch(const wxString& findText){
         auto& SearchRootData = m_idToData[SearchRootID];
         SearchRootData->SetName(findText);
         if (GetSelection() == SearchRootItem){
-            SelectItem(m_idToItem[FolderRootID]);
-            SelectItem(SearchRootItem);
+            RunGlobalSearch(findText);
         } else{
             SelectItem(SearchRootItem);
         }

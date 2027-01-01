@@ -240,6 +240,7 @@ private:
     bool UpdateNodeOrderForParent(sqlite3* db, wxTreeItemId parentItem);
     bool LoadFolderCardList(sqlite3* db, const wxTreeItemId& folderItem, std::vector<CardData>& cardList);
     void PostEventToCardViewPanel(const wxTreeItemId& currentItem);
+    void RunGlobalSearch(const wxString& findText);
     void AppendNoteTagAndCopyMenuItems(wxMenu& menu, const wxTreeItemId& clickedItem, int itemID);
     int GetIconIndex(int stateicon, bool refreshImages = true);
     wxTreeItemId TreeSwapSiblings(wxTreeItemId& currentItem, int direction);
