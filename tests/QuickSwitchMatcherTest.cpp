@@ -219,6 +219,69 @@ void TestPreparedIndexParityAcrossQueries() {
     assert(QuickSwitchMatcher::FilterQuickSwitchCandidates(emptyPrepared, "abc").empty());
 }
 
+void TestPreparedIndexReplacementAndProgressivePrefixQueries() {
+    // Simulate WikiLinkPopup lifecycle: SetEntries builds PreparedIndex once,
+    // followed by sequential progressive prefix keystrokes, then re-opening with
+    // replaced entries (including a smaller list and an empty list).
+    std::vector<QuickSwitchCandidate> initialEntries = {
+        { 1, "API Design", "Docs/Backend", 1 },
+        { 2, "API Reference", "Docs/Backend", 0 },
+        { 3, "Application Guide", "Docs/Frontend", -1 },
+        { 4, "工作计划", "文件夹/2026", 2 },
+        { 5, "工作总结", "文件夹/2026", -1 },
+    };
+
+    QuickSwitchMatcher::PreparedIndex prepared =
+        QuickSwitchMatcher::PrepareQuickSwitchCandidates(initialEntries);
+
+    const std::vector<std::string> initialPrefixes = {
+        "", "a", "ap", "api", "api ", "api r", "api ref",
+        "工", "工作", "工作计", "工作计划", "zzzz",
+    };
+    for (const auto& q : initialPrefixes) {
+        auto expected = QuickSwitchMatcher::FilterQuickSwitchCandidates(initialEntries, q);
+        auto actual = QuickSwitchMatcher::FilterQuickSwitchCandidates(prepared, q);
+        AssertMatchesEqual(expected, actual);
+        for (const auto& m : actual) {
+            assert(m.index < initialEntries.size());
+        }
+    }
+
+    // Replace entries with a smaller, modified set (simulating popup close/re-open)
+    std::vector<QuickSwitchCandidate> replacedEntries = {
+        { 10, "Release Notes", "Docs/Releases", 0 },
+        { 11, "API Changelog", "Docs/Releases", -1 },
+        { 12, "架构设计", "文件夹/研发", 1 },
+    };
+    prepared = QuickSwitchMatcher::PrepareQuickSwitchCandidates(replacedEntries);
+
+    const std::vector<std::string> replacedPrefixes = {
+        "", "a", "ap", "api", "api c", "rel", "架", "架构", "工作计划",
+    };
+    for (const auto& q : replacedPrefixes) {
+        auto expected = QuickSwitchMatcher::FilterQuickSwitchCandidates(replacedEntries, q);
+        auto actual = QuickSwitchMatcher::FilterQuickSwitchCandidates(prepared, q);
+        AssertMatchesEqual(expected, actual);
+        for (const auto& m : actual) {
+            assert(m.index < replacedEntries.size());
+        }
+    }
+    // Stale entry from initialEntries ("API Reference") must not match after replacement
+    assert(QuickSwitchMatcher::FilterQuickSwitchCandidates(prepared, "API Reference").empty());
+    // Replaced entry ("API Changelog") must match cleanly
+    auto apiMatches = QuickSwitchMatcher::FilterQuickSwitchCandidates(prepared, "api");
+    assert(apiMatches.size() == 1);
+    assert(replacedEntries[apiMatches[0].index].pathId == 11);
+
+    // Replace entries with an empty set
+    std::vector<QuickSwitchCandidate> emptyEntries;
+    prepared = QuickSwitchMatcher::PrepareQuickSwitchCandidates(emptyEntries);
+    assert(prepared.candidates.empty());
+    assert(prepared.emptyQueryMatches.empty());
+    assert(QuickSwitchMatcher::FilterQuickSwitchCandidates(prepared, "").empty());
+    assert(QuickSwitchMatcher::FilterQuickSwitchCandidates(prepared, "api").empty());
+}
+
 } // namespace
 
 int main() {
@@ -229,6 +292,7 @@ int main() {
     TestZeroMatchesAndEmptyInput();
     TestRecentTieBreakerOnEqualScores();
     TestPreparedIndexParityAcrossQueries();
+    TestPreparedIndexReplacementAndProgressivePrefixQueries();
     std::cout << "All QuickSwitchMatcher tests passed!\n";
     return 0;
 }

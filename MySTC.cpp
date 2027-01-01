@@ -51,20 +51,21 @@ public:
 
     void SetEntries(std::vector<QuickSwitchEntry> entries) {
         m_entries = std::move(entries);
-        m_candidates.clear();
-        m_candidates.reserve(m_entries.size());
+        std::vector<QuickSwitchCandidate> candidates;
+        candidates.reserve(m_entries.size());
         for (const auto& entry : m_entries) {
             QuickSwitchCandidate cand;
             cand.pathId = entry.pathId;
             cand.title = WxStringToUtf8StdString(entry.title);
             cand.breadcrumb = WxStringToUtf8StdString(entry.breadcrumb);
             cand.recentRank = entry.recentRank;
-            m_candidates.push_back(std::move(cand));
+            candidates.push_back(std::move(cand));
         }
+        m_preparedIndex = QuickSwitchMatcher::PrepareQuickSwitchCandidates(candidates);
     }
 
     bool UpdateFilter(const std::string& queryUtf8) {
-        auto matches = QuickSwitchMatcher::FilterQuickSwitchCandidates(m_candidates, queryUtf8);
+        auto matches = QuickSwitchMatcher::FilterQuickSwitchCandidates(m_preparedIndex, queryUtf8);
         m_filteredIndices.clear();
         m_filteredIndices.reserve(matches.size());
         for (const auto& m : matches) {
@@ -238,7 +239,7 @@ private:
     wxPanel* m_panel = nullptr;
     std::function<void(const wxString&)> m_onAccept;
     std::vector<QuickSwitchEntry> m_entries;
-    std::vector<QuickSwitchCandidate> m_candidates;
+    QuickSwitchMatcher::PreparedIndex m_preparedIndex;
     std::vector<size_t> m_filteredIndices;
     wxFont m_titleFont;
     wxFont m_pathFont;
