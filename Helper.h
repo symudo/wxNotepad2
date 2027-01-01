@@ -29,6 +29,7 @@
 #include "CustomLinkHelper.h"
 #include "Fts5CharTokenizer.h"
 #include "HelperCore.h"
+#include "NoteLinkHelper.h"
 #include "NoteExportHelper.h"
 #include "SearchAndVersionHelper.h"
 #include "StyleCodec.h"

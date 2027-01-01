@@ -13,6 +13,7 @@ struct NoteContentPayload {
     uint64_t generation = 0;
     int pathID = -1;
     int noteID = -1;
+    int pathID = -1;
     int itemType = 0;
     bool isFolder = false;
     int indicatorState = 0;
@@ -37,6 +38,7 @@ public:
     uint64_t GetGeneration() const { return m_payload ? m_payload->generation : 0; }
     int GetPathID() const { return m_payload ? m_payload->pathID : -1; }
     int GetNoteID() const { return m_payload ? m_payload->noteID : -1; }
+    int GetPathID() const { return m_payload ? m_payload->pathID : -1; }
     int GetItemType() const { return m_payload ? m_payload->itemType : 0; }
     bool IsFolder() const { return m_payload ? m_payload->isFolder : false; }
     int GetIndicatorState() const { return m_payload ? m_payload->indicatorState : 0; }

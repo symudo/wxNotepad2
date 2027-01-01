@@ -16,13 +16,278 @@
 #include "MongooseServer.h"
 #include "WebClipperQuery.h"
 #include "FindMatchCache.h"
+#include "NoteLinkDb.h"
+#include "QuickSwitchMatcher.h"
 #include "ReplaceAllFastPath.h"
 #include "HttpAppendGuard.h"
 #include "SqliteGuard.h"
 #include "SqliteTransactionGuard.h"
 #include "ThemeHelper.h"
 #include "resource.h"
+#include <wx/vlbox.h>
 #include <cwchar>
+#include <functional>
+
+class BacklinksListBox : public wxVListBox {
+public:
+    BacklinksListBox(wxWindow* parent, const std::vector<NoteLinkDb::BacklinkItem>* items)
+        : wxVListBox(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE),
+          m_items(items) {
+        m_titleFont = GetFont().Bold();
+        m_metaFont = GetFont();
+        int lineH = std::max(GetCharHeight(), FromDIP(16));
+        m_rowHeight = std::max(FromDIP(42), lineH * 2 + FromDIP(10));
+    }
+
+    void ApplyTheme(bool isDark) {
+        m_isDark = isDark;
+        SetBackgroundColour(m_isDark ? ThemeColours::DarkBgBase : ThemeColours::LightBgBase);
+        SetForegroundColour(m_isDark ? ThemeColours::DarkTextPrimary : ThemeColours::LightTextPrimary);
+        HWND hwnd = (HWND)GetHWND();
+        if (hwnd) {
+            ::SetWindowTheme(hwnd, m_isDark ? L"DarkMode_Explorer" : L"Explorer", NULL);
+            ::SendMessageW(hwnd, WM_THEMECHANGED, 0, 0);
+        }
+        Refresh();
+    }
+
+protected:
+    wxCoord OnMeasureItem(size_t) const override {
+        return m_rowHeight;
+    }
+
+    void OnDrawBackground(wxDC& dc, const wxRect& rect, size_t n) const override {
+        wxColour bg;
+        if (IsSelected(n)) {
+            bg = m_isDark ? ThemeColours::DarkSelection : ThemeColours::LightSelection;
+        } else {
+            bg = m_isDark ? ThemeColours::DarkBgBase : ThemeColours::LightBgBase;
+        }
+        dc.SetBrush(wxBrush(bg));
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.DrawRectangle(rect);
+
+        wxColour sep = m_isDark ? wxColour(0x2D, 0x2D, 0x30) : wxColour(0xEC, 0xEC, 0xEC);
+        dc.SetPen(wxPen(sep, 1));
+        dc.DrawLine(rect.GetLeft(), rect.GetBottom(), rect.GetRight(), rect.GetBottom());
+    }
+
+    void OnDrawItem(wxDC& dc, const wxRect& rect, size_t n) const override {
+        if (!m_items || n >= m_items->size()) {
+            return;
+        }
+        const auto& item = (*m_items)[n];
+        wxDCClipper clipper(dc, rect);
+
+        const int padX = FromDIP(10);
+        const int padY = FromDIP(4);
+        const int availW = std::max(0, rect.width - padX * 2);
+        const bool selected = IsSelected(n);
+
+        wxColour titleFg = (selected && m_isDark)
+            ? *wxWHITE
+            : (m_isDark ? ThemeColours::DarkTextPrimary : ThemeColours::LightTextPrimary);
+        wxColour subFg = (selected && m_isDark)
+            ? wxColour(0xC8, 0xDC, 0xF0)
+            : (m_isDark ? ThemeColours::DarkTextSecondary : ThemeColours::LightTextSecondary);
+
+        wxString titleWx = wxString::FromUTF8(item.sourceTitle.data(), item.sourceTitle.size());
+        wxString crumbWx = wxString::FromUTF8(item.breadcrumb.data(), item.breadcrumb.size());
+        wxString snippetWx = wxString::FromUTF8(item.snippet.data(), item.snippet.size());
+
+        dc.SetFont(m_titleFont);
+        dc.SetTextForeground(titleFg);
+        int titleH = dc.GetCharHeight();
+
+        int x = rect.x + padX;
+        int y1 = rect.y + padY;
+        wxSize titleSize = dc.GetTextExtent(titleWx);
+        int maxTitleW = crumbWx.IsEmpty() ? availW : std::min(availW, std::max(FromDIP(120), availW * 2 / 3));
+        wxString drawnTitle = wxControl::Ellipsize(titleWx, dc, wxELLIPSIZE_END, maxTitleW);
+        dc.DrawText(drawnTitle, x, y1);
+
+        if (!crumbWx.IsEmpty()) {
+            int usedW = std::min(titleSize.x, maxTitleW) + FromDIP(8);
+            int remW = availW - usedW;
+            if (remW > FromDIP(40)) {
+                dc.SetFont(m_metaFont);
+                dc.SetTextForeground(subFg);
+                wxString crumbDisplay = L"— " + crumbWx;
+                wxString drawnCrumb = wxControl::Ellipsize(crumbDisplay, dc, wxELLIPSIZE_START, remW);
+                dc.DrawText(drawnCrumb, x + usedW, y1 + std::max(0, (titleH - dc.GetCharHeight()) / 2));
+            }
+        }
+
+        if (!snippetWx.IsEmpty()) {
+            dc.SetFont(m_metaFont);
+            dc.SetTextForeground(subFg);
+            wxString drawnSnippet = wxControl::Ellipsize(snippetWx, dc, wxELLIPSIZE_END, availW);
+            dc.DrawText(drawnSnippet, x, y1 + titleH + FromDIP(2));
+        }
+    }
+
+private:
+    const std::vector<NoteLinkDb::BacklinkItem>* m_items = nullptr;
+    wxFont m_titleFont;
+    wxFont m_metaFont;
+    int m_rowHeight = 42;
+    bool m_isDark = false;
+};
+
+class BacklinksPanel : public wxPanel {
+public:
+    BacklinksPanel(wxWindow* parent, std::function<void(int)> onSelectNote)
+        : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_SIMPLE),
+          m_onSelectNote(std::move(onSelectNote)) {
+        wxBoxSizer* rootSizer = new wxBoxSizer(wxVERTICAL);
+
+        m_headerPanel = new wxPanel(this, wxID_ANY);
+        wxBoxSizer* headerSizer = new wxBoxSizer(wxHORIZONTAL);
+        m_toggleBtn = new wxButton(
+            m_headerPanel,
+            wxID_ANY,
+            L"▾ 反向链接 (0)",
+            wxDefaultPosition,
+            wxDefaultSize,
+            wxBU_LEFT | wxBORDER_NONE);
+        m_toggleBtn->SetFont(m_toggleBtn->GetFont().Bold());
+        headerSizer->Add(m_toggleBtn, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(4));
+        m_headerPanel->SetSizer(headerSizer);
+
+        m_bodyPanel = new wxPanel(this, wxID_ANY);
+        wxBoxSizer* bodySizer = new wxBoxSizer(wxVERTICAL);
+
+        m_listBox = new BacklinksListBox(m_bodyPanel, &m_items);
+        m_listBox->SetMinSize(wxSize(-1, FromDIP(128)));
+        m_emptyLabel = new wxStaticText(m_bodyPanel, wxID_ANY, L"暂无指向当前笔记的反向链接");
+
+        bodySizer->Add(m_listBox, 1, wxEXPAND);
+        bodySizer->Add(m_emptyLabel, 0, wxALL, FromDIP(8));
+        m_bodyPanel->SetSizer(bodySizer);
+
+        rootSizer->Add(m_headerPanel, 0, wxEXPAND);
+        rootSizer->Add(m_bodyPanel, 1, wxEXPAND);
+        SetSizer(rootSizer);
+
+        m_toggleBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+            SetExpanded(!m_expanded);
+        });
+        m_listBox->Bind(wxEVT_LISTBOX_DCLICK, [this](wxCommandEvent&) {
+            OpenSelectedBacklink();
+        });
+        m_listBox->Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& evt) {
+            int key = evt.GetKeyCode();
+            if ((key == WXK_RETURN || key == WXK_NUMPAD_ENTER) && evt.GetModifiers() == wxMOD_NONE) {
+                OpenSelectedBacklink();
+                return;
+            }
+            evt.Skip();
+        });
+
+        UpdateBodyVisibility();
+    }
+
+    void SetBacklinks(std::vector<NoteLinkDb::BacklinkItem> items) {
+        m_items = std::move(items);
+        if (m_listBox) {
+            m_listBox->SetItemCount(m_items.size());
+            m_listBox->SetSelection(wxNOT_FOUND);
+            m_listBox->Refresh();
+        }
+        UpdateHeaderLabel();
+        UpdateBodyVisibility();
+    }
+
+    void ClearBacklinks() {
+        SetBacklinks({});
+    }
+
+    void SetExpanded(bool expanded) {
+        m_expanded = expanded;
+        UpdateHeaderLabel();
+        UpdateBodyVisibility();
+    }
+
+    bool IsExpanded() const {
+        return m_expanded;
+    }
+
+    void ApplyTheme(bool isDark) {
+        wxColour headerBg = isDark ? ThemeColours::DarkBgSecondary : ThemeColours::LightBgSecondary;
+        wxColour bodyBg = isDark ? ThemeColours::DarkBgBase : ThemeColours::LightBgBase;
+        wxColour fg = isDark ? ThemeColours::DarkTextPrimary : ThemeColours::LightTextPrimary;
+        wxColour subFg = isDark ? ThemeColours::DarkTextSecondary : ThemeColours::LightTextSecondary;
+
+        SetBackgroundColour(headerBg);
+        if (m_headerPanel) {
+            m_headerPanel->SetBackgroundColour(headerBg);
+        }
+        if (m_toggleBtn) {
+            m_toggleBtn->SetBackgroundColour(headerBg);
+            m_toggleBtn->SetForegroundColour(fg);
+            HWND hwndBtn = (HWND)m_toggleBtn->GetHWND();
+            if (hwndBtn) {
+                ::SetWindowTheme(hwndBtn, isDark ? L"DarkMode_Explorer" : L"Explorer", NULL);
+            }
+        }
+        if (m_bodyPanel) {
+            m_bodyPanel->SetBackgroundColour(bodyBg);
+        }
+        if (m_emptyLabel) {
+            m_emptyLabel->SetBackgroundColour(bodyBg);
+            m_emptyLabel->SetForegroundColour(subFg);
+        }
+        if (m_listBox) {
+            m_listBox->ApplyTheme(isDark);
+        }
+        Refresh();
+    }
+
+private:
+    void UpdateHeaderLabel() {
+        if (!m_toggleBtn) return;
+        wxString arrow = m_expanded ? L"▾" : L"▸";
+        m_toggleBtn->SetLabel(wxString::Format(L"%s 反向链接 (%zu)", arrow, m_items.size()));
+    }
+
+    void UpdateBodyVisibility() {
+        if (!m_bodyPanel || !m_listBox || !m_emptyLabel) return;
+        if (!m_expanded) {
+            m_bodyPanel->Hide();
+        } else {
+            m_bodyPanel->Show();
+            bool hasItems = !m_items.empty();
+            m_listBox->Show(hasItems);
+            m_emptyLabel->Show(!hasItems);
+            m_bodyPanel->Layout();
+        }
+        Layout();
+        if (GetParent()) {
+            GetParent()->Layout();
+        }
+    }
+
+    void OpenSelectedBacklink() {
+        if (!m_listBox || !m_onSelectNote) return;
+        int sel = m_listBox->GetSelection();
+        if (sel == wxNOT_FOUND || sel < 0 || static_cast<size_t>(sel) >= m_items.size()) {
+            return;
+        }
+        int targetPathId = m_items[static_cast<size_t>(sel)].sourcePathId;
+        if (targetPathId > 0) {
+            m_onSelectNote(targetPathId);
+        }
+    }
+
+    std::function<void(int)> m_onSelectNote;
+    std::vector<NoteLinkDb::BacklinkItem> m_items;
+    wxPanel* m_headerPanel = nullptr;
+    wxButton* m_toggleBtn = nullptr;
+    wxPanel* m_bodyPanel = nullptr;
+    BacklinksListBox* m_listBox = nullptr;
+    wxStaticText* m_emptyLabel = nullptr;
+    bool m_expanded = true;
+};
 
 class FindReplaceBar : public wxPanel {
 public:
@@ -601,6 +866,8 @@ void MainFrame::CreatMenuBar() {
     editMenu->Append(MENU_REPLACE_PASTE, L"覆盖粘贴(&O)\tCtrl-Shift-V", L"清空当前笔记并替换为剪贴板内容");
     editMenu->Append(MENU_COPY_AS_TXT, L"复制为 TXT 文件(&K)\tCtrl-Shift-T", L"将当前笔记生成为临时 .txt 文件并复制到剪贴板");
     editMenu->Append(MENU_COPY_AS_MD, L"复制为 MD 文件(&M)\tCtrl-Shift-M", L"将当前笔记生成为临时 .md 文件并复制到剪贴板");
+    editMenu->Append(MENU_COPY_WIKILINK, L"复制双链 ([[标题]])", L"复制当前笔记的 [[标题]] 双链到剪贴板");
+    editMenu->Append(MENU_COPY_NOTE_URI, L"复制笔记链接 (note://ID)", L"复制当前笔记的 note://ID 链接到剪贴板");
     editMenu->AppendSeparator();
     wxMenu* encodingMenu = new wxMenu;
     // --- Unicode 系列 ---
@@ -1101,10 +1368,15 @@ void MainFrame::InitUI() {
     m_scintilla = new MySTC(m_editorPage, this, ID_Scintilla);
     m_findBar = new FindReplaceBar(m_editorPage, m_scintilla);
     m_findBar->Hide();
+    m_backlinksPanel = new BacklinksPanel(m_editorPage, [this](int pathId) {
+        NavigateToNoteById(pathId);
+    });
+    m_backlinksPanel->SetExpanded(config->ReadBool("Scintilla/BacklinksExpanded", true));
     wxBoxSizer* editorSizer = new wxBoxSizer(wxVERTICAL);
     editorSizer->Add(m_trashBanner, 0, wxEXPAND);
     editorSizer->Add(m_findBar, 0, wxEXPAND);
     editorSizer->Add(m_scintilla, 1, wxEXPAND);
+    editorSizer->Add(m_backlinksPanel, 0, wxEXPAND);
     m_editorPage->SetSizer(editorSizer);
 
     m_cardViewPanel = new MyCardViewPanel(m_simplebook, ID_CardViewPanel);
@@ -1200,6 +1472,26 @@ void MainFrame::InitBind() {
     Bind(wxEVT_MENU, &MainFrame::OnReplacePaste, this, MENU_REPLACE_PASTE);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { OnCopyAsFile(L"txt"); }, MENU_COPY_AS_TXT);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { OnCopyAsFile(L"md"); }, MENU_COPY_AS_MD);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { OnCopyNoteLink(true); }, MENU_COPY_WIKILINK);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { OnCopyNoteLink(false); }, MENU_COPY_NOTE_URI);
+    Bind(wxEVT_MOVE, [this](wxMoveEvent& event) {
+        if (m_scintilla) {
+            m_scintilla->HideWikiLinkPopup();
+        }
+        event.Skip();
+    });
+    Bind(wxEVT_ICONIZE, [this](wxIconizeEvent& event) {
+        if (m_scintilla) {
+            m_scintilla->HideWikiLinkPopup();
+        }
+        event.Skip();
+    });
+    Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& event) {
+        if (!event.GetActive() && m_scintilla) {
+            m_scintilla->HideWikiLinkPopup();
+        }
+        event.Skip();
+    });
     Bind(wxEVT_MENU, &MainFrame::OnRepairEncoding, this, MENU_ENCODING_BASE, MENU_ENCODING_TOP);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {EnableClipboardListener(!m_EnableClipboardToSTC); }, MENU_APPEND_CLIPBOARD);
     Bind(wxEVT_MENU, &MainFrame::OnSearchAndReplace, this, MENU_SEARCH_REPLACE);
@@ -1312,6 +1604,12 @@ void MainFrame::switchToCardViewPanel() {
             if (m_editorPage) m_editorPage->Layout();
         }
     }
+    if (m_scintilla) {
+        m_scintilla->HideWikiLinkPopup();
+    }
+    if (m_backlinksPanel) {
+        m_backlinksPanel->ClearBacklinks();
+    }
     m_cardViewPanel->ClearView();
     m_simplebook->SetSelection(ID_CardViewPage);
     wxString tmp = " ";
@@ -1375,6 +1673,9 @@ bool MainFrame::PersistStateBeforeExit(bool closeDialogs) {
     config.Write("Tree/ShowRecent", m_showRecent);
     config.Write("Scintilla/AutoLineBreak", m_autoLineBreak);
     config.Write("Scintilla/ShowMatchesIndicator", m_showMatchesIndicator);
+    if (m_backlinksPanel) {
+        config.Write("Scintilla/BacklinksExpanded", m_backlinksPanel->IsExpanded());
+    }
     for (int i = 0; i < 9; i++) {
         config.Write("Shortcuts/Shortcut" + std::to_string(i + 1), m_quickSwitchMenuIds[i]);
     }
@@ -1512,6 +1813,16 @@ bool MainFrame::SaveNoteContent(int noteID, bool forceRevision) {
         if (!success) {
             _wxLogError(L"无法更新笔记内容: %s", sqlite3_errmsg(db));
         }
+
+        if (success) {
+            int sourcePathId = NoteLinkDb::LookupPathIdForNoteId(db, noteID);
+            if (sourcePathId > 0) {
+                if (!NoteLinkDb::SyncOutgoingLinksInTxn(db, sourcePathId, newContentUtf8)) {
+                    _wxLogError(L"无法同步笔记链接关系: %s", sqlite3_errmsg(db));
+                    success = false;
+                }
+            }
+        }
     } else if (styleModified) {
         const char* sql_update = "UPDATE NOTES SET STYLEDATA = ?, MODIFY_TIME = CURRENT_TIMESTAMP, ACCESS_TIME = CURRENT_TIMESTAMP WHERE ID = ?;";
         SqliteStmt stmt(db, sql_update);
@@ -1558,6 +1869,9 @@ bool MainFrame::SaveNoteContent(int noteID, bool forceRevision) {
                 }
             }
         }
+        if (contentModified) {
+            RefreshBacklinks();
+        }
     }
     return true;
 }
@@ -1580,6 +1894,7 @@ void MainFrame::ScheduleAutoSave() {
 void MainFrame::ResetAutoSaveSession() {
     m_autoSaveTimer.Stop();
     m_currentNoteID = -1;
+    m_currentPathID = -1;
 }
 
 bool MainFrame::SaveCurrentNoteIfModified(bool forceRevision) {
@@ -1693,7 +2008,9 @@ void MainFrame::OnUpdateEditorMenu(wxUpdateUIEvent& event) {
     int id = event.GetId();
     if (m_scintilla->GetReadOnly()) {
         bool allowedInReadOnly = (id == MENU_NOTE_HISTORY || id == MENU_SELECTALL || id == MENU_COPY || id == MENU_COPY_ALL ||
-                                  id == MENU_COPY_AS_TXT || id == MENU_COPY_AS_MD || id == MENU_SEARCH_REPLACE ||
+                                  id == MENU_COPY_AS_TXT || id == MENU_COPY_AS_MD ||
+                                  id == MENU_COPY_WIKILINK || id == MENU_COPY_NOTE_URI ||
+                                  id == MENU_SEARCH_REPLACE ||
                                   id == MENU_AUTO_LINEBREAK || id == MENU_SHOW_MATCHES_INDICATOR ||
                                   id == MENU_SHOW_SYMBOL || id == MENU_SHOW_WHITESPACE || id == MENU_SHOW_EOL);
         if (id == MENU_APPEND_CLIPBOARD) {
@@ -2036,6 +2353,9 @@ void MainFrame::ApplyTheme(bool isDark, bool isStartup) {
     }
     if (m_findBar) {
         m_findBar->ApplyTheme(isDark);
+    }
+    if (m_backlinksPanel) {
+        m_backlinksPanel->ApplyTheme(isDark);
     }
     if (m_trashBanner) {
         const wxColour bannerBg = isDark ? wxColour(0x3B, 0x33, 0x22) : wxColour(0xFF, 0xF4, 0xCE);
@@ -2562,9 +2882,13 @@ void MainFrame::OnShowNoteContent(ShowNoteContentEvent& event) {
         (payload->itemType == MyTreeCtrl::FolderItemID ||
          payload->itemType == MyTreeCtrl::WebCollectionItemID)) {
         m_currentNoteID = payload->noteID;
+        m_currentPathID = payload->pathID;
         ScheduleTouchNoteAccessTime(m_currentNoteID);
+    } else {
+        m_currentPathID = -1;
     }
     UpdateTrashBanner(isTrashed);
+    RefreshBacklinks();
     m_outlineNeedUpdate = true;
     RefreshOutlineChoice();
 
@@ -2667,6 +2991,149 @@ void MainFrame::OnNoteHistory(wxCommandEvent& WXUNUSED(event)) {
     RefreshOutlineChoice();
     m_scintilla->SetFocus();
     SetStatusText(L"已恢复历史版本（当前内容已自动保存为历史快照）", 0);
+}
+
+void MainFrame::RefreshBacklinks() {
+    if (!m_backlinksPanel) {
+        return;
+    }
+    if (m_currentPathID <= 0 || !m_tree) {
+        m_backlinksPanel->ClearBacklinks();
+        return;
+    }
+    auto* app = GetMyAppInstance();
+    if (!app || !app->db) {
+        m_backlinksPanel->ClearBacklinks();
+        return;
+    }
+
+    wxString activeTitle;
+    auto it = m_tree->m_idToItem.find(m_currentPathID);
+    if (it != m_tree->m_idToItem.end() && it->second.IsOk()) {
+        if (auto* data = static_cast<MyTreeItemData*>(m_tree->GetItemData(it->second))) {
+            activeTitle = data->GetName();
+        }
+    }
+    std::string activeTitleUtf8 = WxStringToUtf8StdString(activeTitle);
+    auto backlinks = NoteLinkDb::QueryBacklinksForNote(app->db, m_currentPathID, activeTitleUtf8);
+    m_backlinksPanel->SetBacklinks(std::move(backlinks));
+}
+
+bool MainFrame::NavigateToNoteById(int pathId) {
+    if (m_exiting || IsBeingDeleted() || !m_tree || pathId <= 0) {
+        return false;
+    }
+    m_tree->CommitPendingLabelEdit();
+    FlushAutoSave();
+    if (!m_tree->SelectNoteById(pathId)) {
+        return false;
+    }
+    CallAfter([this]() {
+        if (m_exiting || IsBeingDeleted()) {
+            return;
+        }
+        if (m_scintilla && m_simplebook && m_simplebook->GetSelection() == ID_ScintillaPage) {
+            m_scintilla->SetFocus();
+        }
+    });
+    return true;
+}
+
+void MainFrame::NavigateToNoteLink(const wxString& rawLink) {
+    if (m_exiting || IsBeingDeleted() || !m_tree) {
+        return;
+    }
+    std::string tokenUtf8 = WxStringToUtf8StdString(rawLink);
+    auto parsed = NoteLinkHelper::ParseSingleNoteLink(tokenUtf8);
+    if (!parsed.has_value()) {
+        return;
+    }
+
+    if (parsed->kind == NoteLinkHelper::NoteLinkKind::NoteUri) {
+        if (!NavigateToNoteById(parsed->targetPathId)) {
+            wxMessageBox(
+                wxString::Format(L"未找到目标笔记 (note://%d)，可能已被删除或位于回收站中。", parsed->targetPathId),
+                L"打开笔记链接",
+                wxOK | wxICON_INFORMATION,
+                this);
+        }
+        return;
+    }
+
+    wxString targetTitle = wxString::FromUTF8(parsed->targetTitle.data(), parsed->targetTitle.size());
+    if (targetTitle.IsEmpty()) {
+        return;
+    }
+
+    auto entries = m_tree->CollectQuickSwitchEntries(0);
+    std::vector<QuickSwitchEntry> exactMatches;
+    std::vector<QuickSwitchEntry> foldedMatches;
+    std::u32string foldedTarget = QuickSwitchMatcher::DecodeUtf8AndFold(parsed->targetTitle);
+
+    for (const auto& entry : entries) {
+        if (entry.title == targetTitle) {
+            exactMatches.push_back(entry);
+        } else if (QuickSwitchMatcher::DecodeUtf8AndFold(WxStringToUtf8StdString(entry.title)) == foldedTarget) {
+            foldedMatches.push_back(entry);
+        }
+    }
+
+    const auto& matches = !exactMatches.empty() ? exactMatches : foldedMatches;
+    if (matches.size() == 1) {
+        NavigateToNoteById(matches[0].pathId);
+        return;
+    }
+
+    if (matches.size() > 1) {
+        NoteLinkDisambiguationDialog dlg(this, targetTitle, matches);
+        if (dlg.ShowModal() == wxID_OK && !m_exiting && !IsBeingDeleted()) {
+            int chosenId = dlg.GetSelectedPathId();
+            if (chosenId > 0) {
+                NavigateToNoteById(chosenId);
+            }
+        }
+        return;
+    }
+
+    int answer = wxMessageBox(
+        wxString::Format(L"未找到名为 \"%s\" 的笔记。\n是否创建该笔记并打开？", targetTitle),
+        L"创建链接目标笔记",
+        wxYES_NO | wxICON_QUESTION,
+        this);
+    if (answer == wxYES && !m_exiting && !IsBeingDeleted()) {
+        FlushAutoSave();
+        if (m_tree->CreateNoteWithContent(targetTitle, wxEmptyString, false)) {
+            RefreshBacklinks();
+            CallAfter([this]() {
+                if (!m_exiting && !IsBeingDeleted() && m_scintilla &&
+                    m_simplebook && m_simplebook->GetSelection() == ID_ScintillaPage) {
+                    m_scintilla->SetFocus();
+                }
+            });
+        }
+    }
+}
+
+void MainFrame::OnCopyNoteLink(bool asWikiLink) {
+    if (!m_tree) {
+        return;
+    }
+    wxTreeItemId selItem = m_tree->GetSelection();
+    if (!selItem.IsOk()) {
+        return;
+    }
+    auto* data = static_cast<MyTreeItemData*>(m_tree->GetItemData(selItem));
+    if (!data || data->IsFolder() || data->GetID() <= 0) {
+        return;
+    }
+
+    wxString linkText = asWikiLink
+        ? wxString::Format(L"[[%s]]", data->GetName())
+        : wxString::Format(L"note://%d", data->GetID());
+
+    if (WriteClipboardUnicodeText((HWND)GetHWND(), linkText)) {
+        SetStatusText(L"已复制链接: " + linkText, 0);
+    }
 }
 
 void MainFrame::OnEditTags(wxCommandEvent& event) {

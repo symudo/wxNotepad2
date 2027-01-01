@@ -2,6 +2,7 @@
 #include "App.h"
 #include "MainFrame.h" 
 #include "SQLdefs.h"
+#include "NoteLinkDb.h"
 #include "SqliteGuard.h"
 #include "SqliteTransactionGuard.h"
 #include "wx/cmdline.h"
@@ -178,6 +179,12 @@ bool MyApp::OnInit() {
         _wxLogError("Failed to create core indexes: %s", errText);
     }
     sqlite3_free(idx_err_msg);
+
+    if (!NoteLinkDb::EnsureNoteLinksSchemaAndBackfill(db)) {
+        const char* errText = sqlite3_errmsg(db);
+        fprintf(stderr, "Failed to initialize NOTE_LINKS table: %s\n", errText ? errText : "unknown error");
+        _wxLogError("Failed to initialize NOTE_LINKS table: %s", errText ? errText : "unknown error");
+    }
 
     // 平滑迁移旧版全列 TRIGGER_NOTES_AU 与错误删除触发器 TRIGGER_NOTES_AD
     {

@@ -9,6 +9,7 @@
 #include "Dialogs.h"
 #include "NoteReadHelper.h"
 #include "Helper.h"
+#include "NoteLinkDb.h"
 #include "NoteExportHelper.h"
 #include "StyleCodec.h"
 #include "TreeSaveGate.h"
@@ -474,6 +475,24 @@ void MyTreeCtrl::OnEndLabelEdit(wxTreeEvent& event){
         return;
     }
 
+    if ((itemType == FolderItemID || itemType == WebCollectionItemID) && !data->IsFolder()){
+        if (newName.Find(L'|') != wxNOT_FOUND || newName.Find(L']') != wxNOT_FOUND || newName.Find(L'[') != wxNOT_FOUND){
+            int answer = wxMessageBox(
+                L"笔记标题包含双链语法保留字符（\"|\"、\"[\" 或 \"]\"），可能导致 [[...]] 内部链接无法正确解析。\n是否仍要重命名为该标题？",
+                L"双链标题字符提示",
+                wxYES_NO | wxNO_DEFAULT | wxICON_WARNING,
+                this);
+            if (answer != wxYES){
+                event.Veto();
+                return;
+            }
+        }
+        if (m_mainFrame){
+            m_mainFrame->SaveCurrentNoteIfModified();
+            fileModified = GetItemText(itemId).EndsWith("*");
+        }
+    }
+
     //开始数据库事务
     sqlite3* db = GetMyAppInstance()->db;
     if (!db){
@@ -484,6 +503,7 @@ void MyTreeCtrl::OnEndLabelEdit(wxTreeEvent& event){
     //处理 PATHS 或 TAGS 表的更新
     if ((itemType == FolderItemID) || (itemType == WebCollectionItemID)){
         bool commitOk = false;
+        std::vector<int> modifiedPathIds;
         {
             SqliteTransactionGuard tx(db);
             if (!tx.IsActive()){
@@ -505,6 +525,17 @@ void MyTreeCtrl::OnEndLabelEdit(wxTreeEvent& event){
                         stepOk = true;
                     }
                 }
+                if (stepOk && !data->IsFolder()){
+                    if (!NoteLinkDb::SyncLinksOnNoteRenameInTxn(
+                            db,
+                            data->GetID(),
+                            WxStringToUtf8StdString(oldName),
+                            WxStringToUtf8StdString(newName),
+                            &modifiedPathIds)){
+                        _wxLogError("SQL link rename sync error: %s", sqlite3_errmsg(db));
+                        stepOk = false;
+                    }
+                }
                 if (stepOk){
                     if (!tx.Commit()){
                         _wxLogError("SQL commit error in OnEndLabelEdit: %s", tx.LastErrorMessage().c_str());
@@ -520,11 +551,17 @@ void MyTreeCtrl::OnEndLabelEdit(wxTreeEvent& event){
             return;
         }
         data->SetName(newName);
-        if (fileModified){
-            newName += "*";
-        }
+        wxString displayName = fileModified ? (newName + "*") : newName;
         event.Veto();
-        ScheduleSetItemText(itemId, newName);
+        ScheduleSetItemText(itemId, displayName);
+        if (m_mainFrame){
+            int activePathId = m_mainFrame->GetCurrentPathID();
+            if (activePathId > 0 && m_mainFrame->m_scintilla &&
+                std::find(modifiedPathIds.begin(), modifiedPathIds.end(), activePathId) != modifiedPathIds.end()){
+                m_mainFrame->m_scintilla->ApplyWikiLinkRenameInPlace(oldName, newName);
+            }
+            m_mainFrame->RefreshBacklinks();
+        }
         return;
     } else{
         // 检查 m_TagsList 中 newName 是否重复
@@ -868,6 +905,7 @@ void MyTreeCtrl::RestoreNoteContent(){
     payload->generation = generation;
     payload->pathID = data->GetID();
     payload->noteID = data->GetNoteID();
+    payload->pathID = data->GetID();
     payload->itemType = type;
     payload->isFolder = data->IsFolder();
     payload->indicatorState = data->GetStateIcon() << 1 | (type == TrashItemID ? 1 : 0);
@@ -1504,6 +1542,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
             payload->generation = generation;
             payload->pathID = itemData->GetID();
             payload->noteID = itemData->GetNoteID();
+            payload->pathID = itemData->GetID();
             payload->itemType = itemType;
             payload->isFolder = itemData->IsFolder();
             payload->indicatorState = itemData->GetStateIcon() << 1 | (itemType == TrashItemID ? 1 : 0);
@@ -2155,30 +2194,78 @@ void MyTreeCtrl::RenameCurrentItem(wxString& newName){
     if (!itemData) return;
     auto oldName = itemData->GetName();
     if (oldName == name)return;
+    if (!itemData->IsFolder()){
+        if (name.Find(L'|') != wxNOT_FOUND || name.Find(L']') != wxNOT_FOUND || name.Find(L'[') != wxNOT_FOUND){
+            int answer = wxMessageBox(
+                L"笔记标题包含双链语法保留字符（\"|\"、\"[\" 或 \"]\"），可能导致 [[...]] 内部链接无法正确解析。\n是否仍要重命名为该标题？",
+                L"双链标题字符提示",
+                wxYES_NO | wxNO_DEFAULT | wxICON_WARNING,
+                this);
+            if (answer != wxYES){
+                return;
+            }
+        }
+        if (m_mainFrame){
+            m_mainFrame->SaveCurrentNoteIfModified();
+        }
+    }
     bool fileModified = GetItemText(selectedItem).EndsWith("*");
     auto id = itemData->GetID();
     sqlite3* db = GetMyAppInstance()->db;
-    const char* sql = "UPDATE PATHS SET NAME = ? WHERE ID = ?";
-    SqliteStmt stmt(db, sql);
-    if (!stmt.ok()){
-        _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
-        return;
-    }
-    if (stmt.bindText(1, name.utf8_str()) != SQLITE_OK){
-        _wxLogError("SQL bind failed: %s", sqlite3_errmsg(db));
-        return;
-    }
-    if (stmt.bindInt(2, id) != SQLITE_OK){
-        _wxLogError("SQL bind failed: %s", sqlite3_errmsg(db));
-        return;
-    }
-    if (stmt.step() != SQLITE_DONE){
-        _wxLogError("SQL step failed: %s", sqlite3_errmsg(db));
-        return;
+    std::vector<int> modifiedPathIds;
+    {
+        SqliteTransactionGuard tx(db);
+        if (!tx.IsActive()){
+            _wxLogError("SQL begin transaction failed: %s", tx.LastErrorMessage().c_str());
+            return;
+        }
+        const char* sql = "UPDATE PATHS SET NAME = ? WHERE ID = ?";
+        SqliteStmt stmt(db, sql);
+        if (!stmt.ok()){
+            _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
+            return;
+        }
+        if (stmt.bindText(1, name.utf8_str()) != SQLITE_OK){
+            _wxLogError("SQL bind failed: %s", sqlite3_errmsg(db));
+            return;
+        }
+        if (stmt.bindInt(2, id) != SQLITE_OK){
+            _wxLogError("SQL bind failed: %s", sqlite3_errmsg(db));
+            return;
+        }
+        if (stmt.step() != SQLITE_DONE){
+            _wxLogError("SQL step failed: %s", sqlite3_errmsg(db));
+            return;
+        }
+
+        if (!itemData->IsFolder()){
+            if (!NoteLinkDb::SyncLinksOnNoteRenameInTxn(
+                    db,
+                    id,
+                    WxStringToUtf8StdString(oldName),
+                    WxStringToUtf8StdString(name),
+                    &modifiedPathIds)){
+                _wxLogError("SQL link rename sync failed: %s", sqlite3_errmsg(db));
+                return;
+            }
+        }
+
+        if (!tx.Commit()){
+            _wxLogError("SQL commit failed: %s", tx.LastErrorMessage().c_str());
+            return;
+        }
     }
     itemData->SetName(name);
-    if (fileModified)name += "*";
-    SetItemText(selectedItem, name);
+    wxString displayName = fileModified ? (name + "*") : name;
+    SetItemText(selectedItem, displayName);
+    if (m_mainFrame){
+        int activePathId = m_mainFrame->GetCurrentPathID();
+        if (activePathId > 0 && m_mainFrame->m_scintilla &&
+            std::find(modifiedPathIds.begin(), modifiedPathIds.end(), activePathId) != modifiedPathIds.end()){
+            m_mainFrame->m_scintilla->ApplyWikiLinkRenameInPlace(oldName, name);
+        }
+        m_mainFrame->RefreshBacklinks();
+    }
 }
 
 void MyTreeCtrl::CloseGlobalSearch(){
@@ -2401,6 +2488,8 @@ void MyTreeCtrl::AppendNoteTagAndCopyMenuItems(wxMenu& menu, const wxTreeItemId&
     menu.AppendSeparator();
     menu.Append(MainFrame::MENU_COPY_AS_TXT, L"复制为 TXT 文件");
     menu.Append(MainFrame::MENU_COPY_AS_MD, L"复制为 MD 文件");
+    menu.Append(MainFrame::MENU_COPY_WIKILINK, L"复制双链 ([[标题]])");
+    menu.Append(MainFrame::MENU_COPY_NOTE_URI, L"复制笔记链接 (note://ID)");
 }
 
 void MyTreeCtrl::InitTreeCtrlIcons(){
@@ -2769,6 +2858,7 @@ void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
 
 void MyTreeCtrl::OnDeleteItem(wxCommandEvent& event){
     DeleteTrashedItemWithConfirm(GetMenuActionTarget());
+    if (m_mainFrame) m_mainFrame->RefreshBacklinks();
     event.Skip();
 }
 
@@ -2778,6 +2868,7 @@ void MyTreeCtrl::OnRemoveToTrash(wxCommandEvent& event){
     if ((GetTreeItemType(item) != FolderItemID) && (GetTreeItemType(item) != WebCollectionItemID)) return;
 
     TreeMoveItem(item, m_idToItem[TrashRootID], 2);
+    if (m_mainFrame) m_mainFrame->RefreshBacklinks();
 }
 
 void MyTreeCtrl::OnRestoreFromTrash(wxCommandEvent& event){
@@ -2855,6 +2946,16 @@ wxTreeItemId MyTreeCtrl::InsertTreeNodeWithSiblingOrder(
             if (!stmt.ok() || stmt.bindInt(1, static_cast<int>(noteID)) != SQLITE_OK ||
                 stmt.bindInt(2, static_cast<int>(newItemID)) != SQLITE_OK || stmt.step() != SQLITE_DONE){
                 _wxLogError("SQL error updating NOTE_ID: %s", sqlite3_errmsg(db));
+                return wxTreeItemId();
+            }
+            if (!initialContent.IsEmpty()){
+                if (!NoteLinkDb::SyncOutgoingLinksInTxn(db, static_cast<int>(newItemID), WxStringToUtf8StdString(initialContent))){
+                    _wxLogError("SQL error syncing links for new note: %s", sqlite3_errmsg(db));
+                    return wxTreeItemId();
+                }
+            }
+            if (!NoteLinkDb::RefreshTargetPathIdsForTitleInTxn(db, WxStringToUtf8StdString(nodeName))){
+                _wxLogError("SQL error refreshing target links for new note: %s", sqlite3_errmsg(db));
                 return wxTreeItemId();
             }
         }
@@ -4046,6 +4147,16 @@ wxTreeItemId MyTreeCtrl::FindOrCreateWebCollectionNote(const wxTreeItemId& paren
             if (!stmt.ok() || stmt.bindInt(1, static_cast<int>(noteID)) != SQLITE_OK ||
                 stmt.bindInt(2, static_cast<int>(newItemID)) != SQLITE_OK || stmt.step() != SQLITE_DONE){
                 _wxLogError("SQL error updating NOTE_ID: %s", sqlite3_errmsg(db));
+                return wxTreeItemId();
+            }
+            if (!initialContent.IsEmpty()){
+                if (!NoteLinkDb::SyncOutgoingLinksInTxn(db, static_cast<int>(newItemID), WxStringToUtf8StdString(initialContent))){
+                    _wxLogError("SQL error syncing links for new note: %s", sqlite3_errmsg(db));
+                    return wxTreeItemId();
+                }
+            }
+            if (!NoteLinkDb::RefreshTargetPathIdsForTitleInTxn(db, WxStringToUtf8StdString(nodeName))){
+                _wxLogError("SQL error refreshing target links for new note: %s", sqlite3_errmsg(db));
                 return wxTreeItemId();
             }
         }

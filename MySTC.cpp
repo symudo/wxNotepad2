@@ -2,12 +2,251 @@
 
 #include "MySTC.h"
 #include "FileUrlValidator.h"
+#include "NoteLinkHelper.h"
+#include "QuickSwitchMatcher.h"
 #include "MainFrame.h"
+#include "MyTreeCtrl.h"
 #include "App.h"
 #include "Helper.h"
 #include "SVG_ICON.h"
+#include <wx/dcbuffer.h>
+#include <wx/display.h>
 #include <algorithm>
+#include <functional>
 #include <thread>
+
+class WikiLinkPopup : public wxPopupWindow {
+public:
+    WikiLinkPopup(wxWindow* parent, std::function<void(const wxString&)> onAccept)
+        : wxPopupWindow(parent, wxBORDER_SIMPLE), m_onAccept(std::move(onAccept)) {
+        m_panel = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxFULL_REPAINT_ON_RESIZE);
+        m_panel->SetBackgroundStyle(wxBG_STYLE_PAINT);
+
+        wxBoxSizer* sizer = new wxBoxSizer(wxVERTICAL);
+        sizer->Add(m_panel, 1, wxEXPAND);
+        SetSizer(sizer);
+
+        m_titleFont = m_panel->GetFont().Bold();
+        m_pathFont = m_panel->GetFont();
+        int lineH = std::max(m_panel->GetCharHeight(), FromDIP(16));
+        m_rowHeight = std::max(FromDIP(40), lineH * 2 + FromDIP(10));
+
+        m_panel->Bind(wxEVT_PAINT, &WikiLinkPopup::OnPaint, this);
+        m_panel->Bind(wxEVT_LEFT_DOWN, &WikiLinkPopup::OnLeftDown, this);
+        m_panel->Bind(wxEVT_MOTION, &WikiLinkPopup::OnMouseMotion, this);
+        m_panel->Bind(wxEVT_MOUSEWHEEL, &WikiLinkPopup::OnMouseWheel, this);
+
+        ApplyTheme(GetMyAppInstance()->GetDarkMode());
+    }
+
+    void ApplyTheme(bool isDark) {
+        m_isDark = isDark;
+        wxColour bg = m_isDark ? ThemeColours::DarkBgSecondary : ThemeColours::LightBgBase;
+        SetBackgroundColour(bg);
+        if (m_panel) {
+            m_panel->SetBackgroundColour(bg);
+            m_panel->Refresh();
+        }
+    }
+
+    void SetEntries(std::vector<QuickSwitchEntry> entries) {
+        m_entries = std::move(entries);
+        m_candidates.clear();
+        m_candidates.reserve(m_entries.size());
+        for (const auto& entry : m_entries) {
+            QuickSwitchCandidate cand;
+            cand.pathId = entry.pathId;
+            cand.title = WxStringToUtf8StdString(entry.title);
+            cand.breadcrumb = WxStringToUtf8StdString(entry.breadcrumb);
+            cand.recentRank = entry.recentRank;
+            m_candidates.push_back(std::move(cand));
+        }
+    }
+
+    bool UpdateFilter(const std::string& queryUtf8) {
+        auto matches = QuickSwitchMatcher::FilterQuickSwitchCandidates(m_candidates, queryUtf8);
+        m_filteredIndices.clear();
+        m_filteredIndices.reserve(matches.size());
+        for (const auto& m : matches) {
+            if (m.index < m_entries.size()) {
+                m_filteredIndices.push_back(m.index);
+            }
+        }
+        m_selected = m_filteredIndices.empty() ? -1 : 0;
+        m_scrollOffset = 0;
+
+        if (m_filteredIndices.empty()) {
+            Hide();
+            return false;
+        }
+
+        const int visibleRows = std::min<int>(static_cast<int>(m_filteredIndices.size()), kMaxVisibleRows);
+        const int popupWidth = FromDIP(340);
+        const int popupHeight = visibleRows * m_rowHeight + FromDIP(4);
+        SetClientSize(wxSize(popupWidth, popupHeight));
+        if (m_panel) {
+            m_panel->SetSize(GetClientSize());
+            m_panel->Refresh();
+        }
+        return true;
+    }
+
+    void MoveSelection(int delta) {
+        if (m_filteredIndices.empty()) {
+            return;
+        }
+        int count = static_cast<int>(m_filteredIndices.size());
+        if (m_selected < 0) {
+            m_selected = 0;
+        } else {
+            m_selected = std::clamp(m_selected + delta, 0, count - 1);
+        }
+        EnsureSelectedVisible();
+        if (m_panel) {
+            m_panel->Refresh();
+        }
+    }
+
+    bool HasSelection() const {
+        return m_selected >= 0 && static_cast<size_t>(m_selected) < m_filteredIndices.size();
+    }
+
+    wxString GetSelectedTitle() const {
+        if (!HasSelection()) {
+            return wxEmptyString;
+        }
+        size_t idx = m_filteredIndices[static_cast<size_t>(m_selected)];
+        return (idx < m_entries.size()) ? m_entries[idx].title : wxString();
+    }
+
+    bool ContainsScreenPoint(const wxPoint& screenPt) const {
+        return IsShown() && GetScreenRect().Contains(screenPt);
+    }
+
+private:
+    static constexpr int kMaxVisibleRows = 7;
+
+    void EnsureSelectedVisible() {
+        if (m_selected < 0) {
+            return;
+        }
+        const int visibleRows = std::min<int>(static_cast<int>(m_filteredIndices.size()), kMaxVisibleRows);
+        if (m_selected < m_scrollOffset) {
+            m_scrollOffset = m_selected;
+        } else if (m_selected >= m_scrollOffset + visibleRows) {
+            m_scrollOffset = m_selected - visibleRows + 1;
+        }
+        int maxScroll = std::max(0, static_cast<int>(m_filteredIndices.size()) - visibleRows);
+        m_scrollOffset = std::clamp(m_scrollOffset, 0, maxScroll);
+    }
+
+    void OnPaint(wxPaintEvent&) {
+        wxAutoBufferedPaintDC dc(m_panel);
+        const wxSize sz = m_panel->GetClientSize();
+        const wxColour baseBg = m_isDark ? ThemeColours::DarkBgSecondary : ThemeColours::LightBgBase;
+        const wxColour selBg = m_isDark ? ThemeColours::DarkSelection : ThemeColours::LightSelection;
+        const wxColour sepCol = m_isDark ? wxColour(0x33, 0x33, 0x38) : wxColour(0xEC, 0xEC, 0xEC);
+
+        dc.SetBrush(wxBrush(baseBg));
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.DrawRectangle(0, 0, sz.x, sz.y);
+
+        const int visibleRows = std::min<int>(static_cast<int>(m_filteredIndices.size()) - m_scrollOffset, kMaxVisibleRows);
+        const int padX = FromDIP(8);
+        const int padY = FromDIP(4);
+        const int availW = std::max(0, sz.x - padX * 2);
+
+        for (int row = 0; row < visibleRows; ++row) {
+            int itemIdx = m_scrollOffset + row;
+            if (itemIdx < 0 || static_cast<size_t>(itemIdx) >= m_filteredIndices.size()) {
+                break;
+            }
+            const QuickSwitchEntry& entry = m_entries[m_filteredIndices[static_cast<size_t>(itemIdx)]];
+            wxRect rect(0, row * m_rowHeight, sz.x, m_rowHeight);
+            bool selected = (itemIdx == m_selected);
+
+            dc.SetBrush(wxBrush(selected ? selBg : baseBg));
+            dc.SetPen(*wxTRANSPARENT_PEN);
+            dc.DrawRectangle(rect);
+
+            dc.SetPen(wxPen(sepCol, 1));
+            dc.DrawLine(rect.GetLeft(), rect.GetBottom(), rect.GetRight(), rect.GetBottom());
+
+            wxColour titleFg = (selected && m_isDark)
+                ? *wxWHITE
+                : (m_isDark ? ThemeColours::DarkTextPrimary : ThemeColours::LightTextPrimary);
+            wxColour pathFg = (selected && m_isDark)
+                ? wxColour(0xC8, 0xDC, 0xF0)
+                : (m_isDark ? ThemeColours::DarkTextSecondary : ThemeColours::LightTextSecondary);
+
+            dc.SetFont(m_titleFont);
+            dc.SetTextForeground(titleFg);
+            wxString titleText = wxControl::Ellipsize(entry.title, dc, wxELLIPSIZE_END, availW);
+            int titleH = dc.GetCharHeight();
+
+            if (entry.breadcrumb.IsEmpty()) {
+                int y = rect.y + std::max(0, (rect.height - titleH) / 2);
+                dc.DrawText(titleText, rect.x + padX, y);
+            } else {
+                dc.DrawText(titleText, rect.x + padX, rect.y + padY);
+                dc.SetFont(m_pathFont);
+                dc.SetTextForeground(pathFg);
+                wxString pathText = wxControl::Ellipsize(entry.breadcrumb, dc, wxELLIPSIZE_START, availW);
+                dc.DrawText(pathText, rect.x + padX, rect.y + padY + titleH + FromDIP(2));
+            }
+        }
+    }
+
+    void OnMouseMotion(wxMouseEvent& event) {
+        if (m_rowHeight <= 0 || m_filteredIndices.empty()) {
+            return;
+        }
+        int row = event.GetPosition().y / m_rowHeight;
+        int idx = m_scrollOffset + row;
+        if (idx >= 0 && static_cast<size_t>(idx) < m_filteredIndices.size() && idx != m_selected) {
+            m_selected = idx;
+            m_panel->Refresh();
+        }
+    }
+
+    void OnLeftDown(wxMouseEvent& event) {
+        if (m_rowHeight <= 0 || m_filteredIndices.empty()) {
+            return;
+        }
+        int row = event.GetPosition().y / m_rowHeight;
+        int idx = m_scrollOffset + row;
+        if (idx >= 0 && static_cast<size_t>(idx) < m_filteredIndices.size()) {
+            m_selected = idx;
+            wxString chosen = GetSelectedTitle();
+            Hide();
+            if (m_onAccept && !chosen.IsEmpty()) {
+                m_onAccept(chosen);
+            }
+        }
+    }
+
+    void OnMouseWheel(wxMouseEvent& event) {
+        if (m_filteredIndices.size() <= static_cast<size_t>(kMaxVisibleRows)) {
+            return;
+        }
+        int delta = (event.GetWheelRotation() > 0) ? -1 : 1;
+        int maxScroll = static_cast<int>(m_filteredIndices.size()) - kMaxVisibleRows;
+        m_scrollOffset = std::clamp(m_scrollOffset + delta, 0, std::max(0, maxScroll));
+        m_panel->Refresh();
+    }
+
+    wxPanel* m_panel = nullptr;
+    std::function<void(const wxString&)> m_onAccept;
+    std::vector<QuickSwitchEntry> m_entries;
+    std::vector<QuickSwitchCandidate> m_candidates;
+    std::vector<size_t> m_filteredIndices;
+    wxFont m_titleFont;
+    wxFont m_pathFont;
+    int m_rowHeight = 40;
+    int m_selected = -1;
+    int m_scrollOffset = 0;
+    bool m_isDark = false;
+};
 MySTC::MySTC(wxWindow* parent, MainFrame* mainFrame, wxWindowID id) : wxStyledTextCtrl(parent, id), m_mainFrame(mainFrame) {
     wxConfigBase* config = wxConfigBase::Get();
     SetCodePage(wxSTC_CP_UTF8);
@@ -87,6 +326,17 @@ void MySTC::initBind() {
     Bind(wxEVT_LEAVE_WINDOW, &MySTC::OnMouseLeave, this);
     Bind(wxEVT_KEY_DOWN, &MySTC::OnKeyDown2, this);
     Bind(wxEVT_KEY_UP, &MySTC::OnKeyUp, this);
+    Bind(wxEVT_KILL_FOCUS, &MySTC::OnKillFocus, this);
+    Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent& event) {
+        HideWikiLinkPopup();
+        event.Skip();
+    });
+    Bind(wxEVT_SHOW, [this](wxShowEvent& event) {
+        if (!event.IsShown()) {
+            HideWikiLinkPopup();
+        }
+        event.Skip();
+    });
     Bind(wxEVT_STC_MARGINCLICK, &MySTC::OnMarginClicked, this);
     Bind(wxEVT_TIMER, &MySTC::OnUpdatingTimer, this);
 }
@@ -138,6 +388,12 @@ void MySTC::InitRegExprAndIndicators() {
     IndicatorSetForeground(INDIC_MATCHES_HIGHLIGHT, *wxYELLOW);
     IndicatorSetAlpha(INDIC_MATCHES_HIGHLIGHT, 60);
     IndicatorSetUnder(INDIC_MATCHES_HIGHLIGHT, true);
+
+    // 内部笔记双链指示器（与外部 URL 颜色区分，随明暗主题自适应）
+    IndicatorSetStyle(INDIC_NOTELINK_HIGHLIGHT, wxSTC_INDIC_TEXTFORE);
+    IndicatorSetHoverStyle(INDIC_NOTELINK_HIGHLIGHT, wxSTC_INDIC_TEXTFORE);
+    IndicatorSetStyle(INDIC_NOTELINK_UNDERLINE, wxSTC_INDIC_PLAIN);
+    IndicatorSetHoverStyle(INDIC_NOTELINK_UNDERLINE, wxSTC_INDIC_PLAIN);
 
     SetMouseDwellTime(0);
     //准备 oniguruma 正则表达式
@@ -304,6 +560,42 @@ void MySTC::UpdateUrlIndicators() {
 
     onig_region_free(region, 1);
     //   m_updatingIndicators = false;
+}
+
+void MySTC::UpdateNoteLinkIndicators() {
+    int length = GetTextLength();
+    if (length == 0) return;
+    int totalLines = GetLineCount();
+    int firstVis = GetFirstVisibleLine();
+    int startLine = DocLineFromVisible(firstVis);
+    int endLine = std::min(DocLineFromVisible(firstVis + LinesOnScreen()), totalLines - 1);
+
+    int startPos = PositionFromLine(startLine);
+    int endPos = GetLineEndPosition(endLine);
+    if (endPos > length) {
+        endPos = length;
+    }
+    if (startPos < 0 || endPos <= startPos) {
+        return;
+    }
+
+    SetIndicatorCurrent(INDIC_NOTELINK_HIGHLIGHT);
+    IndicatorClearRange(startPos, endPos - startPos);
+    SetIndicatorCurrent(INDIC_NOTELINK_UNDERLINE);
+    IndicatorClearRange(startPos, endPos - startPos);
+
+    wxString text_wx = GetTextRange(startPos, endPos);
+    std::string text_utf8 = WxStringToUtf8StdString(text_wx);
+    auto links = NoteLinkHelper::ParseNoteLinks(text_utf8);
+    for (const auto& link : links) {
+        if (link.byteLength == 0) continue;
+        int indicatorStart = startPos + static_cast<int>(link.byteStart);
+        int indicatorLen = static_cast<int>(link.byteLength);
+        SetIndicatorCurrent(INDIC_NOTELINK_HIGHLIGHT);
+        IndicatorFillRange(indicatorStart, indicatorLen);
+        SetIndicatorCurrent(INDIC_NOTELINK_UNDERLINE);
+        IndicatorFillRange(indicatorStart, indicatorLen);
+    }
 }
 
 void MySTC::UpdateColorIndicators() {
@@ -698,6 +990,7 @@ void MySTC::UpdateRegionIndicators() {
         m_updatingCustomFolding = false;
     }
     UpdateUrlIndicators();
+    UpdateNoteLinkIndicators();
     UpdateColorIndicators();
     if (m_mainFrame->m_showMatchesIndicator) UpdateMatchesIndicator();
     m_updatingIndicators = false;
@@ -991,6 +1284,39 @@ void MySTC::OnMouseLeave(wxMouseEvent& event) {
 }
 
 void MySTC::OnKeyDown2(wxKeyEvent& event) {
+    if (m_wikiLinkPopup && m_wikiLinkPopup->IsShown()) {
+#ifdef __WXMSW__
+        if (event.GetRawKeyCode() == VK_PROCESSKEY) {
+            event.Skip();
+            return;
+        }
+#endif
+        int key = event.GetKeyCode();
+        int mods = event.GetModifiers();
+        if (mods == wxMOD_NONE) {
+            if (key == WXK_DOWN) {
+                m_wikiLinkPopup->MoveSelection(1);
+                return;
+            }
+            if (key == WXK_UP) {
+                m_wikiLinkPopup->MoveSelection(-1);
+                return;
+            }
+            if (key == WXK_RETURN || key == WXK_NUMPAD_ENTER || key == WXK_TAB) {
+                wxString chosen = m_wikiLinkPopup->GetSelectedTitle();
+                HideWikiLinkPopup();
+                if (!chosen.IsEmpty()) {
+                    AcceptWikiLinkSelection(chosen);
+                }
+                return;
+            }
+            if (key == WXK_ESCAPE) {
+                HideWikiLinkPopup();
+                return;
+            }
+        }
+    }
+
     if (event.GetKeyCode() != WXK_CONTROL) {
         event.Skip(); // 不是 Ctrl 键，继续处理
         return;
@@ -1037,6 +1363,197 @@ void MySTC::OnKeyUp(wxKeyEvent& event) {
         return;
     }
     event.Skip();
+}
+
+void MySTC::OnKillFocus(wxFocusEvent& event) {
+    if (m_wikiLinkPopup && m_wikiLinkPopup->IsShown()) {
+        wxPoint screenPt = wxGetMousePosition();
+        if (!m_wikiLinkPopup->ContainsScreenPoint(screenPt)) {
+            HideWikiLinkPopup();
+        }
+    }
+    event.Skip();
+}
+
+void MySTC::HideWikiLinkPopup() {
+    m_wikiLinkUpdatePending = false;
+    if (m_wikiLinkPopup && m_wikiLinkPopup->IsShown()) {
+        m_wikiLinkPopup->Hide();
+    }
+}
+
+void MySTC::ScheduleWikiLinkPopupUpdate() {
+    if (m_wikiLinkUpdatePending || !m_wikiLinkPopup || !m_wikiLinkPopup->IsShown()) {
+        return;
+    }
+    m_wikiLinkUpdatePending = true;
+    CallAfter([this]() {
+        m_wikiLinkUpdatePending = false;
+        if (!IsBeingDeleted() && m_wikiLinkPopup && m_wikiLinkPopup->IsShown()) {
+            UpdateWikiLinkPopup(false);
+        }
+    });
+}
+
+bool MySTC::ApplyWikiLinkRenameInPlace(const wxString& oldTitle, const wxString& newTitle) {
+    if (GetReadOnly() || oldTitle.IsEmpty() || newTitle.IsEmpty() || oldTitle == newTitle) {
+        return false;
+    }
+    std::string oldTitleUtf8 = WxStringToUtf8StdString(oldTitle);
+    std::string newTitleUtf8 = WxStringToUtf8StdString(newTitle);
+    if (!NoteLinkHelper::IsSafeWikiLinkTitle(newTitleUtf8)) {
+        return false;
+    }
+
+    wxString currentWx = GetValue();
+    std::string currentUtf8 = WxStringToUtf8StdString(currentWx);
+    auto rewritten = NoteLinkHelper::RewriteWikiLinksForRename(currentUtf8, oldTitleUtf8, newTitleUtf8);
+    if (rewritten.replacementCount == 0 || rewritten.edits.empty()) {
+        return false;
+    }
+
+    const bool wasModified = GetModify();
+    const int savedPos = GetCurrentPos();
+    const int savedAnchor = GetAnchor();
+    const int savedFirstLine = GetFirstVisibleLine();
+
+    std::vector<std::string> replacements;
+    replacements.reserve(rewritten.edits.size());
+    int64_t delta = 0;
+    for (const auto& edit : rewritten.edits) {
+        size_t newStart = static_cast<size_t>(static_cast<int64_t>(edit.byteStart) + delta);
+        replacements.push_back(rewritten.content.substr(newStart, edit.newByteLen));
+        delta += static_cast<int64_t>(edit.newByteLen) - static_cast<int64_t>(edit.oldByteLen);
+    }
+
+    HideWikiLinkPopup();
+    if (!wasModified) {
+        SetInitializingState(true);
+    }
+    BeginUndoAction();
+    for (size_t idx = rewritten.edits.size(); idx > 0; --idx) {
+        const auto& edit = rewritten.edits[idx - 1];
+        const auto& replUtf8 = replacements[idx - 1];
+        wxString replWx = wxString::FromUTF8(replUtf8.data(), replUtf8.size());
+        SetTargetRange(static_cast<int>(edit.byteStart), static_cast<int>(edit.byteStart + edit.oldByteLen));
+        ReplaceTarget(replWx);
+    }
+    EndUndoAction();
+
+    if (!wasModified) {
+        SetSavePoint();
+        SetInitializingState(false);
+    }
+
+    int mappedPos = static_cast<int>(NoteLinkHelper::MapByteOffsetThroughEdits(
+        static_cast<size_t>(std::max(0, savedPos)), rewritten.edits));
+    int mappedAnchor = static_cast<int>(NoteLinkHelper::MapByteOffsetThroughEdits(
+        static_cast<size_t>(std::max(0, savedAnchor)), rewritten.edits));
+    SetSelection(mappedAnchor, mappedPos);
+    SetFirstVisibleLine(savedFirstLine);
+    UpdateNoteLinkIndicators();
+    return true;
+}
+
+void MySTC::UpdateWikiLinkPopup(bool forceRefreshEntries) {
+    if (GetReadOnly() || m_isInitializing || !m_mainFrame || !m_mainFrame->m_tree) {
+        HideWikiLinkPopup();
+        return;
+    }
+
+    int curPos = GetCurrentPos();
+    int curLine = LineFromPosition(curPos);
+    int lineStart = PositionFromLine(curLine);
+    if (curPos < lineStart) {
+        HideWikiLinkPopup();
+        return;
+    }
+
+    wxString linePrefixWx = GetTextRange(lineStart, curPos);
+    std::string linePrefixUtf8 = WxStringToUtf8StdString(linePrefixWx);
+    auto trigger = NoteLinkHelper::FindWikiLinkAutocompleteQuery(linePrefixUtf8, linePrefixUtf8.size());
+    if (!trigger.has_value()) {
+        HideWikiLinkPopup();
+        return;
+    }
+
+    if (!m_wikiLinkPopup) {
+        m_wikiLinkPopup = new WikiLinkPopup(this, [this](const wxString& title) {
+            AcceptWikiLinkSelection(title);
+            SetFocus();
+        });
+    }
+
+    if (forceRefreshEntries || !m_wikiLinkPopup->IsShown()) {
+        auto entries = m_mainFrame->m_tree->CollectQuickSwitchEntries(50);
+        m_wikiLinkPopup->SetEntries(std::move(entries));
+    }
+
+    if (!m_wikiLinkPopup->UpdateFilter(trigger->query)) {
+        return;
+    }
+
+    wxPoint caretPt = PointFromPosition(curPos);
+    int lineHeight = TextHeight(curLine);
+    wxPoint screenPt = ClientToScreen(wxPoint(caretPt.x, caretPt.y + lineHeight + FromDIP(2)));
+
+    wxSize popupSize = m_wikiLinkPopup->GetSize();
+    int displayIdx = wxDisplay::GetFromWindow(this);
+    wxRect displayRect = (displayIdx != wxNOT_FOUND)
+        ? wxDisplay(displayIdx).GetClientArea()
+        : wxGetClientDisplayRect();
+
+    if (screenPt.y + popupSize.y > displayRect.GetBottom()) {
+        wxPoint abovePt = ClientToScreen(wxPoint(caretPt.x, caretPt.y));
+        screenPt.y = std::max(displayRect.GetTop(), abovePt.y - popupSize.y - FromDIP(2));
+    }
+    if (screenPt.x + popupSize.x > displayRect.GetRight()) {
+        screenPt.x = std::max(displayRect.GetLeft(), displayRect.GetRight() - popupSize.x);
+    }
+
+    m_wikiLinkPopup->SetPosition(screenPt);
+    if (!m_wikiLinkPopup->IsShown()) {
+        m_wikiLinkPopup->Show();
+    }
+}
+
+void MySTC::AcceptWikiLinkSelection(const wxString& noteTitle) {
+    if (GetReadOnly() || noteTitle.IsEmpty()) {
+        return;
+    }
+
+    int curPos = GetCurrentPos();
+    int curLine = LineFromPosition(curPos);
+    int lineStart = PositionFromLine(curLine);
+    if (curPos < lineStart) {
+        return;
+    }
+
+    wxString linePrefixWx = GetTextRange(lineStart, curPos);
+    std::string linePrefixUtf8 = WxStringToUtf8StdString(linePrefixWx);
+    auto trigger = NoteLinkHelper::FindWikiLinkAutocompleteQuery(linePrefixUtf8, linePrefixUtf8.size());
+    if (!trigger.has_value()) {
+        return;
+    }
+
+    int replaceStart = lineStart + static_cast<int>(trigger->openBracketOffset);
+    int replaceEnd = curPos;
+    // If closing "]]" already sits immediately after caret, consume it to avoid "[[Title]]]]"
+    if (replaceEnd + 2 <= GetTextLength() &&
+        GetCharAt(replaceEnd) == ']' && GetCharAt(replaceEnd + 1) == ']') {
+        replaceEnd += 2;
+    }
+
+    wxString replacement = L"[[" + noteTitle + L"]]";
+    std::string replUtf8 = WxStringToUtf8StdString(replacement);
+
+    BeginUndoAction();
+    SetTargetRange(replaceStart, replaceEnd);
+    ReplaceTarget(replacement);
+    GotoPos(replaceStart + static_cast<int>(replUtf8.size()));
+    EndUndoAction();
+
+    UpdateNoteLinkIndicators();
 }
 
 void MySTC::OnUpdatingTimer(wxTimerEvent& event) {
@@ -1497,6 +2014,17 @@ void MySTC::ApplyTheme(bool isDark) {
     ChangeAllStyleForeground(fgColor);
     InitStyles();
 
+    // 9.5 内部笔记链接指示器配色（与外部 URL 视觉区分并适配明暗主题）
+    const wxColour noteLinkColor = isDark ? wxColour(0xB8, 0x92, 0xFF) : wxColour(0x6A, 0x3E, 0xA1);
+    const wxColour noteLinkHover = isDark ? wxColour(0xD4, 0xBB, 0xFF) : wxColour(0x8A, 0x5C, 0xF5);
+    IndicatorSetForeground(INDIC_NOTELINK_HIGHLIGHT, noteLinkColor);
+    IndicatorSetHoverForeground(INDIC_NOTELINK_HIGHLIGHT, noteLinkHover);
+    IndicatorSetForeground(INDIC_NOTELINK_UNDERLINE, noteLinkColor);
+    IndicatorSetHoverForeground(INDIC_NOTELINK_UNDERLINE, noteLinkHover);
+    if (m_wikiLinkPopup) {
+        m_wikiLinkPopup->ApplyTheme(isDark);
+    }
+
     // 9. 重新应用当前配置的字体
     wxFont contentFont = ReadFontFromConfig();
     ChangeEditorFont(contentFont);
@@ -1535,6 +2063,7 @@ void MySTC::LoadContent(wxString& content, int state, std::vector<uint32_t>& sty
    
     SetReadOnly(0);
     SetInitializingState(true);
+    HideWikiLinkPopup();
     //m_currentType = stateIcon;
     ClearAll();
     m_hasCustomStyle = false;
@@ -1645,6 +2174,11 @@ void MySTC::OnStcUpdateUI(wxStyledTextEvent& event) {
             return;
         }
     }
+    if (updatedFlags & (wxSTC_UPDATE_V_SCROLL | wxSTC_UPDATE_H_SCROLL)) {
+        HideWikiLinkPopup();
+    } else if ((updatedFlags & wxSTC_UPDATE_SELECTION) && m_wikiLinkPopup && m_wikiLinkPopup->IsShown()) {
+        ScheduleWikiLinkPopupUpdate();
+    }
     if (updatedFlags & wxSTC_UPDATE_V_SCROLL) {
         UpdateRegionIndicators();
     } else {
@@ -1684,6 +2218,7 @@ void MySTC::OnStcModified(wxStyledTextEvent& event) {
             if (!GetReadOnly() && GetModify()) {
                 MarkCurrentNoteModified();
             }
+            ScheduleWikiLinkPopupUpdate();
         }
     }
 
@@ -1762,6 +2297,17 @@ void MySTC::OnStcIndicatorReleased(wxStyledTextEvent& event) {
             wxLaunchDefaultBrowser(url);
         } else {
             _wxLogMessage("已阻止不安全的链接协议: %s", url);
+        }
+        return;
+    }
+
+    // 检查鼠标是否在内部笔记链接指示器上，并且按下了 Ctrl 键
+    if ((IndicatorValueAt(INDIC_NOTELINK_HIGHLIGHT, pos) > 0) && mouseState.ControlDown()) {
+        int startPos = IndicatorStart(INDIC_NOTELINK_HIGHLIGHT, pos);
+        int endPos = IndicatorEnd(INDIC_NOTELINK_HIGHLIGHT, pos);
+        wxString rawLink = GetTextRange(startPos, endPos);
+        if (!rawLink.IsEmpty() && m_mainFrame) {
+            m_mainFrame->NavigateToNoteLink(rawLink);
         }
     }
 }
@@ -1869,8 +2415,19 @@ void MySTC::OnStcCharAdded(wxStyledTextEvent& event) {
                 EndUndoAction();
             });
         }
+        break;
+    }
+    case '[':
+    {
+        int curPos = GetCurrentPos();
+        if (!GetReadOnly() && (!m_wikiLinkPopup || !m_wikiLinkPopup->IsShown()) &&
+            curPos >= 2 && GetCharAt(curPos - 1) == '[' && GetCharAt(curPos - 2) == '[') {
+            UpdateWikiLinkPopup(true);
+        }
         return;
     }
+    default:
+        break;
     }
 }
 
@@ -1885,6 +2442,7 @@ void MySTC::OnMarginClicked(wxStyledTextEvent& event) {
 }
 
 void MySTC::OnSizeNew(wxSizeEvent& event) {
+    HideWikiLinkPopup();
     OnSize(event);
     UpdateRegionIndicators();
 }
@@ -1914,6 +2472,8 @@ void MySTC::OnContextMenu(wxCommandEvent& event) {
     Menu.Append(MainFrame::MENU_REPLACE_PASTE, L"覆盖粘贴\tCtrl-Shift-V");
     Menu.Append(MainFrame::MENU_COPY_AS_TXT, L"复制为 TXT 文件\tCtrl-Shift-T");
     Menu.Append(MainFrame::MENU_COPY_AS_MD, L"复制为 MD 文件\tCtrl-Shift-M");
+    Menu.Append(MainFrame::MENU_COPY_WIKILINK, L"复制双链 ([[标题]])");
+    Menu.Append(MainFrame::MENU_COPY_NOTE_URI, L"复制笔记链接 (note://ID)");
     Menu.AppendSeparator();
 
     lineMenu->Append(MainFrame::MENU_LINE_UP, L"上移当前行\tCtrl-Shift-Up");

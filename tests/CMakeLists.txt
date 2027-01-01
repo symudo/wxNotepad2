@@ -122,6 +122,10 @@ target_compile_definitions(note_read_debounce_test PRIVATE WXNOTEPAD2_SOURCE_DIR
 add_wxnotepad2_test(web_clipper_query_tests web_clipper_query_tests.cpp KEEP_ASSERTS)
 target_link_libraries(web_clipper_query_tests PRIVATE ${SQLITE3_TEST_TARGET})
 
+add_wxnotepad2_test(note_link_tests note_link_tests.cpp KEEP_ASSERTS)
+target_compile_definitions(note_link_tests PRIVATE NOTE_LINK_TESTS_WITH_SQLITE=1)
+target_link_libraries(note_link_tests PRIVATE ${SQLITE3_TEST_TARGET})
+
 add_wxnotepad2_test(theme_helper_tests theme_helper_tests.cpp KEEP_ASSERTS)
 
 add_wxnotepad2_test(http_append_guard_tests test_http_append_guard.cpp KEEP_ASSERTS)
