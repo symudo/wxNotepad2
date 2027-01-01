@@ -15,6 +15,7 @@
 #include <picojson/picojson.h>
 #include "MongooseServer.h"
 #include "FindMatchCache.h"
+#include "ReplaceAllFastPath.h"
 #include "HttpAppendGuard.h"
 #include "SqliteGuard.h"
 #include "SqliteTransactionGuard.h"
@@ -459,14 +460,28 @@ private:
         if (findText.IsEmpty()) return;
         wxString replaceText = m_replaceCtrl->GetValue();
 
-        const long findByteLen = static_cast<long>(findText.ToUTF8().length());
-        const long replaceByteLen = static_cast<long>(replaceText.ToUTF8().length());
+        const wxScopedCharBuffer findUtf8Buf = findText.ToUTF8();
+        const wxScopedCharBuffer replaceUtf8Buf = replaceText.ToUTF8();
+        const long findByteLen = static_cast<long>(findUtf8Buf.length());
+        const long replaceByteLen = static_cast<long>(replaceUtf8Buf.length());
         if (findByteLen <= 0) return;
 
-        const int flags = GetSearchFlags();
-        int replaceCount = 0;
+        const std::string_view findUtf8(findUtf8Buf.data(), static_cast<size_t>(findByteLen));
+        const std::string_view replaceUtf8(
+            replaceUtf8Buf.data() ? replaceUtf8Buf.data() : "",
+            static_cast<size_t>(replaceByteLen));
 
-        {
+        const int flags = GetSearchFlags();
+        const ReplaceAllFastPath::ExecutionResult fastRes = ReplaceAllFastPath::TryExecute(
+            m_stc,
+            m_stc->HasCustomStyle(),
+            findUtf8,
+            replaceUtf8,
+            flags,
+            [this]() { return MySTC::ScopedBatchEdit(m_stc); });
+
+        int replaceCount = fastRes.replaceCount;
+        if (!fastRes.usedFastPath) {
             MySTC::ScopedBatchEdit batchGuard(m_stc);
             long currentPos = 0;
             long endPos = m_stc->GetLength();

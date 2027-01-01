@@ -82,6 +82,7 @@ public:
         MySTC* m_stc = nullptr;
     };
     uint64_t GetDocumentRevision() const { return m_docRevision; }
+    bool HasCustomStyle() const { return m_hasCustomStyle; }
     void LoadContent(wxString& content, int state, std::vector<uint32_t>& styles);
     void GetStyleData(std::vector<uint32_t>& styles);
     void SetStyleData(std::vector<uint32_t>& styles);
