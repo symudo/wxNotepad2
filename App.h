@@ -51,6 +51,8 @@ public:
     }
     int GetPort() const { return m_port; }
     void SetPort(int port) { m_port = port; }
+    bool GetEnableNetServer() const { return m_enableNetServer; }
+    void SetEnableNetServer(bool enable) { m_enableNetServer = enable; }
 
     //重启功能使用
     void DelSingleInstanceChecker();
@@ -67,6 +69,7 @@ private:
     wxString g_apiToken;
     mutable std::mutex m_tokenMutex;
     int m_port = 8080;
+    bool m_enableNetServer = false;
     bool m_useExternalDB = false;
     ThemeMode m_themeMode = ThemeMode::System;
     bool m_DarkMode = false;

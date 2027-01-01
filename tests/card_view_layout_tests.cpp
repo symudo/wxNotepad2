@@ -299,6 +299,69 @@ void TestSubfolderPreviewCapping() {
     }
 }
 
+void TestWrapHighlightedSnippet() {
+    // Highlighted phrase spanning across a soft line wrap (80px = 10 ASCII chars)
+    const std::string marked = "Hello \x1Eworld foo\x1F bar";
+    auto lines = CardViewLayout::WrapHighlightedCardText(marked, 80, MockMeasureWidth);
+    EXPECT_EQ(lines.size(), 3u);
+    // Line 0: "Hello" (unhighlighted)
+    EXPECT_EQ(lines[0].size(), 1u);
+    EXPECT_EQ(lines[0][0].text, "Hello");
+    EXPECT_FALSE(lines[0][0].highlighted);
+    // Line 1: "world foo" (highlighted)
+    EXPECT_EQ(lines[1].size(), 1u);
+    EXPECT_EQ(lines[1][0].text, "world foo");
+    EXPECT_TRUE(lines[1][0].highlighted);
+    // Line 2: "bar" (unhighlighted)
+    EXPECT_EQ(lines[2].size(), 1u);
+    EXPECT_EQ(lines[2][0].text, "bar");
+    EXPECT_FALSE(lines[2][0].highlighted);
+
+    // Highlighted CJK token split across line wrap (64px = 4 CJK chars)
+    // "这是\x1E一段测试\x1F文本" -> Line 0: "这是" (normal) + "一段" (hl); Line 1: "测试" (hl) + "文本" (normal)
+    const std::string cjkMarked =
+        "\xE8\xBF\x99\xE6\x98\xAF\x1E\xE4\xB8\x80\xE6\xAE\xB5\xE6\xB5\x8B\xE8\xAF\x95\x1F\xE6\x96\x87\xE6\x9C\xAC";
+    auto cjkLines = CardViewLayout::WrapHighlightedCardText(cjkMarked, 64, MockMeasureWidth);
+    EXPECT_EQ(cjkLines.size(), 2u);
+    EXPECT_EQ(cjkLines[0].size(), 2u);
+    EXPECT_EQ(cjkLines[0][0].text, "\xE8\xBF\x99\xE6\x98\xAF");
+    EXPECT_FALSE(cjkLines[0][0].highlighted);
+    EXPECT_EQ(cjkLines[0][1].text, "\xE4\xB8\x80\xE6\xAE\xB5");
+    EXPECT_TRUE(cjkLines[0][1].highlighted);
+    EXPECT_EQ(cjkLines[1].size(), 2u);
+    EXPECT_EQ(cjkLines[1][0].text, "\xE6\xB5\x8B\xE8\xAF\x95");
+    EXPECT_TRUE(cjkLines[1][0].highlighted);
+    EXPECT_EQ(cjkLines[1][1].text, "\xE6\x96\x87\xE6\x9C\xAC");
+    EXPECT_FALSE(cjkLines[1][1].highlighted);
+
+    // Verify binary-search wrapping does far fewer measureWidth calls than per-character looping
+    std::string longSnippet = "prefix ";
+    for (int i = 0; i < 40; ++i) {
+        longSnippet += "\x1Eword\x1F ";
+    }
+    size_t measureCalls = 0;
+    auto countingMeasure = [&](std::string_view sv) -> int {
+        ++measureCalls;
+        return MockMeasureWidth(sv);
+    };
+    auto wrappedLong = CardViewLayout::WrapHighlightedCardText(longSnippet, 200, countingMeasure);
+    EXPECT_TRUE(wrappedLong.size() >= 3u);
+    // Plain length is ~207 chars; binary search over ~9 lines takes well under 100 calls (vs >200 per-char)
+    EXPECT_TRUE(measureCalls < 120u);
+
+    // Verify CardLayoutCache::GetOrComputeHighlighted caches height & invalidates on width change
+    CardViewLayout::CardLayoutMetrics metrics;
+    CardViewLayout::CardLayoutCache cache;
+    cache.Reset(1, 300);
+    const auto& hlLayout = cache.GetOrComputeHighlighted(0, marked, metrics, MockMeasureWidth);
+    EXPECT_TRUE(hlLayout.valid);
+    EXPECT_TRUE(hlLayout.height > 0);
+    EXPECT_FALSE(hlLayout.highlightedLines.empty());
+    EXPECT_TRUE(cache.GetCachedHeight(0).has_value());
+    EXPECT_TRUE(cache.OnPanelWidthChanged(120));
+    EXPECT_FALSE(cache.GetCachedHeight(0).has_value());
+}
+
 } // namespace
 
 int main() {
@@ -308,6 +371,7 @@ int main() {
     TestEllipsizeEnd();
     TestHeightCacheInvalidation();
     TestSubfolderPreviewCapping();
+    TestWrapHighlightedSnippet();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " test(s) failed.\n";

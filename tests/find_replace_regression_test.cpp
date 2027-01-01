@@ -1,4 +1,5 @@
 #include "../FindMatchCache.h"
+#include "../ReplaceAllFastPath.h"
 
 #include <wx/wx.h>
 #include <wx/evtloop.h>
@@ -51,6 +52,8 @@ public:
     int updatingTimerRestartCount = 0;
     int statusBarUpdateCount = 0;
     int findTextCallCount = 0;
+    int modifiedEventCount = 0;
+    int replaceAllScintillaCalls = 0;
     bool showMatchesIndicator = true;
 
     explicit TestSTC(wxWindow* parent)
@@ -60,6 +63,15 @@ public:
     }
 
     uint64_t GetDocumentRevision() const { return m_docRevision; }
+    bool HasCustomStyle() const { return m_hasCustomStyle; }
+
+    void ApplyStyle(int pos, int style, int length) {
+        if (style != 0 && length > 0) {
+            m_hasCustomStyle = true;
+        }
+        StartStyling(pos);
+        SetStyling(length, style);
+    }
 
     void ResetCounters() {
         scheduleAutoSaveCount = 0;
@@ -68,6 +80,8 @@ public:
         updatingTimerRestartCount = 0;
         statusBarUpdateCount = 0;
         findTextCallCount = 0;
+        modifiedEventCount = 0;
+        replaceAllScintillaCalls = 0;
     }
 
     long CountedFindText(long minPos, long maxPos, const wxString& text, int flags = 0) {
@@ -78,6 +92,7 @@ public:
     void LoadContent(const wxString& content, bool readOnly = false) {
         SetReadOnly(false);
         m_isInitializing = true;
+        m_hasCustomStyle = false;
         ClearAll();
         SetText(content);
         EmptyUndoBuffer();
@@ -120,6 +135,7 @@ private:
     int m_lastBatchUiSelStart = -1;
     int m_lastBatchUiSelEnd = -1;
     bool m_isInitializing = false;
+    bool m_hasCustomStyle = false;
 
     void BeginBatchEdit() {
         if (m_batchEditDepth == 0) {
@@ -176,6 +192,7 @@ private:
         int modType = event.GetModificationType();
         const bool isTextChange = (modType & (wxSTC_MOD_INSERTTEXT | wxSTC_MOD_DELETETEXT)) != 0;
         if (isTextChange) {
+            ++modifiedEventCount;
             ++m_docRevision;
         }
         if (m_batchEditDepth > 0) {
@@ -326,8 +343,11 @@ public:
         UpdateMatchCount();
     }
 
+    bool lastReplaceUsedFastPath = false;
+
     int ReplaceAllBatched() {
         m_findDebounceTimer.Stop();
+        lastReplaceUsedFastPath = false;
         if (m_stc->GetReadOnly()) {
             m_statusLabel->SetLabel(L"只读模式");
             return 0;
@@ -335,26 +355,53 @@ public:
         wxString findText = m_findCtrl->GetValue();
         if (findText.IsEmpty()) return 0;
         wxString replaceText = m_replaceCtrl->GetValue();
-        const long findByteLen = static_cast<long>(findText.ToUTF8().length());
-        const long replaceByteLen = static_cast<long>(replaceText.ToUTF8().length());
+        const wxScopedCharBuffer findUtf8Buf = findText.ToUTF8();
+        const wxScopedCharBuffer replaceUtf8Buf = replaceText.ToUTF8();
+        const long findByteLen = static_cast<long>(findUtf8Buf.length());
+        const long replaceByteLen = static_cast<long>(replaceUtf8Buf.length());
         if (findByteLen <= 0) return 0;
 
-        int replaceCount = 0;
-        {
+        const std::string_view findUtf8(findUtf8Buf.data(), static_cast<size_t>(findByteLen));
+        const std::string_view replaceUtf8(
+            replaceUtf8Buf.data() ? replaceUtf8Buf.data() : "",
+            static_cast<size_t>(replaceByteLen));
+
+        const ReplaceAllFastPath::ExecutionResult fastRes = ReplaceAllFastPath::TryExecute(
+            m_stc,
+            m_stc->HasCustomStyle(),
+            findUtf8,
+            replaceUtf8,
+            m_flags,
+            [this]() { return TestSTC::ScopedBatchEdit(m_stc); },
+            ReplaceAllFastPath::SpanOptions{},
+            &m_stc->replaceAllScintillaCalls);
+
+        int replaceCount = fastRes.replaceCount;
+        const bool usedFastPath = fastRes.usedFastPath;
+
+        if (!usedFastPath) {
             TestSTC::ScopedBatchEdit batchGuard(m_stc);
+            ++m_stc->replaceAllScintillaCalls;
             long currentPos = 0;
             long endPos = m_stc->GetLength();
             while (currentPos < endPos) {
+                ++m_stc->replaceAllScintillaCalls;
                 long foundPos = m_stc->FindText(currentPos, endPos, findText, m_flags);
                 if (foundPos == -1) break;
+                ++m_stc->replaceAllScintillaCalls;
                 m_stc->SetTargetStart(foundPos);
+                ++m_stc->replaceAllScintillaCalls;
                 m_stc->SetTargetEnd(foundPos + findByteLen);
+                ++m_stc->replaceAllScintillaCalls;
                 m_stc->ReplaceTarget(replaceText);
                 currentPos = foundPos + replaceByteLen;
+                ++m_stc->replaceAllScintillaCalls;
                 endPos = m_stc->GetLength();
                 ++replaceCount;
             }
         }
+
+        lastReplaceUsedFastPath = usedFastPath;
         InvalidateCache();
         m_statusLabel->SetLabel(wxString::Format(L"已替换 %d 处", replaceCount));
         return replaceCount;
@@ -706,13 +753,12 @@ public:
         // Apply custom inline styles on untouched ranges (KEEP_0000 and TAIL_0999)
         const int keepPos = 0;
         const int keepLen = 9; // "KEEP_0000"
-        stc->StartStyling(keepPos);
-        stc->SetStyling(keepLen, TestSTC::STYLE_BOLD);
+        stc->ApplyStyle(keepPos, TestSTC::STYLE_BOLD, keepLen);
 
         const int tailMarkerPos = stc->FindText(0, stc->GetLength(), L"TAIL_0999");
         assert(tailMarkerPos > 0);
-        stc->StartStyling(tailMarkerPos);
-        stc->SetStyling(9, TestSTC::STYLE_RED);
+        stc->ApplyStyle(tailMarkerPos, TestSTC::STYLE_RED, 9);
+        assert(stc->HasCustomStyle());
 
         // Verify styles before ReplaceAll
         assert(stc->GetStyleAt(keepPos) == TestSTC::STYLE_BOLD);

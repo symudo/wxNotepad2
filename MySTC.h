@@ -10,6 +10,7 @@ static const char* s_pUrlRegEx = HYPLNK_REGEX_FULL;
 static const char* s_pColorRegEx = "#([0-9a-fA-F]){8}|#([0-9a-fA-F]){6}";
 
 class MainFrame;
+class WikiLinkPopup;
 
 struct OutlineItem;
 struct OutlineRange {
@@ -82,6 +83,7 @@ public:
         MySTC* m_stc = nullptr;
     };
     uint64_t GetDocumentRevision() const { return m_docRevision; }
+    bool HasCustomStyle() const { return m_hasCustomStyle; }
     void LoadContent(wxString& content, int state, std::vector<uint32_t>& styles);
     void GetStyleData(std::vector<uint32_t>& styles);
     void SetStyleData(std::vector<uint32_t>& styles);
@@ -103,6 +105,8 @@ public:
     void ChangeEditorFont(const wxFont& rawFont);
     void UpdateLineNumberMarginWidth(bool force = false);
     void ApplyTheme(bool isDark);
+    void HideWikiLinkPopup();
+    bool ApplyWikiLinkRenameInPlace(const wxString& oldTitle, const wxString& newTitle);
 
     void SetPreviewPicLength(int length) { m_imagePreview->m_maxsize = length; }
     enum STYLE_TYPE {
@@ -125,6 +129,8 @@ private:
         INDIC_COLOR_FULLBOX,
         INDIC_COLOR_TEXTFORE,
         INDIC_MATCHES_HIGHLIGHT,
+        INDIC_NOTELINK_HIGHLIGHT,
+        INDIC_NOTELINK_UNDERLINE,
         //INDIC_ALARM_MATCH,//显示生效中、过期等状态
         //INDIC_LINK_MATCH,
     };
@@ -136,6 +142,8 @@ private:
     };
     // 悬停预览窗口实例
     ImagePreviewPopup* m_imagePreview = nullptr;
+    WikiLinkPopup* m_wikiLinkPopup = nullptr;
+    bool m_wikiLinkUpdatePending = false;
 
     // 跟踪上一个悬停的位置，避免重复处理
     int m_lastHoverPos = -1;
@@ -186,16 +194,21 @@ private:
     void OnMouseLeave(wxMouseEvent& event);
     void OnKeyDown2(wxKeyEvent& event);
     void OnKeyUp(wxKeyEvent& event);
+    void OnKillFocus(wxFocusEvent& event);
     void OnUpdatingTimer(wxTimerEvent& event);
     // 核心功能函数
     void InitRegExprAndIndicators();
     void InitStyles();
     void UpdateUrlIndicators();
+    void UpdateNoteLinkIndicators();
     void UpdateColorIndicators();
     void UpdateCustomFolding();
     //void SetLineFoldLevel(int line, int level);
     void UpdateMatchesIndicator();
     void ShowImagePreview(int x, int y, wxString& url);
+    void UpdateWikiLinkPopup(bool forceRefreshEntries = false);
+    void ScheduleWikiLinkPopupUpdate();
+    void AcceptWikiLinkSelection(const wxString& noteTitle);
     //所有的可视范围内更新indicator都在同样的事件处理函数中调用。
     void UpdateRegionIndicators();
     //void UpdateExtensionIndicators(int);//根据节点类型专用的指示器

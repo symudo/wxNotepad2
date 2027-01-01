@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace CardViewLayout {
@@ -18,6 +19,18 @@ struct Utf8CodePoint {
     size_t byteOffset = 0;
     size_t byteLength = 0;
 };
+
+struct WrappedLineSpan {
+    size_t byteStart = 0;
+    size_t byteLength = 0;
+};
+
+struct HighlightedRun {
+    std::string text;
+    bool highlighted = false;
+};
+
+using WrappedHighlightedLine = std::vector<HighlightedRun>;
 
 inline size_t DecodeUtf8Char(std::string_view text, size_t offset, char32_t& outCodePoint) {
     if (offset >= text.size()) {
@@ -132,22 +145,22 @@ inline bool IsBreakAfterChar(char32_t cp) {
            cp == U'-' || cp == U'/' || cp == U'\\';
 }
 
-inline std::vector<std::string> WrapCardText(
+inline std::vector<WrappedLineSpan> WrapCardTextWithSpans(
     std::string_view text,
     int maxWidth,
     const MeasureTextWidthFn& measureWidth) {
-    std::vector<std::string> lines;
+    std::vector<WrappedLineSpan> spans;
     if (text.empty()) {
-        return lines;
+        return spans;
     }
 
-    auto emitParagraph = [&](std::string_view para) {
+    auto emitParagraph = [&](size_t paraOffset, std::string_view para) {
         if (para.empty()) {
-            lines.emplace_back();
+            spans.push_back(WrappedLineSpan{ paraOffset, 0 });
             return;
         }
         if (maxWidth <= 0 || !measureWidth || measureWidth(para) <= maxWidth) {
-            lines.emplace_back(para);
+            spans.push_back(WrappedLineSpan{ paraOffset, para.size() });
             return;
         }
 
@@ -159,7 +172,7 @@ inline std::vector<std::string> WrapCardText(
             const size_t startByte = cps[curCp].byteOffset;
             const std::string_view remaining = para.substr(startByte);
             if (measureWidth(remaining) <= maxWidth) {
-                lines.emplace_back(remaining);
+                spans.push_back(WrappedLineSpan{ paraOffset + startByte, remaining.size() });
                 break;
             }
 
@@ -186,7 +199,7 @@ inline std::vector<std::string> WrapCardText(
             // Always advance by at least 1 code point so narrow viewports never infinite-loop.
             const size_t fitEnd = (bestFit > curCp) ? bestFit : (curCp + 1);
             if (fitEnd >= totalCps) {
-                lines.emplace_back(remaining);
+                spans.push_back(WrappedLineSpan{ paraOffset + startByte, remaining.size() });
                 break;
             }
 
@@ -220,7 +233,7 @@ inline std::vector<std::string> WrapCardText(
             }
 
             const size_t emitEndByte = (emitEndCp < totalCps) ? cps[emitEndCp].byteOffset : para.size();
-            lines.emplace_back(para.substr(startByte, emitEndByte - startByte));
+            spans.push_back(WrappedLineSpan{ paraOffset + startByte, emitEndByte - startByte });
 
             curCp = breakCp;
             if (skipNextWhitespace) {
@@ -235,10 +248,10 @@ inline std::vector<std::string> WrapCardText(
     while (pos <= text.size()) {
         size_t nlPos = text.find_first_of("\r\n", pos);
         if (nlPos == std::string_view::npos) {
-            emitParagraph(text.substr(pos));
+            emitParagraph(pos, text.substr(pos));
             break;
         }
-        emitParagraph(text.substr(pos, nlPos - pos));
+        emitParagraph(pos, text.substr(pos, nlPos - pos));
         if (text[nlPos] == '\r' && nlPos + 1 < text.size() && text[nlPos + 1] == '\n') {
             pos = nlPos + 2;
         } else {
@@ -246,7 +259,116 @@ inline std::vector<std::string> WrapCardText(
         }
     }
 
+    return spans;
+}
+
+inline std::vector<std::string> WrapCardText(
+    std::string_view text,
+    int maxWidth,
+    const MeasureTextWidthFn& measureWidth) {
+    const std::vector<WrappedLineSpan> spans = WrapCardTextWithSpans(text, maxWidth, measureWidth);
+    std::vector<std::string> lines;
+    lines.reserve(spans.size());
+    for (const auto& span : spans) {
+        lines.emplace_back(text.substr(span.byteStart, span.byteLength));
+    }
     return lines;
+}
+
+// Wraps an FTS5 snippet containing control-character highlight markers (startMarker/endMarker)
+// using the same binary-search line wrapping as WrapCardText (no per-character width loop),
+// then slices the highlight byte intervals onto each wrapped line.
+inline std::vector<WrappedHighlightedLine> WrapHighlightedCardText(
+    std::string_view markedUtf8,
+    int maxWidth,
+    const MeasureTextWidthFn& measureWidth,
+    char startMarker = '\x1E',
+    char endMarker = '\x1F') {
+    std::vector<WrappedHighlightedLine> result;
+    if (markedUtf8.empty()) {
+        return result;
+    }
+
+    std::string plainText;
+    plainText.reserve(markedUtf8.size());
+    std::vector<std::pair<size_t, size_t>> highlightRanges;
+
+    bool inHighlight = false;
+    size_t runStart = 0;
+    auto flushPiece = [&](std::string_view piece, bool highlighted) {
+        if (piece.empty()) {
+            return;
+        }
+        const size_t plainStart = plainText.size();
+        plainText.append(piece.data(), piece.size());
+        const size_t plainEnd = plainText.size();
+        if (highlighted) {
+            if (!highlightRanges.empty() && highlightRanges.back().second == plainStart) {
+                highlightRanges.back().second = plainEnd;
+            } else {
+                highlightRanges.emplace_back(plainStart, plainEnd);
+            }
+        }
+    };
+
+    for (size_t i = 0; i < markedUtf8.size(); ++i) {
+        const char ch = markedUtf8[i];
+        if (ch == startMarker) {
+            flushPiece(markedUtf8.substr(runStart, i - runStart), inHighlight);
+            inHighlight = true;
+            runStart = i + 1;
+        } else if (ch == endMarker) {
+            flushPiece(markedUtf8.substr(runStart, i - runStart), inHighlight);
+            inHighlight = false;
+            runStart = i + 1;
+        }
+    }
+    flushPiece(markedUtf8.substr(runStart), inHighlight);
+
+    if (plainText.empty()) {
+        return result;
+    }
+
+    const std::vector<WrappedLineSpan> spans = WrapCardTextWithSpans(plainText, maxWidth, measureWidth);
+    result.reserve(spans.size());
+
+    size_t rangeIdx = 0;
+    for (const auto& span : spans) {
+        WrappedHighlightedLine line;
+        const size_t lineStart = span.byteStart;
+        const size_t lineEnd = span.byteStart + span.byteLength;
+
+        while (rangeIdx < highlightRanges.size() && highlightRanges[rangeIdx].second <= lineStart) {
+            ++rangeIdx;
+        }
+
+        size_t cursor = lineStart;
+        size_t scanIdx = rangeIdx;
+        while (scanIdx < highlightRanges.size() && highlightRanges[scanIdx].first < lineEnd) {
+            const size_t hlStart = std::max(cursor, highlightRanges[scanIdx].first);
+            const size_t hlEnd = std::min(lineEnd, highlightRanges[scanIdx].second);
+            if (hlStart > cursor) {
+                line.push_back(HighlightedRun{ plainText.substr(cursor, hlStart - cursor), false });
+            }
+            if (hlEnd > hlStart) {
+                line.push_back(HighlightedRun{ plainText.substr(hlStart, hlEnd - hlStart), true });
+            }
+            cursor = hlEnd;
+            if (highlightRanges[scanIdx].second <= lineEnd) {
+                ++scanIdx;
+            } else {
+                break;
+            }
+        }
+        rangeIdx = scanIdx;
+
+        if (cursor < lineEnd) {
+            line.push_back(HighlightedRun{ plainText.substr(cursor, lineEnd - cursor), false });
+        }
+        result.push_back(std::move(line));
+    }
+
+    return result;
 }
 
 inline std::string EllipsizeTextEnd(
@@ -308,6 +430,7 @@ struct CardLayoutMetrics {
 struct CachedCardLayout {
     int height = 0;
     std::vector<std::string> wrappedLines;
+    std::vector<WrappedHighlightedLine> highlightedLines;
     bool valid = false;
 };
 
@@ -352,6 +475,7 @@ public:
         for (auto& entry : m_entries) {
             entry.valid = false;
             entry.wrappedLines.clear();
+            entry.highlightedLines.clear();
         }
     }
 
@@ -378,8 +502,32 @@ public:
         CachedCardLayout& entry = m_entries[index];
         if (!entry.valid) {
             const int wrapWidth = ComputeWrapWidth(m_panelWidth, metrics);
+            entry.highlightedLines.clear();
             entry.wrappedLines = WrapCardText(contentPreview, wrapWidth, measureWidth);
             entry.height = ComputeCardHeight(entry.wrappedLines.size(), metrics);
+            entry.valid = true;
+            ++m_computeCount;
+        }
+        return entry;
+    }
+
+    const CachedCardLayout& GetOrComputeHighlighted(
+        size_t index,
+        std::string_view markedPreview,
+        const CardLayoutMetrics& metrics,
+        const MeasureTextWidthFn& measureWidth,
+        char startMarker = '\x1E',
+        char endMarker = '\x1F') {
+        if (index >= m_entries.size()) {
+            m_entries.resize(index + 1);
+        }
+        CachedCardLayout& entry = m_entries[index];
+        if (!entry.valid) {
+            const int wrapWidth = ComputeWrapWidth(m_panelWidth, metrics);
+            entry.wrappedLines.clear();
+            entry.highlightedLines = WrapHighlightedCardText(
+                markedPreview, wrapWidth, measureWidth, startMarker, endMarker);
+            entry.height = ComputeCardHeight(entry.highlightedLines.size(), metrics);
             entry.valid = true;
             ++m_computeCount;
         }

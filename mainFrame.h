@@ -10,6 +10,7 @@
 #include "wx/simplebook.h"  
 #include <wx/webrequest.h>
 #include "MySTC.h"
+#include "NoteReadHelper.h"
 #include "NoteRevisionManager.h"
 
 class MyTreeCtrl;
@@ -20,6 +21,7 @@ class MyTrayIcon;
 class TagDialog;
 class FontStylePanel;
 class FindReplaceBar;
+class BacklinksPanel;
 class wxWebRequestEvent;
 //class MyStatBar;
 struct OutlineItem {
@@ -38,15 +40,23 @@ public:
     bool SaveNoteContent(int noteID, bool forceRevision = false);
     void ScheduleAutoSave();
     void FlushAutoSave(bool forceRevision = false);
+    void FlushPendingAccessTime();
+    void CancelPendingAccessTime(int noteID);
     void ResetAutoSaveSession();
     bool SaveCurrentNoteIfModified(bool forceRevision = false);
     bool IsExiting() const { return m_exiting; }
     int GetCurrentNoteID() const { return m_currentNoteID; }
+    int GetCurrentPathID() const { return m_currentPathID; }
+    void NavigateToNoteLink(const wxString& rawLink);
+    bool NavigateToNoteById(int pathId);
+    void RefreshBacklinks();
     int GetCurrentSimplebookPageID() { return m_simplebook->GetSelection(); }
     void SyncFindBarReadOnlyState();
     void FreezeSplitter()const { m_splitter->Freeze(); }
     void ThawSplitter()const { m_splitter->Thaw(); }
-    bool RestartServer();
+    bool RestartServer(int fallbackPort = -1, const wxString& fallbackToken = wxEmptyString);
+    bool IsNetServerRunning() const;
+    void OpenWebClipperSetupPage(wxWindow* dialogParent = nullptr);
 
     MySTC* m_scintilla;
     MyCardViewPanel* m_cardViewPanel;
@@ -83,6 +93,7 @@ public:
         MENU_QUICK_SWITCH,
         MENU_DELETE_HOTKEY,
         // 工具菜单
+        MENU_OPEN_SETUP_PAGE,
         MENU_GLOBAL_SETTINGS,
         MENU_EDIT_CONFIGFILE,
         MENU_CHECK_UPDATE,
@@ -107,6 +118,8 @@ public:
         MENU_REPLACE_PASTE,
         MENU_COPY_AS_TXT,
         MENU_COPY_AS_MD,
+        MENU_COPY_WIKILINK,
+        MENU_COPY_NOTE_URI,
         MENU_CHANGE_ENCODING,
         MENU_ENCODING_BASE,
         MENU_ENCODING_TOP = MENU_ENCODING_BASE + 100,
@@ -164,10 +177,8 @@ public:
         //控件
         ID_Notebook,
         ID_Scintilla,
-        ID_TextCtrl,
         ID_TreeCtrl,
         ID_CardViewPanel,
-        ID_Searchbox,
         ID_Choice,
         //Tree菜单项
         MENU_NEW_TAG,
@@ -183,7 +194,6 @@ public:
         MENU_ICON_CHANGE_STYLE_TOP = MENU_ICON_CHANGE_STYLE_BASE + 20,
         MENU_ICON_CHANGE_COLOR_BASE,
         MENU_ICON_CHANGE_COLOR_TOP = MENU_ICON_CHANGE_COLOR_BASE + 10,
-        MENU_ADD_TAG,
         MENU_REMOVE_TAG,
         MENU_CUSTOM_LINK_BASE,
         MENU_CUSTOM_LINK_TOP = MENU_CUSTOM_LINK_BASE + 10,
@@ -198,6 +208,7 @@ public:
         ID_HOTKEY_FOCUSTREE,
         ID_HOTKEY_FOCUSEDITOR,
         ID_TIMER_AUTOSAVE,
+        ID_TIMER_ACCESS_TIME,
         //快速切换菜单，由OnUpdateQuickSwitchMenu管理
         MENU_QUICK_SWITCH_BASE = wxID_HIGHEST + 200, // 快速切换子菜单的基ID
         MENU_DELETE_HOTKEY_BASE = wxID_HIGHEST + 250,
@@ -213,6 +224,7 @@ public:
     void ApplyToolBarTheme(bool isDark);
     void UpdateToolBarIcons();
     void ShowPreRendered();
+    void SetPendingSearchJump(const wxString& query, int pathId = -1);
 
 private:
     wxSplitterWindow* m_splitter;
@@ -222,6 +234,7 @@ private:
     wxStaticText* m_trashBannerLabel = nullptr;
     wxButton* m_trashRestoreBtn = nullptr;
     FindReplaceBar* m_findBar = nullptr;
+    BacklinksPanel* m_backlinksPanel = nullptr;
     MyTrayIcon* m_trayIcon = nullptr;
     wxArrayString* m_ClipboardBlackList = nullptr;
     wxChoice* m_Choice = nullptr;
@@ -230,6 +243,8 @@ private:
     FontStylePanel* m_stylePopup = nullptr;
     std::vector<OutlineItem> m_outlineList;
     wxString m_lastGlobalSearchText;
+    wxString m_pendingSearchQuery;
+    int m_pendingSearchPathId = -1;
     int m_quickSwitchMenuIds[9] = { 0 };
     bool m_EnableClipboardToSTC = false;
     bool m_closeToTray;
@@ -241,9 +256,12 @@ private:
     bool m_exiting = false;
     int m_savedSplitterPos = 400;
     int m_currentNoteID = -1;
+    int m_currentPathID = -1;
     int m_autoSaveDelayMs = 1000;
     NoteRevision::RevisionConfig m_revisionConfig;
     wxTimer m_autoSaveTimer;
+    wxTimer m_accessTimeTimer;
+    NoteReadHelper::AccessTimeDebouncer m_accessTimeDebouncer;
     wxWebRequest m_updateRequest;
     HWND m_hMainFrame;
     MongooseServer* m_server;
@@ -260,7 +278,9 @@ private:
     void InitUI();
     void InitBind();
     void UpdateTrashBanner(bool show);
-    bool StartServer();
+    bool StartServer(bool showErrorDialog = true);
+    void PersistNetServerEnabled(bool enabled);
+    void SyncNetServerMenuCheck();
 
     void OnQuit(wxCommandEvent& event);
     bool PersistStateBeforeExit(bool closeDialogs = true);
@@ -270,9 +290,12 @@ private:
     void OnCopyAll(wxCommandEvent& event);
     void OnReplacePaste(wxCommandEvent& event);
     void OnCopyAsFile(const wxString& ext);
+    void OnCopyNoteLink(bool asWikiLink);
     void OnNewNoteFromClipboard(wxCommandEvent& event);
     void OnToggleTree(wxCommandEvent& event);
     void TouchNoteAccessTime(int noteID);
+    void ScheduleTouchNoteAccessTime(int noteID);
+    void OnAccessTimeTimer(wxTimerEvent& event);
     void OnAutoSaveTimer(wxTimerEvent& event);
     void OnActivate(wxActivateEvent& event);
     void OnShowNoteContent(ShowNoteContentEvent& event);

@@ -27,7 +27,12 @@
 #include <wx/app.h>
 #include "App.h"
 #include "CustomLinkHelper.h"
+#include "Fts5CharTokenizer.h"
+#include "HelperCore.h"
+#include "NoteLinkHelper.h"
 #include "NoteExportHelper.h"
+#include "SearchAndVersionHelper.h"
+#include "StyleCodec.h"
 #include <wx/iconbndl.h>
 
 inline wxIconBundle LoadAppIconBundle() {
@@ -144,7 +149,12 @@ namespace ThemeColours {
     inline const wxColour DarkTextPrimary(0xD4, 0xD4, 0xD4);     // #D4D4D4 主要文字
     inline const wxColour DarkTextSecondary(0x85, 0x85, 0x85);   // #858585 次要文字/行号文字
     inline const wxColour DarkSelection(0x26, 0x4F, 0x78);       // #264F78 编辑器选中底色
-    inline const wxColour DarkCaret(0xFF, 0xFF, 0xFF);           // 白色光标
+    inline const wxColour DarkCardHoverBg(0x2A, 0x2D, 0x2E);     // #2A2D2E 卡片悬停背景
+    inline const wxColour DarkCardSelectedBg(0x23, 0x35, 0x47);  // #233547 卡片选中背景
+    inline const wxColour DarkCardTitleHoverBg(0x22, 0x4D, 0x4C);// #224D4C 卡片标题悬停背景
+    inline const wxColour DarkCardFocusRing(0x37, 0x94, 0xFF);   // #3794FF 卡片选中焦点框
+    inline const wxColour DarkHighlightBg(0x61, 0x4A, 0x19);     // #614A19 搜索片段高亮背景
+    inline const wxColour DarkHighlightFg(0xFF, 0xE5, 0x8F);     // #FFE58F 搜索片段高亮文字
 
     inline const wxColour LightBgBase(0xFF, 0xFF, 0xFF);         // #FFFFFF 主背景
     inline const wxColour LightBgSecondary(0xF0, 0xF0, 0xF0);    // #F0F0F0 工具栏/状态栏/行号背景
@@ -152,18 +162,13 @@ namespace ThemeColours {
     inline const wxColour LightTextSecondary(0x66, 0x66, 0x66);  // #666666 次要文字
     inline const wxColour LightLineNumberFg(0x00, 0x80, 0x80);   // #008080 经典青绿行号文字
     inline const wxColour LightSelection(0xAD, 0xD6, 0xFF);      // 浅蓝选中底色
-    inline const wxColour LightCaret(0x00, 0x00, 0x00);          // 黑色光标
+    inline const wxColour LightCardHoverBg(0xF3, 0xF7, 0xFA);    // #F3F7FA 卡片悬停背景
+    inline const wxColour LightCardSelectedBg(0xE8, 0xF2, 0xFC); // #E8F2FC 卡片选中背景
+    inline const wxColour LightCardTitleHoverBg(0x95, 0xD3, 0xA8);// #95D3A8 卡片标题悬停背景
+    inline const wxColour LightCardFocusRing(0x00, 0x66, 0xCC);  // #0066CC 卡片选中焦点框
+    inline const wxColour LightHighlightBg(0xFF, 0xEB, 0x7F);    // #FFEB7F 搜索片段高亮背景
+    inline const wxColour LightHighlightFg(0x00, 0x00, 0x00);    // #000000 搜索片段高亮文字
 }
-
-#define MAX_PREVIEW_LEN 250 //预览最大长度;
-#define MAX_PREVIEW_LINES 10 //预览最大行数;
-#define MAX_PREVIEW_FETCH_LEN 1024 //数据库预览查询最大抓取字符数;
-#define PREVIEW_STR_HELPER(x) #x
-#define PREVIEW_STR(x) PREVIEW_STR_HELPER(x)
-#define MAX_PREVIEW_FETCH_LEN_STR PREVIEW_STR(MAX_PREVIEW_FETCH_LEN)
-
-static_assert(MAX_PREVIEW_FETCH_LEN >= MAX_PREVIEW_LEN + 1,
-              "MAX_PREVIEW_FETCH_LEN must be at least MAX_PREVIEW_LEN + 1");
 
 inline wxString CutStringForPreview(const wxString& str) {
     if (str.IsEmpty()) {
@@ -172,59 +177,7 @@ inline wxString CutStringForPreview(const wxString& str) {
     if (str.Length() <= MAX_PREVIEW_LEN) {
         return str;
     }
-
-    constexpr size_t limit = MAX_PREVIEW_LEN - 3;
-    wxString result;
-    result.reserve(MAX_PREVIEW_LEN);
-
-    const size_t totalLen = str.Length();
-    size_t pos = 0;
-    size_t currentLen = 0;
-    size_t lineCount = 0;
-    bool hasMoreLines = false;
-
-    while (pos <= totalLen && lineCount < MAX_PREVIEW_LINES) {
-        const size_t nlPos = str.find('\n', pos);
-        const bool foundNl = (nlPos != wxString::npos);
-        const size_t lineLen = foundNl ? (nlPos - pos) : (totalLen - pos);
-
-        const size_t sep = (lineCount > 0 ? 1 : 0);
-        if (currentLen + lineLen + sep > limit) {
-            if (currentLen + sep < limit) {
-                const size_t remaining = limit - currentLen - sep;
-                if (sep > 0) {
-                    result += "\n";
-                }
-                result += str.Mid(pos, remaining);
-            }
-            result += "...";
-            return result;
-        }
-
-        if (sep > 0) {
-            result += "\n";
-            currentLen++;
-        }
-        if (lineLen > 0) {
-            result += str.Mid(pos, lineLen);
-            currentLen += lineLen;
-        }
-        lineCount++;
-
-        if (!foundNl) {
-            break;
-        }
-        pos = nlPos + 1;
-        if (lineCount == MAX_PREVIEW_LINES) {
-            hasMoreLines = true;
-        }
-    }
-
-    if (hasMoreLines) {
-        result += "...";
-    }
-
-    return result;
+    return wxString(HelperCore::CutStringForPreview(str.ToStdWstring()));
 }
 
 inline bool IsDarkColour(const wxColour& colour) {
@@ -360,27 +313,6 @@ inline int te_is_op(const char* const expr) {
 inline bool IsBlankChar(const char ch) {
     return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r';
 }
-inline int isDelimiter(const char* p, int nBytes) {
-    if (nBytes < 1) return 0;
-    unsigned char c = (unsigned char)p[0];
-    return (c == ' ' || c == '\r' || c == '\t' || c == '\n');
-}
-
-// 检查是否为有效的 UTF-8 字符开头
-inline int isUtf8StartByte(unsigned char c) {
-    return (c & 0xC0) != 0x80;
-}
-
-// 获取 UTF-8 字符的字节数
-inline int utf8CharLen(const char* p, int nBytes) {
-    if (nBytes == 0) return 0;
-    unsigned char c = (unsigned char)p[0];
-    if (c < 0x80) return 1;
-    if ((c & 0xE0) == 0xC0 && nBytes >= 2) return 2;
-    if ((c & 0xF0) == 0xE0 && nBytes >= 3) return 3;
-    if ((c & 0xF8) == 0xF0 && nBytes >= 4) return 4;
-    return 1;
-}
 
 //SQL返回的时间字符串转换
 inline wxString CovertToLocalTime(const char* timestamp) {
@@ -477,23 +409,9 @@ struct PathInfo {
     bool isDir;
     int depth;
     bool operator<(const PathInfo& other) const {
-        if (this->fullpath != other.fullpath) {
-            // 按路径组件逐段比较：将路径分隔符视为最小序数，保证 dir 及其子孙严格连续排在 dir1/dir-2 之前
-            const size_t n1 = this->fullpath.length();
-            const size_t n2 = other.fullpath.length();
-            const size_t minLen = std::min(n1, n2);
-            for (size_t i = 0; i < minLen; ++i) {
-                wxUniChar c1 = this->fullpath[i];
-                wxUniChar c2 = other.fullpath[i];
-                int k1 = (c1 == L'\\' || c1 == L'/') ? -1 : static_cast<int>(c1.GetValue());
-                int k2 = (c2 == L'\\' || c2 == L'/') ? -1 : static_cast<int>(c2.GetValue());
-                if (k1 != k2) {
-                    return k1 < k2;
-                }
-            }
-            return n1 < n2;
-        }
-        return this->isDir > other.isDir;
+        return HelperCore::ComparePathInfoLess(
+            this->fullpath.ToStdWstring(), this->isDir,
+            other.fullpath.ToStdWstring(), other.isDir);
     }
 };
 
@@ -590,27 +508,12 @@ inline int ConvertWxKeyToWinVK(int wxKey) {
     return 0; // 无法识别的键码返回 0
 }
 
-//字符串replace
-inline wxString ReplaceFirstOccurrence(const wxString& input, const wxString& searchStr, const wxString& replaceStr) {
-    wxString result = input;
-    if (searchStr.IsEmpty() || replaceStr.IsEmpty())return result;
-    size_t pos = result.find(searchStr);
-    if (pos == wxString::npos)return result;
-    result.Replace(searchStr, replaceStr, false);
-    return result;
-}
-
 inline std::string WxStringToUtf8StdString(const wxString& input) {
     wxScopedCharBuffer utf8 = input.ToUTF8();
     if (!utf8.data() || utf8.length() == 0) {
         return {};
     }
     return std::string(utf8.data(), utf8.length());
-}
-
-inline wxString PercentEncodeUrlComponent(const wxString& input) {
-    std::string encoded = PercentEncodeUtf8(WxStringToUtf8StdString(input));
-    return wxString::FromUTF8(encoded.data(), encoded.size());
 }
 
 inline bool BuildCustomLinkUrlWx(
@@ -661,99 +564,29 @@ inline bool BuildCustomCommandArgvWx(
 #include <sstream>
 
 // 辅助函数：获取当前时间并格式化为 "HH:MM:SS.mmm" 字符串
-//使用：_wxLogDebug(wxT("%s [开始] 待测函数运行。"), GetCurrentTimestampWithMs());
+//使用：_wxLogDebug(L"%s [开始] 待测函数运行。", GetCurrentTimestampWithMs());
 inline wxString GetCurrentTimestampWithMs() {
-    // 1. 获取当前时间点
-    auto now = std::chrono::high_resolution_clock::now();
-
-    // 2. 将其转换为 std::time_t 以便格式化日期和秒
-    // 注意：high_resolution_clock 不一定能直接转 time_t，这里我们通过 system_clock 来桥接，
-    // 但精确的毫秒或微秒部分我们直接计算。
     auto time_point = std::chrono::system_clock::now();
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(time_point.time_since_epoch()) % 1000;
 
     auto timer = std::chrono::system_clock::to_time_t(time_point);
-    std::tm bt = *std::localtime(&timer);
+    std::tm bt{};
+#if defined(_WIN32)
+    if (localtime_s(&bt, &timer) != 0) {
+        return wxEmptyString;
+    }
+#else
+    if (localtime_r(&timer, &bt) == nullptr) {
+        return wxEmptyString;
+    }
+#endif
 
-    // 3. 格式化并拼接
     std::ostringstream oss;
     oss << std::put_time(&bt, "%H:%M:%S") // 标准时分秒
         << '.'
         << std::setfill('0') << std::setw(3) << ms.count(); // 毫秒部分
 
-    // 4. 返回 wxString
     return wxString::FromUTF8(oss.str().c_str());
-}
-
-// 样式与位置压缩/解压（V2：高 4bit 样式 + 低 28bit 位置，支持最大 256MB 笔记无截断；并向后兼容旧版 16bit V1 格式）
-constexpr INT32 STYLE_BLOB_V2_MAGIC = -2;
-
-inline uint32_t CompressStyleInfo(int style, int pos) {
-    int mappedStyle = (style == 0) ? 0 : (style - 39);
-    uint32_t highStyle = (static_cast<uint32_t>(mappedStyle) & 0x0Fu) << 28;
-    uint32_t lowPos = static_cast<uint32_t>(pos < 0 ? 0 : pos) & 0x0FFFFFFFu;
-    return highStyle | lowPos;
-}
-
-inline std::pair<int, int> DecompressStyleInfo(uint32_t compressed) {
-    int pos = static_cast<int>(compressed & 0x0FFFFFFFu);
-    int mappedStyle = static_cast<int>(compressed >> 28);
-    int actualStyle = (mappedStyle == 0) ? 0 : (mappedStyle + 39);
-    return { actualStyle, pos };
-}
-
-inline std::pair<int, int> DecompressStyleInfoV1(UINT16 compressed) {
-    int pos = compressed & 0x0FFF;
-    int mappedStyle = compressed >> 12;
-    int actualStyle = (mappedStyle == 0) ? 0 : (mappedStyle + 39);
-    return { actualStyle, pos };
-}
-
-inline std::vector<unsigned char> EncodeStyleBlob(const std::vector<uint32_t>& styleData) {
-    const INT32 elementCount = static_cast<INT32>(styleData.size());
-    if (elementCount == 0) {
-        return {};
-    }
-    // V2 格式：[INT32 magic=-2][INT32 elementCount][uint32_t * elementCount]
-    const INT32 magic = STYLE_BLOB_V2_MAGIC;
-    const size_t totalBytes = sizeof(INT32) * 2 + styleData.size() * sizeof(uint32_t);
-    std::vector<unsigned char> buffer(totalBytes);
-    std::memcpy(buffer.data(), &magic, sizeof(INT32));
-    std::memcpy(buffer.data() + sizeof(INT32), &elementCount, sizeof(INT32));
-    std::memcpy(buffer.data() + sizeof(INT32) * 2, styleData.data(), styleData.size() * sizeof(uint32_t));
-    return buffer;
-}
-
-inline void DecodeStyleBlob(const void* blobData, size_t totalBytes, std::vector<uint32_t>& styleData) {
-    styleData.clear();
-    if (!blobData || totalBytes < sizeof(INT32)) {
-        return;
-    }
-    const unsigned char* bytes = static_cast<const unsigned char*>(blobData);
-    INT32 header = 0;
-    std::memcpy(&header, bytes, sizeof(INT32));
-    if (header == STYLE_BLOB_V2_MAGIC && totalBytes >= sizeof(INT32) * 2) {
-        INT32 elementCount = 0;
-        std::memcpy(&elementCount, bytes + sizeof(INT32), sizeof(INT32));
-        const size_t payloadBytes = totalBytes - sizeof(INT32) * 2;
-        if (elementCount > 0 && static_cast<size_t>(elementCount) * sizeof(uint32_t) <= payloadBytes) {
-            styleData.resize(static_cast<size_t>(elementCount));
-            std::memcpy(styleData.data(), bytes + sizeof(INT32) * 2, static_cast<size_t>(elementCount) * sizeof(uint32_t));
-        }
-    } else if (header > 0) {
-        // 向后兼容旧版 16-bit V1 STYLEDATA 格式
-        const INT32 elementCount = header;
-        const size_t payloadBytes = totalBytes - sizeof(INT32);
-        if (static_cast<size_t>(elementCount) * sizeof(UINT16) <= payloadBytes) {
-            std::vector<UINT16> legacyData(static_cast<size_t>(elementCount));
-            std::memcpy(legacyData.data(), bytes + sizeof(INT32), static_cast<size_t>(elementCount) * sizeof(UINT16));
-            styleData.reserve(static_cast<size_t>(elementCount));
-            for (UINT16 entry : legacyData) {
-                auto [st, pos] = DecompressStyleInfoV1(entry);
-                styleData.push_back(CompressStyleInfo(st, pos));
-            }
-        }
-    }
 }
 
 inline std::string ChangeSVGColor(const char* svgStr, const char* oldColor, const char* newColor) {
@@ -956,67 +789,18 @@ inline void ApplyDialogTheme(wxWindow* dlg, bool isDark) {
 }
 
 inline int CompareSemVer(const wxString& latestRaw, const wxString& currentRaw) {
-    auto parseVer = [](wxString s) -> std::array<int, 3> {
-        s.Trim(true).Trim(false);
-        if (s.StartsWith("v") || s.StartsWith("V")) {
-            s = s.Mid(1);
-        }
-        std::array<int, 3> parts = { 0, 0, 0 };
-        size_t idx = 0;
-        long val = 0;
-        bool inDigit = false;
-        for (size_t i = 0; i < s.length() && idx < 3; ++i) {
-            wxUniChar ch = s[i];
-            if (ch >= '0' && ch <= '9') {
-                val = val * 10 + (static_cast<int>(ch) - '0');
-                inDigit = true;
-            } else if (ch == '.') {
-                parts[idx++] = static_cast<int>(val);
-                val = 0;
-                inDigit = false;
-            } else {
-                break;
-            }
-        }
-        if (inDigit && idx < 3) {
-            parts[idx] = static_cast<int>(val);
-        }
-        return parts;
-    };
-
-    auto vLatest = parseVer(latestRaw);
-    auto vCurrent = parseVer(currentRaw);
-    for (size_t i = 0; i < 3; ++i) {
-        if (vLatest[i] != vCurrent[i]) {
-            return vLatest[i] > vCurrent[i] ? 1 : -1;
-        }
-    }
-    return 0;
+    wxScopedCharBuffer latestUtf8 = latestRaw.ToUTF8();
+    wxScopedCharBuffer currentUtf8 = currentRaw.ToUTF8();
+    std::string_view latestView(latestUtf8.data() ? latestUtf8.data() : "", latestUtf8.data() ? latestUtf8.length() : 0);
+    std::string_view currentView(currentUtf8.data() ? currentUtf8.data() : "", currentUtf8.data() ? currentUtf8.length() : 0);
+    return CompareSemVerUtf8(latestView, currentView);
 }
 
 inline wxString BuildFts5Query(const wxString& rawInput) {
-    wxString result;
-    wxString token;
-    auto flushToken = [&]() {
-        if (token.IsEmpty()) return;
-        token.Replace("\"", "\"\"");
-        if (!result.IsEmpty()) {
-            result += " ";
-        }
-        result += "\"" + token + "\"";
-        token.Clear();
-    };
-
-    for (size_t i = 0; i < rawInput.length(); ++i) {
-        wxUniChar ch = rawInput[i];
-        if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
-            flushToken();
-        } else {
-            token += ch;
-        }
-    }
-    flushToken();
-    return result;
+    wxScopedCharBuffer utf8 = rawInput.ToUTF8();
+    std::string_view view(utf8.data() ? utf8.data() : "", utf8.data() ? utf8.length() : 0);
+    std::string query = BuildFts5QueryUtf8(view);
+    return wxString::FromUTF8(query.data(), query.size());
 }
 
 inline bool WriteClipboardUnicodeText(HWND owner, const wxString& text) {

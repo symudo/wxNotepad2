@@ -89,10 +89,11 @@ ctest --test-dir build-tests --output-on-failure
 
 ## CI Workflow Notes
 
-- `.github/workflows/build.yml` (`Build Windows EXE`) runs automatically on `pull_request` events targeting `main` or `master`, `push` events on `main`, `master`, and `v*` tags, and manual `workflow_dispatch`.
-- The workflow runs `ctest --test-dir build --output-on-failure` after verifying `build\wxNotepad2.exe`, gating artifact upload and tag release creation on passing tests.
+- `.github/workflows/build.yml` (`Build Windows EXE`) runs automatically on `pull_request` events targeting `main` or `master`, `push` events on `main`, `master`, and `v*` tags, and manual `workflow_dispatch`, with least-privilege top-level `contents: read` permissions.
+- The `test-linux` job verifies UTF-8 source encoding (`python3 scripts/check_utf8.py`), builds/runs standalone C++23 tests via CTest, and runs `node tests/test_index_accessibility.mjs`.
+- The Windows `build` job runs `ctest --test-dir build --output-on-failure` and `node tests/test_index_accessibility.mjs` after verifying `build\wxNotepad2.exe`, gating artifact upload and tag release creation on passing tests.
 - Superseded runs on branches and pull requests are automatically cancelled via top-level `concurrency` control; `v*` tag releases are never cancelled.
-- The `Create GitHub Release on tag push` step is guarded by `if: startsWith(github.ref, 'refs/tags/v')` so it is skipped on pull requests and branch pushes.
+- Tag pushes (`refs/tags/v*`) trigger a separate `release` job (gated on `test-linux` and `build`) that generates/verifies `SHA256SUMS.txt`, attests build provenance, and publishes both `wxNotepad2.exe` and `SHA256SUMS.txt` to the GitHub Release.
 
 ## Pull Request Triage Policy
 

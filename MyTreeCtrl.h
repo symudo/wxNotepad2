@@ -36,6 +36,13 @@ struct QuickSwitchEntry{
     int recentRank = -1;
 };
 
+struct NoteSelectionData{
+    wxString content;
+    wxString createTime;
+    wxString url;
+    wxString tags;
+};
+
 //常规节点，来自paths表
 class MyTreeItemData: public wxTreeItemData{
 public:
@@ -62,7 +69,6 @@ public:
         m_isTrashed = isTrashed;
     }
     int GetID() const{ return m_ID; }
-    void SetID(int ID){ m_ID = ID; }
     int GetParentID() const{ return m_parentID; }
     void SetParentID(int parentID){ m_parentID = parentID; }
     wxString GetName() const{ return m_name; }
@@ -102,12 +108,16 @@ public:
     void CommitPendingLabelEdit();
     void ApplyTheme(bool isDark);
 
-    void AddWebCollection(const wxString& url, const wxString& title, const wxString& content);
+    bool AddWebCollection(const wxString& url, const wxString& title, const wxString& content);
     int SwitchToWebCollectionNote();
 
     void ExecuteGlobalSearch(const wxString& findText);
+    void CloseGlobalSearch();
+    void SelectFolderRoot();
+    void OnHideSearch(wxCommandEvent& event);
     void RenameCurrentItem(wxString& newName);
     void OnMyCardViewPanelDClick(wxCommandEvent& event);
+    void OnMyCardViewPanelContextMenu(wxContextMenuEvent& event);
     void ApplyNoteTagChanges(const wxString& newTagsText, const std::vector<int>& deletedTagIds);
     inline int GetTreeItemType(wxTreeItemId item);
     void RestoreNoteContent();//通过重新发送事件来还原笔记内容
@@ -141,8 +151,7 @@ public:
     wxTreeItemId m_prev{ 0 };
     //特殊节点ID，从-1开始的负数（0留空，避免与数据库ID冲突）
     enum SpecialTreeIDs{
-        SearchItemID = -20,
-        TagItemID,
+        TagItemID = -19,
         TrashItemID,
         FolderItemID,
         ErrorTypeID,
@@ -168,6 +177,7 @@ private:
     wxSize m_treeIconSize;
     wxTreeItemId m_hiddenRoot;
     wxTreeItemId m_currentItem;	//当前节点
+    wxTreeItemId m_contextMenuTarget;	//卡片右键菜单目标节点（不切换树选中项）
     wxTreeItemId m_draggedItem;	//拖动节点
     std::unordered_map<int, MyTreeItemData*> m_idToData;
     int m_IconCache[12][8] = { 0 };
@@ -198,6 +208,9 @@ private:
     //事件辅助，非数据库操作
     inline bool IsTreeItemDescendant(wxTreeItemId parent, wxTreeItemId child);
     bool IsTreeItemAlive(const wxTreeItemId& target) const;
+    wxTreeItemId ResolveCardTargetItem(int nodeId);
+    wxTreeItemId GetMenuActionTarget() const;
+    void ShowItemContextMenu(const wxTreeItemId& clickedItem, const wxPoint& popupPos, bool selectItem = true);
     //事件辅助，数据库操作
     bool SaveEditableNoteBeforeMutation(const wxTreeItemId& item, const wxString& failureStatusMessage = L"保存笔记失败，已取消操作", bool forceRevision = false);
     wxTreeItemId TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem, int flag);
@@ -210,10 +223,6 @@ private:
     //获取笔记的标签
     wxString GetNoteTags(sqlite3* db, int pathID);
     std::vector<std::string> GetNoteTagNames(sqlite3* db, int pathID);
-    //获取标签的笔记构造的字符串
-    wxString GetTagNotes(sqlite3* db, int tagID);
-    //获取包含标签的笔记项
-    std::vector<int> GetNotesWithTag(sqlite3* db, int tagID);
     int CheckTagExits(wxString& name);
 
     //获取最近笔记的路径ID,type=0为创建时间，1为修改时间,2为访问时间
@@ -228,6 +237,7 @@ private:
     wxString MakePath(const wxTreeItemId& item);
     wxString MakePath(const wxTreeItemId& item, const wxTreeItemId& root);
     //获取笔记内容
+    bool LoadNoteForSelection(sqlite3* db, wxTreeItemId item, NoteSelectionData& outData, std::vector<uint32_t>& styleData);
     wxString GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<uint32_t>& styleData);
     wxString GetWebNoteUrl(sqlite3* db, wxTreeItemId& item);
 
@@ -258,6 +268,12 @@ private:
     wxTreeItemId TreeSwapSiblings(wxTreeItemId& currentItem, int direction);
 
     wxTreeItemId FindOrCreateWebCollectionNote(const wxTreeItemId& parentItem, wxString& targetText);
+    wxTreeItemId InsertTreeNodeWithSiblingOrder(
+        const wxTreeItemId& clickedItem,
+        const wxString& name,
+        int icon,
+        bool isFolder,
+        const wxString& initialContent = wxEmptyString);
     void ScheduleEditLabel(const wxTreeItemId& item);
     void ScheduleSetItemText(const wxTreeItemId& item, const wxString& text);
 

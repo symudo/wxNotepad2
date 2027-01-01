@@ -59,6 +59,16 @@ public:
     wxEvent* Clone() const override { return new wxSizeEvent(*this); }
 };
 
+class wxKeyEvent : public wxEvent {
+public:
+    wxEvent* Clone() const override { return new wxKeyEvent(*this); }
+};
+
+class wxContextMenuEvent : public wxEvent {
+public:
+    wxEvent* Clone() const override { return new wxContextMenuEvent(*this); }
+};
+
 class wxDPIChangedEvent : public wxEvent {
 public:
     wxEvent* Clone() const override { return new wxDPIChangedEvent(*this); }
