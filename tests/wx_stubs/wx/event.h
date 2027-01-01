@@ -68,3 +68,13 @@ class wxContextMenuEvent : public wxEvent {
 public:
     wxEvent* Clone() const override { return new wxContextMenuEvent(*this); }
 };
+
+class wxDPIChangedEvent : public wxEvent {
+public:
+    wxEvent* Clone() const override { return new wxDPIChangedEvent(*this); }
+};
+
+class wxPaintEvent : public wxEvent {
+public:
+    wxEvent* Clone() const override { return new wxPaintEvent(*this); }
+};
