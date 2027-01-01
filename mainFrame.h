@@ -42,7 +42,7 @@ public:
     int GetCurrentSimplebookPageID() { return m_simplebook->GetSelection(); }
     void FreezeSplitter()const { m_splitter->Freeze(); }
     void ThawSplitter()const { m_splitter->Thaw(); }
-    bool RestartServer();
+    bool RestartServer(int fallbackPort = -1, const wxString& fallbackToken = wxEmptyString);
     bool IsNetServerRunning() const;
     void OpenWebClipperSetupPage(wxWindow* dialogParent = nullptr);
 
@@ -254,6 +254,7 @@ private:
     void InitBind();
     bool StartServer(bool showErrorDialog = true);
     void PersistNetServerEnabled(bool enabled);
+    void SyncNetServerMenuCheck();
 
     void OnQuit(wxCommandEvent& event);
     bool PersistStateBeforeExit(bool closeDialogs = true);

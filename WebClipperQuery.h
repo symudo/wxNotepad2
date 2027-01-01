@@ -47,10 +47,16 @@ inline WebClipperNoteLookupResult QueryNoteByUrl(sqlite3* db, const std::string&
     rc = sqlite3_step(stmt);
     if (rc == SQLITE_ROW) {
         const unsigned char* titleText = sqlite3_column_text(stmt, 0);
+        const int titleBytes = sqlite3_column_bytes(stmt, 0);
         const unsigned char* contentText = sqlite3_column_text(stmt, 1);
+        const int contentBytes = sqlite3_column_bytes(stmt, 1);
         result.found = true;
-        result.title = titleText ? reinterpret_cast<const char*>(titleText) : "";
-        result.content = contentText ? reinterpret_cast<const char*>(contentText) : "";
+        result.title = (titleText && titleBytes > 0)
+            ? std::string(reinterpret_cast<const char*>(titleText), static_cast<size_t>(titleBytes))
+            : "";
+        result.content = (contentText && contentBytes > 0)
+            ? std::string(reinterpret_cast<const char*>(contentText), static_cast<size_t>(contentBytes))
+            : "";
     } else if (rc == SQLITE_DONE) {
         result.found = false;
         result.message = "No note found for this URL";

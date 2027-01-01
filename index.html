@@ -5,29 +5,92 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>wxNotepad2 配置中心</title>
     <style>
-        body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; line-height: 1.6; color: #333; max-width: 850px; margin: 40px auto; padding: 0 20px; background: #f4f7f9; }
-        h1 { padding-bottom: 10px; color: #0277bd; }
-        .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); margin-bottom: 20px; }
-        .code-container { margin-top: 15px; border: 1px solid #ddd; border-radius: 4px; overflow: hidden; }
-        .code-header { background: #eee; padding: 8px 15px; display: flex; justify-content: space-between; align-items: center; }
-        pre { margin: 0; padding: 15px; background: #272822; color: #f8f8f2; overflow-x: auto; font-size: 13px; font-family: Consolas, monospace; display: none; white-space: pre-wrap; word-break: break-all; }
+        :root {
+            --bg-page: #f4f7f9;
+            --bg-card: #ffffff;
+            --bg-code-header: #eeeeee;
+            --bg-code-block: #272822;
+            --text-code-block: #f8f8f2;
+            --text-primary: #333333;
+            --text-muted: #595959;
+            --accent-fill: #0277bd;
+            --accent-on-fill: #ffffff;
+            --accent-fg: #0165a3;
+            --btn-copy-fill: #2e7d32;
+            --btn-toggle-fill: #595959;
+            --btn-on-fill: #ffffff;
+            --status-ok-fg: #1b5e20;
+            --status-error-fg: #c62828;
+            --notice-bg: #fff8e1;
+            --notice-border: #b45309;
+            --notice-strong-fg: #b53d00;
+            --border-subtle: #cccccc;
+            --border-control: #767676;
+            --link-hover-bg: #f1faff;
+            --link-hover-border: #0277bd;
+            --focus-ring: #0277bd;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg-page: #14181f;
+                --bg-card: #1e2430;
+                --bg-code-header: #283040;
+                --bg-code-block: #11141a;
+                --text-code-block: #f8f8f2;
+                --text-primary: #e8edf5;
+                --text-muted: #a8b3c4;
+                --accent-fill: #0277bd;
+                --accent-on-fill: #ffffff;
+                --accent-fg: #60b8ff;
+                --btn-copy-fill: #2e7d32;
+                --btn-toggle-fill: #525e70;
+                --btn-on-fill: #ffffff;
+                --status-ok-fg: #6ee787;
+                --status-error-fg: #ff8a80;
+                --notice-bg: #2b2416;
+                --notice-border: #f59e0b;
+                --notice-strong-fg: #ffb74d;
+                --border-subtle: #3b4659;
+                --border-control: #8b99ae;
+                --link-hover-bg: #263245;
+                --link-hover-border: #60b8ff;
+                --focus-ring: #60b8ff;
+            }
+        }
+        body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; line-height: 1.6; color: var(--text-primary); max-width: 850px; margin: 40px auto; padding: 0 20px; background: var(--bg-page); }
+        h1 { padding-bottom: 10px; color: var(--accent-fg); }
+        .card { background: var(--bg-card); color: var(--text-primary); padding: 20px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        .code-container { margin-top: 15px; border: 1px solid var(--border-subtle); border-radius: 4px; overflow: hidden; }
+        .code-header { background: var(--bg-code-header); color: var(--text-primary); padding: 8px 15px; display: flex; justify-content: space-between; align-items: center; }
+        pre { margin: 0; padding: 15px; background: var(--bg-code-block); color: var(--text-code-block); overflow-x: auto; font-size: 13px; font-family: Consolas, monospace; display: none; white-space: pre-wrap; word-break: break-all; }
         pre.visible { display: block; }
-        .btn { padding: 8px 15px; border-radius: 4px; cursor: pointer; border: none; font-size: 13px; font-weight: bold; }
-        .btn-copy { background: #2e7d32; color: white; }
-        .btn-toggle { background: #757575; color: white; }
-        .btn:focus-visible, .token-input:focus-visible, .link-card:focus-visible, pre:focus-visible { outline: 2px solid #0277bd; outline-offset: 2px; }
-        .status-msg { font-size: 0.8em; margin-left: 10px; transition: opacity 0.3s; opacity: 0; color: #1b5e20; font-weight: bold; }
+        .btn { padding: 8px 15px; border-radius: 4px; cursor: pointer; border: 1px solid transparent; font-size: 13px; font-weight: bold; min-height: 32px; }
+        .btn-copy { background: var(--btn-copy-fill); color: var(--btn-on-fill); }
+        .btn-toggle { background: var(--btn-toggle-fill); color: var(--btn-on-fill); }
+        .btn:focus-visible, .token-input:focus-visible, .link-card:focus-visible, pre:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+        .status-msg { font-size: 0.8em; margin-left: 10px; transition: opacity 0.3s; opacity: 0; color: var(--status-ok-fg); font-weight: bold; }
         .footer-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 10px; }
-        .link-card { display: flex; align-items: center; justify-content: center; background: #fff; border: 1px solid #ddd; padding: 12px; border-radius: 6px; text-decoration: none; color: #333; transition: all 0.2s; }
-        .link-card:hover { border-color: #03a9f4; background: #f1faff; transform: translateY(-2px); }
-        .notice { background: #fff8e1; border-left: 4px solid #ffb300; padding: 12px 16px; border-radius: 4px; margin-bottom: 20px; font-size: 14px; }
-        .notice strong { color: #e65100; }
-        .token-label { display: block; font-weight: bold; margin-top: 10px; font-size: 13px; color: #333; }
+        .link-card { display: flex; align-items: center; justify-content: center; background: var(--bg-card); border: 1px solid var(--border-control); padding: 12px; border-radius: 6px; text-decoration: none; color: var(--text-primary); transition: all 0.2s; }
+        .link-card:hover { border-color: var(--link-hover-border); background: var(--link-hover-bg); transform: translateY(-2px); }
+        .notice { background: var(--notice-bg); color: var(--text-primary); border-left: 4px solid var(--notice-border); padding: 12px 16px; border-radius: 4px; margin-bottom: 20px; font-size: 14px; }
+        .notice strong { color: var(--notice-strong-fg); }
+        .token-label { display: block; font-weight: bold; margin-top: 10px; font-size: 13px; color: var(--text-primary); }
         .token-row { display: flex; gap: 10px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
-        .token-input { flex: 1; min-width: 240px; padding: 8px 10px; border: 1px solid #ccc; border-radius: 4px; font-family: Consolas, monospace; font-size: 13px; }
-        .token-hint { font-size: 12px; color: #666; margin-top: 6px; }
-        .token-hint.error { color: #d32f2f; }
-        .token-hint.ok { color: #2e7d32; }
+        .token-input { flex: 1; min-width: 240px; padding: 8px 10px; border: 1px solid var(--border-control); border-radius: 4px; font-family: Consolas, monospace; font-size: 13px; background: var(--bg-card); color: var(--text-primary); }
+        .token-hint { font-size: 12px; color: var(--text-muted); margin-top: 6px; }
+        .token-hint.error { color: var(--status-error-fg); }
+        .token-hint.ok { color: var(--status-ok-fg); }
+        @media (prefers-contrast: more) {
+            :root { --border-control: #000000; --focus-ring: #000000; }
+            @media (prefers-color-scheme: dark) {
+                :root { --border-control: #ffffff; --focus-ring: #ffffff; }
+            }
+            .btn:focus-visible, .token-input:focus-visible, .link-card:focus-visible, pre:focus-visible { outline-width: 3px; }
+        }
+        @media (forced-colors: active) {
+            .card, .notice, .btn, .token-input, .link-card { border: 1px solid CanvasText; }
+            .btn:focus-visible, .token-input:focus-visible, .link-card:focus-visible, pre:focus-visible { outline: 2px solid Highlight; }
+        }
     </style>
 </head>
 <body>
@@ -93,26 +156,59 @@
         const shadow = container.attachShadow({mode: 'closed'});
         document.body.appendChild(container);
         const style = document.createElement('style');
-        style.textContent = '#ball-wrap { position: fixed; right: 20px; top: 150px; width: 44px; height: 44px; z-index: 2147483647; } #ball { width: 44px; height: 44px; padding: 0; border: none; background: #0277bd; color: #fff; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: move; box-shadow: 0 4px 12px rgba(0,0,0,0.3); font-size: 13px; user-select: none; font-family: sans-serif; } #ball-wrap:hover #ball-close, #ball-wrap:focus-within #ball-close { display: flex; } #ball-close { position: absolute; top: -8px; right: -8px; width: 24px; height: 24px; padding: 0; background: #c62828; color: #fff; border-radius: 50%; display: none; align-items: center; justify-content: center; font-size: 14px; line-height: 1; cursor: pointer; border: 1px solid #fff; box-shadow: 0 2px 4px rgba(0,0,0,0.2); } #panel { position: fixed; right: 20px; top: 20px; width: 340px; background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 15px; z-index: 2147483647; box-shadow: 0 8px 24px rgba(0,0,0,0.2); display: none; font-family: sans-serif; color: #333; } .row { margin-bottom: 10px; } label { display: block; font-size: 12px; font-weight: bold; margin-bottom: 4px; color: #333; } input, textarea { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 13px; color: #333; background: #fff; } textarea { height: 150px; resize: vertical; min-height: 50px; } .btns { display: flex; gap: 8px; } .btns button { flex: 1; padding: 8px; cursor: pointer; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; color: #333; font-size: 12px; transition: background 0.2s; } .btns button:hover { background: #e0e0e0; } #p-close { background: none; border: none; cursor: pointer; font-size: 20px; line-height: 1; color: #595959; min-width: 28px; min-height: 28px; padding: 2px 6px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; } #p-close:hover { background: #f0f0f0; color: #333; } input:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid #0277bd; outline-offset: 2px; } #status { margin-top: 10px; font-size: 12px; color: #666; text-align: center; min-height: 1.2em; } .p-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-weight: bold; border-bottom: 1px solid #eee; padding-bottom: 5px; }';
+        style.textContent = ':host { --wx-accent-fill: #0277bd; --wx-accent-on-fill: #ffffff; --wx-accent-fg: #0277bd; --wx-danger-fill: #c62828; --wx-surface: #ffffff; --wx-surface-muted: #f5f5f5; --wx-surface-hover: #e0e0e0; --wx-text: #333333; --wx-text-muted: #595959; --wx-border: #767676; --wx-border-subtle: #cccccc; --wx-btn-get-bg: #e3f2fd; --wx-btn-get-border: #0277bd; } #ball-wrap { position: fixed; right: 20px; top: 150px; width: 44px; height: 44px; z-index: 2147483647; } #ball { width: 44px; height: 44px; padding: 0; border: 1px solid transparent; background: var(--wx-accent-fill); color: var(--wx-accent-on-fill); border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: move; box-shadow: 0 4px 12px rgba(0,0,0,0.3); font-size: 13px; user-select: none; font-family: sans-serif; } #ball-wrap:hover #ball-close, #ball-wrap:focus-within #ball-close { display: flex; } #ball-close { position: absolute; top: -8px; right: -8px; width: 24px; height: 24px; padding: 0; background: var(--wx-danger-fill); color: var(--wx-accent-on-fill); border-radius: 50%; display: none; align-items: center; justify-content: center; font-size: 14px; line-height: 1; cursor: pointer; border: 1px solid var(--wx-surface); box-shadow: 0 2px 4px rgba(0,0,0,0.2); } #panel { position: fixed; right: 20px; top: 20px; width: 340px; background: var(--wx-surface); border: 1px solid var(--wx-border); border-radius: 8px; padding: 15px; z-index: 2147483647; box-shadow: 0 8px 24px rgba(0,0,0,0.2); display: none; font-family: sans-serif; color: var(--wx-text); } .row { margin-bottom: 10px; } label { display: block; font-size: 12px; font-weight: bold; margin-bottom: 4px; color: var(--wx-text); } input, textarea { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid var(--wx-border); border-radius: 4px; font-size: 13px; color: var(--wx-text); background: var(--wx-surface); } textarea { height: 150px; resize: vertical; min-height: 50px; } .btns { display: flex; gap: 8px; } .btns button { flex: 1; min-height: 32px; padding: 6px 8px; cursor: pointer; border: 1px solid var(--wx-border); border-radius: 4px; background: var(--wx-surface-muted); color: var(--wx-text); font-size: 12px; transition: background 0.2s; } .btns button:hover { background: var(--wx-surface-hover); } #get { background: var(--wx-btn-get-bg); border-color: var(--wx-btn-get-border); color: var(--wx-text); } .pos-row { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--wx-border-subtle); } .pos-label { display: block; font-size: 12px; font-weight: bold; margin-bottom: 6px; color: var(--wx-text); } .pos-btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; } .pos-btn { min-width: 28px; min-height: 28px; padding: 4px 6px; cursor: pointer; border: 1px solid var(--wx-border); border-radius: 4px; background: var(--wx-surface-muted); color: var(--wx-text); font-size: 12px; line-height: 1.2; transition: background 0.2s; } .pos-btn:hover { background: var(--wx-surface-hover); } .pos-btn[aria-pressed="true"] { background: var(--wx-accent-fill); color: var(--wx-accent-on-fill); border-color: var(--wx-accent-fill); } #p-close { background: none; border: 1px solid transparent; cursor: pointer; font-size: 20px; line-height: 1; color: var(--wx-text-muted); min-width: 28px; min-height: 28px; padding: 2px 6px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; } #p-close:hover { background: var(--wx-surface-muted); color: var(--wx-text); } input:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid var(--wx-accent-fg); outline-offset: 2px; } #status { margin-top: 10px; font-size: 12px; color: var(--wx-text-muted); text-align: center; min-height: 1.2em; } .p-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-weight: bold; border-bottom: 1px solid var(--wx-border-subtle); padding-bottom: 5px; } @media (prefers-contrast: more) { :host { --wx-border: #000000; --wx-accent-fg: #000000; } input:focus-visible, textarea:focus-visible, button:focus-visible { outline-width: 3px; } } @media (forced-colors: active) { #ball, #ball-close, #panel, input, textarea, button { border: 1px solid CanvasText; } input:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid Highlight; } }';
         shadow.appendChild(style);
         const ballWrap = document.createElement('div');
         ballWrap.id = 'ball-wrap';
-        ballWrap.innerHTML = '&lt;button type="button" id="ball" aria-label="笔记 - 打开 wxNotepad2 助手"&gt;笔记&lt;/button&gt;&lt;button type="button" id="ball-close" aria-label="关闭悬浮球"&gt;×&lt;/button&gt;';
+        ballWrap.innerHTML = '&lt;button type="button" id="ball" aria-label="笔记 - 打开 wxNotepad2 助手（方向键可移动位置）" title="点击打开面板，拖动或使用方向键移动"&gt;笔记&lt;/button&gt;&lt;button type="button" id="ball-close" aria-label="关闭悬浮球" title="关闭悬浮球"&gt;×&lt;/button&gt;';
        
         const panel = document.createElement('div');
         panel.id = 'panel';
         panel.setAttribute('role', 'dialog');
         panel.setAttribute('aria-label', 'wxNotepad2 助手');
-        panel.innerHTML = '&lt;div class="p-header"&gt;&lt;span&gt;wxNotepad2 助手&lt;/span&gt;&lt;button type="button" id="p-close" aria-label="关闭面板"&gt;×&lt;/button&gt;&lt;/div&gt;' +
+        panel.innerHTML = '&lt;div class="p-header"&gt;&lt;span&gt;wxNotepad2 助手&lt;/span&gt;&lt;button type="button" id="p-close" aria-label="关闭面板" title="关闭面板"&gt;×&lt;/button&gt;&lt;/div&gt;' +
             '&lt;div class="row"&gt;&lt;label for="t"&gt;标题&lt;/label&gt;&lt;input type="text" id="t" placeholder="标题"&gt;&lt;/div&gt;' +
             '&lt;div class="row"&gt;&lt;label for="n"&gt;内容&lt;/label&gt;&lt;textarea id="n" placeholder="内容..."&gt;&lt;/textarea&gt;&lt;/div&gt;' +
-            '&lt;div class="btns"&gt;&lt;button type="button" id="save"&gt;💾 存新&lt;/button&gt;&lt;button type="button" id="app"&gt;➕ 追加&lt;/button&gt;&lt;button type="button" id="get" style="background:#e3f2fd; border-color:#90caf9; color:#333"&gt;🔍 获取&lt;/button&gt;&lt;/div&gt;' +
+            '&lt;div class="btns"&gt;&lt;button type="button" id="save"&gt;💾 存新&lt;/button&gt;&lt;button type="button" id="app"&gt;➕ 追加&lt;/button&gt;&lt;button type="button" id="get"&gt;🔍 获取&lt;/button&gt;&lt;/div&gt;' +
+            '&lt;div class="pos-row" role="group" aria-label="悬浮球位置"&gt;&lt;span class="pos-label"&gt;悬浮球位置&lt;/span&gt;&lt;div class="pos-btns"&gt;&lt;button type="button" class="pos-btn" data-corner="tl" aria-label="移动悬浮球到左上角" title="移动到左上角"&gt;↖ 左上&lt;/button&gt;&lt;button type="button" class="pos-btn" data-corner="tr" aria-label="移动悬浮球到右上角" title="移动到右上角"&gt;↗ 右上&lt;/button&gt;&lt;button type="button" class="pos-btn" data-corner="bl" aria-label="移动悬浮球到左下角" title="移动到左下角"&gt;↙ 左下&lt;/button&gt;&lt;button type="button" class="pos-btn" data-corner="br" aria-label="移动悬浮球到右下角" title="移动到右下角"&gt;↘ 右下&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;' +
             '&lt;div id="status" role="status" aria-live="polite"&gt;&lt;/div&gt;';
        
         shadow.appendChild(ballWrap); shadow.appendChild(panel);
         const ball = ballWrap.querySelector('#ball');
         const bClose = ballWrap.querySelector('#ball-close');
         const tEl = panel.querySelector('#t'), nEl = panel.querySelector('#n'), sEl = panel.querySelector('#status');
+        const posBtns = Array.from(panel.querySelectorAll('.pos-btn'));
+        const EDGE_MARGIN = 8, CORNER_MARGIN = 20;
+        const setBallPosition = (x, y) => {
+            const w = ballWrap.offsetWidth || 44;
+            const h = ballWrap.offsetHeight || 44;
+            const maxX = Math.max(EDGE_MARGIN, window.innerWidth - w - EDGE_MARGIN);
+            const maxY = Math.max(EDGE_MARGIN, window.innerHeight - h - EDGE_MARGIN);
+            const clampedX = Math.min(Math.max(EDGE_MARGIN, Math.round(x)), maxX);
+            const clampedY = Math.min(Math.max(EDGE_MARGIN, Math.round(y)), maxY);
+            ballWrap.style.left = clampedX + 'px';
+            ballWrap.style.top = clampedY + 'px';
+            ballWrap.style.right = 'auto';
+            ballWrap.style.bottom = 'auto';
+        };
+        const moveBallToCorner = (corner) => {
+            const w = ballWrap.offsetWidth || 44;
+            const h = ballWrap.offsetHeight || 44;
+            const coords = {
+                tl: [CORNER_MARGIN, CORNER_MARGIN, '左上角'],
+                tr: [window.innerWidth - w - CORNER_MARGIN, CORNER_MARGIN, '右上角'],
+                bl: [CORNER_MARGIN, window.innerHeight - h - CORNER_MARGIN, '左下角'],
+                br: [window.innerWidth - w - CORNER_MARGIN, window.innerHeight - h - CORNER_MARGIN, '右下角']
+            };
+            const target = coords[corner];
+            if (!target) return;
+            setBallPosition(target[0], target[1]);
+            posBtns.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.corner === corner)));
+            sEl.innerText = '悬浮球已移动至' + target[2];
+        };
+        posBtns.forEach(btn => {
+            btn.addEventListener('click', () => moveBallToCorner(btn.dataset.corner));
+        });
         let isMoving = false, startX, startY;
         ball.addEventListener('mousedown', e => {
             isMoving = false; startX = e.clientX; startY = e.clientY;
@@ -121,9 +217,8 @@
                 const dx = ev.clientX - startX, dy = ev.clientY - startY;
                 if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
                     isMoving = true;
-                    ballWrap.style.left = (initX + dx) + 'px';
-                    ballWrap.style.top = (initY + dy) + 'px';
-                    ballWrap.style.right = 'auto';
+                    setBallPosition(initX + dx, initY + dy);
+                    posBtns.forEach(btn => btn.removeAttribute('aria-pressed'));
                 }
             };
             const upHandler = () => {
@@ -134,6 +229,26 @@
             document.addEventListener('mousemove', moveHandler);
             document.addEventListener('mouseup', upHandler);
         });
+        ball.addEventListener('keydown', (e) => {
+            const step = e.shiftKey ? 40 : 16;
+            let dx = 0, dy = 0;
+            if (e.key === 'ArrowLeft') dx = -step;
+            else if (e.key === 'ArrowRight') dx = step;
+            else if (e.key === 'ArrowUp') dy = -step;
+            else if (e.key === 'ArrowDown') dy = step;
+            else return;
+            e.preventDefault();
+            e.stopPropagation();
+            const rect = ballWrap.getBoundingClientRect();
+            setBallPosition(rect.left + dx, rect.top + dy);
+            posBtns.forEach(btn => btn.removeAttribute('aria-pressed'));
+        });
+        const onResize = () => {
+            if (ballWrap.style.left && ballWrap.style.top) {
+                setBallPosition(parseFloat(ballWrap.style.left), parseFloat(ballWrap.style.top));
+            }
+        };
+        window.addEventListener('resize', onResize);
         const closePanel = () => {
             panel.style.display = 'none';
             ballWrap.style.display = 'block';
@@ -155,6 +270,7 @@
         bClose.addEventListener('click', (e) => {
             e.stopPropagation();
             document.removeEventListener('keydown', onKeyDown);
+            window.removeEventListener('resize', onResize);
             container.remove();
         });
         panel.querySelector('#p-close').onclick = closePanel;

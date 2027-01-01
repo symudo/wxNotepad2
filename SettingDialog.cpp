@@ -523,16 +523,15 @@ void SettingDialog::OnHotkeyPressed(wxKeyEvent& event) {
     event.Skip(false);
 }
 
-void SettingDialog::OnNetApply(wxCommandEvent& event) {
+bool SettingDialog::ApplyNetworkSettings(bool openBrowser) {
     auto App = GetMyAppInstance();
-    int newPort = m_portSpin->GetValue();
-    wxString newToken = m_token->GetValue();
+    int newPort = m_portSpin ? m_portSpin->GetValue() : App->GetPort();
+    wxString newToken = m_token ? m_token->GetValue() : wxString();
     if (!IsValidNetToken(newToken)) {
         wxMessageBox(L"自定义 Token 不能为空，且仅允许英文字母、数字、下划线(_)与短横线(-)，长度不超过 128 位。",
             L"参数错误", wxOK | wxICON_WARNING, this);
-        m_token->SetFocus();
-        event.Skip(false);
-        return;
+        if (m_token) m_token->SetFocus();
+        return false;
     }
 
     int oldPort = App->GetPort();
@@ -540,11 +539,10 @@ void SettingDialog::OnNetApply(wxCommandEvent& event) {
     App->SetPort(newPort);
     App->SetToken(newToken);
 
-    if (!m_parent || !m_parent->RestartServer()) {
+    if (!m_parent || !m_parent->RestartServer(oldPort, oldToken)) {
         App->SetPort(oldPort);
         App->SetToken(oldToken);
-        event.Skip(false);
-        return;
+        return false;
     }
 
     changedData.dm_port = newPort;
@@ -558,7 +556,14 @@ void SettingDialog::OnNetApply(wxCommandEvent& event) {
     config.Flush();
     App->SetEnableNetServer(true);
 
-    wxLaunchDefaultBrowser(wxString::Format("http://localhost:%d", changedData.dm_port));
+    if (openBrowser) {
+        wxLaunchDefaultBrowser(wxString::Format("http://localhost:%d", changedData.dm_port));
+    }
+    return true;
+}
+
+void SettingDialog::OnNetApply(wxCommandEvent& event) {
+    ApplyNetworkSettings(true);
     event.Skip(false);
 }
 
@@ -594,9 +599,26 @@ void SettingDialog::OnGenerateToken(wxCommandEvent& event) {
 }
 
 void SettingDialog::OnOpenSetupPage(wxCommandEvent& event) {
-    if (m_parent) {
-        m_parent->OpenWebClipperSetupPage(this);
+    if (!m_parent) {
+        event.Skip(false);
+        return;
     }
+    auto App = GetMyAppInstance();
+    int uiPort = m_portSpin ? m_portSpin->GetValue() : App->GetPort();
+    wxString uiToken = m_token ? m_token->GetValue() : App->GetToken();
+    if (uiPort != App->GetPort() || uiToken != App->GetToken()) {
+        int answer = wxMessageBox(
+            L"端口或自定义 Token 已修改但尚未应用。是否先应用新配置并打开配置页面？",
+            L"存在未应用的网络设置",
+            wxYES_NO | wxICON_QUESTION,
+            this);
+        if (answer == wxYES) {
+            ApplyNetworkSettings(true);
+        }
+        event.Skip(false);
+        return;
+    }
+    m_parent->OpenWebClipperSetupPage(this);
     event.Skip(false);
 }
 

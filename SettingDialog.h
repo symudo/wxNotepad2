@@ -93,6 +93,7 @@ private:
     void GetControlState();
     void OnOK(wxCommandEvent& event);
     void OnHotkeyPressed(wxKeyEvent& event);
+    bool ApplyNetworkSettings(bool openBrowser);
     void OnNetApply(wxCommandEvent& event);
     void OnCopyToken(wxCommandEvent& event);
     void OnGenerateToken(wxCommandEvent& event);

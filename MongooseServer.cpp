@@ -31,9 +31,9 @@ MongooseServer::~MongooseServer() {
     Stop();
 }
 
-void MongooseServer::SendResponse(uint64_t requestId, const std::string& json) {
+void MongooseServer::SendResponse(uint64_t requestId, const std::string& json, int statusCode) {
     std::lock_guard<std::mutex> lock(m_responseMutex);
-    m_responseQueue.push_back({ requestId, json });
+    m_responseQueue.push_back({ requestId, json, statusCode });
 }
 
 bool MongooseServer::Start(int port, const wxString& html) {
@@ -114,7 +114,7 @@ void MongooseServer::Run(std::string address, std::promise<bool> startPromise) {
                 }
             }
             if (c) {
-                mg_http_reply(c, 200,
+                mg_http_reply(c, res.statusCode,
                     "Content-Type: application/json; charset=utf-8\r\n",
                     "%s", res.jsonData.c_str());
             }

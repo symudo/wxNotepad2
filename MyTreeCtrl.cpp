@@ -1778,7 +1778,9 @@ bool MyTreeCtrl::AddWebCollection(const wxString& url, const wxString& title, co
     if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK) {
         _wxLogError("SQL error committing transaction: %s", sqlite3_errmsg(db));
         sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        SetEvtHandlerEnabled(false);
         Delete(noteItem);
+        SetEvtHandlerEnabled(true);
         return false;
     }
 

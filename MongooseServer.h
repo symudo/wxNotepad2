@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "mongoose.h"
 #include <thread>
 #include <atomic>
@@ -21,6 +21,7 @@ struct NoteTask{
 struct NoteResponse{
     uint64_t requestId;
     std::string jsonData;
+    int statusCode = 200;
 };
 
 class MongooseServer{
@@ -28,10 +29,11 @@ public:
     MongooseServer(MainFrame* mainFrame);
     ~MongooseServer();
 
-    void SendResponse(uint64_t requestId, const std::string& json);
+    void SendResponse(uint64_t requestId, const std::string& json, int statusCode = 200);
     bool Start(int port, const wxString& html);
     void Stop();
     bool IsRunning() const{ return m_running; }
+    int GetPort() const{ return m_port; }
 
 private:
     void Run(std::string address, std::promise<bool> startPromise);

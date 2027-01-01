@@ -152,6 +152,35 @@ void TestMissAndNullContentAndErrors() {
     EXPECT_EQ(nullContentRes.title, std::string("Empty Content Note"));
     EXPECT_EQ(nullContentRes.content, std::string(""));
 
+    // Verify sqlite3_column_bytes preserves exact byte lengths including embedded NUL bytes
+    {
+        const std::string binaryTitle("标题\0后半", 13);
+        const std::string binaryContent("line1\0line2", 11);
+        sqlite3_stmt* stmt = nullptr;
+        sqlite3_prepare_v2(
+            db,
+            "INSERT INTO PATHS (ID, NAME, PARENT_ID, TYPE, NODE_ORDER, STATEICON, NOTE_ID, TRASHED) "
+            "VALUES (11, ?, -2, 0, 0, 0, -1, 0);",
+            -1, &stmt, nullptr);
+        sqlite3_bind_text(stmt, 1, binaryTitle.data(), static_cast<int>(binaryTitle.size()), SQLITE_TRANSIENT);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_DONE);
+        sqlite3_finalize(stmt);
+
+        sqlite3_prepare_v2(
+            db,
+            "INSERT INTO NOTES (PATH_ID, CONTENT, URL) VALUES (11, ?, 'https://example.com/embedded-nul');",
+            -1, &stmt, nullptr);
+        sqlite3_bind_text(stmt, 1, binaryContent.data(), static_cast<int>(binaryContent.size()), SQLITE_TRANSIENT);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_DONE);
+        sqlite3_finalize(stmt);
+
+        const auto binRes = QueryNoteByUrl(db, "https://example.com/embedded-nul");
+        EXPECT_TRUE(binRes.found);
+        EXPECT_FALSE(binRes.error);
+        EXPECT_EQ(binRes.title, binaryTitle);
+        EXPECT_EQ(binRes.content, binaryContent);
+    }
+
     sqlite3_close(db);
 }
 
