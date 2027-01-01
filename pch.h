@@ -89,13 +89,13 @@ namespace wxNotepadLog {
 
 #ifdef _DEBUG 
 // Debug 模式：启用日志功能
-#define _wxLogError(format, ...)   wxLogError(format __VA_OPT__(,) __VA_ARGS__)
-#define _wxLogDebug(format, ...)   wxLogDebug(format __VA_OPT__(,) __VA_ARGS__)
-#define _wxLogMessage(format, ...) wxLogMessage(format __VA_OPT__(,) __VA_ARGS__)
+#define _wxLogError(...)   wxLogError(__VA_ARGS__)
+#define _wxLogDebug(...)   wxLogDebug(__VA_ARGS__)
+#define _wxLogMessage(...) wxLogMessage(__VA_ARGS__)
 #else
-#define _wxLogError(format, ...)   wxNotepadLog::WriteErrorEntry(wxString::Format(format __VA_OPT__(,) __VA_ARGS__))
-#define _wxLogDebug(format, ...)   ((void)0)
-#define _wxLogMessage(format, ...) ((void)0)
+#define _wxLogError(...)   wxNotepadLog::WriteErrorEntry(wxString::Format(__VA_ARGS__))
+#define _wxLogDebug(...)   ((void)0)
+#define _wxLogMessage(...) ((void)0)
 #endif // _DEBUG
 
 #endif // LOGGING_MACROS_H
