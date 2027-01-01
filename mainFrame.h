@@ -154,6 +154,7 @@ public:
         //笔记和文件夹（不包括回收站的）
         MENU_ASSIGN_HOTKEY,
         MENU_MOVE_TO_RECYCLE_BIN,
+        MENU_RESTORE_FROM_TRASH,
         MENU_EXPORT_ITEM,
 
         //非updateui管理
@@ -214,6 +215,9 @@ private:
     wxSplitterWindow* m_splitter;
     wxSimplebook* m_simplebook;
     wxPanel* m_editorPage = nullptr;
+    wxPanel* m_trashBanner = nullptr;
+    wxStaticText* m_trashBannerLabel = nullptr;
+    wxButton* m_trashRestoreBtn = nullptr;
     FindReplaceBar* m_findBar = nullptr;
     MyTrayIcon* m_trayIcon = nullptr;
     wxArrayString* m_ClipboardBlackList = nullptr;
@@ -251,6 +255,7 @@ private:
     void CreateMyToolBar();
     void InitUI();
     void InitBind();
+    void UpdateTrashBanner(bool show);
     bool StartServer();
 
     void OnQuit(wxCommandEvent& event);
