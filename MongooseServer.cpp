@@ -31,9 +31,20 @@ MongooseServer::~MongooseServer() {
     Stop();
 }
 
+void MongooseServer::WakePollLoop() {
+    std::lock_guard<std::mutex> lock(m_wakeupMutex);
+    if (m_wakeupEnabled && m_listenerConnId != 0) {
+        static constexpr char kWakeSignal = 1;
+        mg_wakeup(&m_mgr, m_listenerConnId, &kWakeSignal, sizeof(kWakeSignal));
+    }
+}
+
 void MongooseServer::SendResponse(uint64_t requestId, const std::string& json, int statusCode) {
-    std::lock_guard<std::mutex> lock(m_responseMutex);
-    m_responseQueue.push_back({ requestId, json, statusCode });
+    {
+        std::lock_guard<std::mutex> lock(m_responseMutex);
+        m_responseQueue.push_back({ requestId, json, statusCode });
+    }
+    WakePollLoop();
 }
 
 bool MongooseServer::Start(int port, const wxString& html) {
@@ -66,7 +77,8 @@ bool MongooseServer::Start(int port, const wxString& html) {
 
 void MongooseServer::Stop() {
     m_running = false;
-    
+    WakePollLoop();
+
     if (m_thread.joinable()) {
         m_thread.join();
     }
@@ -82,6 +94,7 @@ void MongooseServer::Stop() {
 
 void MongooseServer::Run(std::string address, std::promise<bool> startPromise) {
     mg_mgr_init(&m_mgr);
+    const bool wakeupReady = mg_wakeup_init(&m_mgr);
     //尝试监听
     struct mg_connection* fn_conn = mg_http_listen(&m_mgr, address.c_str(), EventHandler, this);
 
@@ -91,10 +104,16 @@ void MongooseServer::Run(std::string address, std::promise<bool> startPromise) {
         startPromise.set_value(false);
         return;
     }
+    {
+        std::lock_guard<std::mutex> lock(m_wakeupMutex);
+        m_wakeupEnabled = wakeupReady;
+        m_listenerConnId = fn_conn->id;
+    }
     startPromise.set_value(true);
 
     while (m_running) {
-        mg_mgr_poll(&m_mgr, 100); // 每 100 毫秒检查一次网络事件
+        mg_mgr_poll(&m_mgr, 100); // 每 100 毫秒检查一次网络事件（mg_wakeup 失败时作为安全兜底）
+        if (!m_running) break;
         // 处理待发送队列
         std::vector<NoteResponse> toSend;
         {
@@ -119,6 +138,11 @@ void MongooseServer::Run(std::string address, std::promise<bool> startPromise) {
                     "%s", res.jsonData.c_str());
             }
         }
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_wakeupMutex);
+        m_wakeupEnabled = false;
+        m_listenerConnId = 0;
     }
     mg_mgr_free(&m_mgr);
 }

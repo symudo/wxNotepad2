@@ -7,15 +7,10 @@
 
 #include <mutex>
 #include <wx/snglinst.h>
+#include "ThemeHelper.h"
 
 #define WM_RESTORE_FRAME (WM_USER + 100)
 #define HOTKEY_ID_GLOBAL_FUNC 1002 
-
-enum class ThemeMode {
-    System = 0, // 跟随系统
-    Light  = 1, // 浅色模式
-    Dark   = 2  // 深色模式
-}; 
 
 struct sqlite3;
 class MyApp : public wxApp {
