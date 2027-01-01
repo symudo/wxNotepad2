@@ -170,4 +170,75 @@ inline bool ComparePathInfoLess(
     return lhsIsDir > rhsIsDir;
 }
 
+struct RgbColor {
+    uint8_t r = 0;
+    uint8_t g = 0;
+    uint8_t b = 0;
+
+    constexpr bool operator==(const RgbColor&) const noexcept = default;
+};
+
+struct EditorColorInput {
+    bool isDark = false;
+    bool hasUseCustom = false;
+    bool useCustomValue = false;
+    bool hasValidFg = false;
+    RgbColor parsedFg{};
+    bool hasValidBg = false;
+    RgbColor parsedBg{};
+};
+
+struct ResolvedEditorColors {
+    bool useCustom = false;
+    RgbColor foreground{};
+    RgbColor background{};
+
+    constexpr bool operator==(const ResolvedEditorColors&) const noexcept = default;
+};
+
+inline constexpr RgbColor kDarkDefaultFg{ 0xD4, 0xD4, 0xD4 };
+inline constexpr RgbColor kDarkDefaultBg{ 0x1E, 0x1E, 0x1E };
+inline constexpr RgbColor kLightDefaultFg{ 0x00, 0x00, 0x00 };
+inline constexpr RgbColor kLightDefaultBg{ 0xFF, 0xFF, 0xFF };
+
+inline constexpr bool IsDarkRgb(uint8_t r, uint8_t g, uint8_t b) noexcept {
+    const double luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+    return luminance < 128.0;
+}
+
+inline constexpr bool IsDarkRgb(RgbColor color) noexcept {
+    return IsDarkRgb(color.r, color.g, color.b);
+}
+
+inline constexpr RgbColor GetInvertedRgb(uint8_t r, uint8_t g, uint8_t b) noexcept {
+    if (IsDarkRgb(r, g, b)) {
+        return RgbColor{ 255, 255, 255 };
+    }
+    return RgbColor{ 0, 0, 0 };
+}
+
+inline constexpr RgbColor GetInvertedRgb(RgbColor color) noexcept {
+    return GetInvertedRgb(color.r, color.g, color.b);
+}
+
+inline constexpr ResolvedEditorColors ResolveEditorColors(const EditorColorInput& input) noexcept {
+    const RgbColor defaultFg = input.isDark ? kDarkDefaultFg : kLightDefaultFg;
+    const RgbColor defaultBg = input.isDark ? kDarkDefaultBg : kLightDefaultBg;
+
+    bool useCustom = input.useCustomValue;
+    if (!input.hasUseCustom) {
+        // 兼容旧配置：旧版在深色模式下也会写入默认的 #000000 / #FFFFFF，
+        // 若缺少 UseCustom 且保存的颜色等于默认黑白，则视为未启用自定义颜色。
+        const bool isLegacyDefaultFg = !input.hasValidFg || input.parsedFg == kLightDefaultFg;
+        const bool isLegacyDefaultBg = !input.hasValidBg || input.parsedBg == kLightDefaultBg;
+        useCustom = (input.hasValidFg || input.hasValidBg) && !(isLegacyDefaultFg && isLegacyDefaultBg);
+    }
+
+    ResolvedEditorColors result;
+    result.useCustom = useCustom;
+    result.foreground = (useCustom && input.hasValidFg) ? input.parsedFg : defaultFg;
+    result.background = (useCustom && input.hasValidBg) ? input.parsedBg : defaultBg;
+    return result;
+}
+
 } // namespace HelperCore

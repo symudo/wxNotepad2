@@ -181,17 +181,13 @@ inline wxString CutStringForPreview(const wxString& str) {
 }
 
 inline bool IsDarkColour(const wxColour& colour) {
-    double luminance = 0.299 * colour.Red() + 0.587 * colour.Green() + 0.114 * colour.Blue();
-    return luminance < 128.0;
+    return HelperCore::IsDarkRgb(colour.Red(), colour.Green(), colour.Blue());
 }
 
 inline wxColour GetInvertedColour(const wxColour& colour) {
     // 根据亮度选择前景色
-    if (IsDarkColour(colour)) {
-        return wxColour(255, 255, 255); // 白色前景色
-    } else {
-        return wxColour(0, 0, 0); // 黑色前景色
-    }
+    const HelperCore::RgbColor inverted = HelperCore::GetInvertedRgb(colour.Red(), colour.Green(), colour.Blue());
+    return wxColour(inverted.r, inverted.g, inverted.b);
 }
 
 struct EditorColorConfig {
@@ -227,19 +223,23 @@ inline EditorColorConfig ReadEditorColorsFromConfig(bool isDark) {
     const bool fgOk = hasFg && parsedFg.Set(fgStr);
     const bool bgOk = hasBg && parsedBg.Set(bgStr);
 
-    if (!hasUseCustom) {
-        // 兼容旧配置：旧版在深色模式下也会写入默认的 #000000 / #FFFFFF，
-        // 若缺少 UseCustom 且保存的颜色等于默认黑白，则视为未启用自定义颜色。
-        const bool isLegacyDefaultFg = !fgOk || parsedFg == ThemeColours::LightTextPrimary;
-        const bool isLegacyDefaultBg = !bgOk || parsedBg == ThemeColours::LightBgBase;
-        useCustom = (fgOk || bgOk) && !(isLegacyDefaultFg && isLegacyDefaultBg);
+    HelperCore::EditorColorInput input;
+    input.isDark = isDark;
+    input.hasUseCustom = hasUseCustom;
+    input.useCustomValue = useCustom;
+    input.hasValidFg = fgOk;
+    if (fgOk) {
+        input.parsedFg = { parsedFg.Red(), parsedFg.Green(), parsedFg.Blue() };
+    }
+    input.hasValidBg = bgOk;
+    if (bgOk) {
+        input.parsedBg = { parsedBg.Red(), parsedBg.Green(), parsedBg.Blue() };
     }
 
-    result.useCustom = useCustom;
-    if (useCustom) {
-        result.foreground = fgOk ? parsedFg : defaultFg;
-        result.background = bgOk ? parsedBg : defaultBg;
-    }
+    const HelperCore::ResolvedEditorColors resolved = HelperCore::ResolveEditorColors(input);
+    result.useCustom = resolved.useCustom;
+    result.foreground = wxColour(resolved.foreground.r, resolved.foreground.g, resolved.foreground.b);
+    result.background = wxColour(resolved.background.r, resolved.background.g, resolved.background.b);
     return result;
 }
 inline wxFont ReadFontFromConfig() {

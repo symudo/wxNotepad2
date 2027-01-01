@@ -33,6 +33,7 @@ add_wxnotepad2_test(custom_link_tests custom_link_tests.cpp)
 add_wxnotepad2_test(quick_switch_matcher_tests QuickSwitchMatcherTest.cpp KEEP_ASSERTS)
 add_wxnotepad2_test(file_url_validator_tests test_file_url_validator.cpp)
 add_wxnotepad2_test(helper_regression_tests helper_regression_tests.cpp)
+add_wxnotepad2_test(error_log_tests error_log_tests.cpp KEEP_ASSERTS)
 
 set(WX_TEST_LIBS "")
 set(WX_TEST_INCLUDE_DIRS "")
