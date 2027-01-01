@@ -71,9 +71,26 @@ if (-not (Test-Path "build\wxNotepad2.exe")) {
 }
 ```
 
+### 5. Run Tests
+
+Run the full CTest suite (standalone C++23 tests plus the wxWidgets find/replace regression test) from the root build directory:
+
+```powershell
+ctest --test-dir build --output-on-failure
+```
+
+For fast local iteration on the standalone C++23 tests without configuring vcpkg or wxWidgets, build and run `tests/` directly:
+
+```powershell
+cmake -B build-tests -S tests -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-tests --parallel
+ctest --test-dir build-tests --output-on-failure
+```
+
 ## CI Workflow Notes
 
 - `.github/workflows/build.yml` (`Build Windows EXE`) runs automatically on `pull_request` events targeting `main` or `master`, `push` events on `main`, `master`, and `v*` tags, and manual `workflow_dispatch`.
+- The workflow runs `ctest --test-dir build --output-on-failure` after verifying `build\wxNotepad2.exe`, gating artifact upload and tag release creation on passing tests.
 - Superseded runs on branches and pull requests are automatically cancelled via top-level `concurrency` control; `v*` tag releases are never cancelled.
 - The `Create GitHub Release on tag push` step is guarded by `if: startsWith(github.ref, 'refs/tags/v')` so it is skipped on pull requests and branch pushes.
 

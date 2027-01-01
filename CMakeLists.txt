@@ -52,3 +52,8 @@ target_link_libraries(wxNotepad2 PRIVATE
     dwrite
     dwmapi
 )
+
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
