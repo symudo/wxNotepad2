@@ -1,0 +1,169 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const htmlPath = process.argv[2]
+    ? path.resolve(process.argv[2])
+    : path.resolve(__dirname, '..', 'index.html');
+
+const html = fs.readFileSync(htmlPath, 'utf8');
+
+function decodeHtmlEntities(str) {
+    return str
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&amp;', '&');
+}
+
+function parseCssColor(raw) {
+    const value = raw.trim().toLowerCase();
+    if (value === 'white') return [255, 255, 255];
+    if (value === 'black') return [0, 0, 0];
+
+    const hex3 = /^#([0-9a-f]{3})$/i.exec(value);
+    if (hex3) {
+        const h = hex3[1];
+        return [
+            parseInt(h[0] + h[0], 16),
+            parseInt(h[1] + h[1], 16),
+            parseInt(h[2] + h[2], 16),
+        ];
+    }
+
+    const hex6 = /^#([0-9a-f]{6})$/i.exec(value);
+    if (hex6) {
+        const h = hex6[1];
+        return [
+            parseInt(h.slice(0, 2), 16),
+            parseInt(h.slice(2, 4), 16),
+            parseInt(h.slice(4, 6), 16),
+        ];
+    }
+
+    throw new Error(`Unsupported CSS color format: ${raw}`);
+}
+
+function srgbToLinear(channel) {
+    const s = channel / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+}
+
+function relativeLuminance([r, g, b]) {
+    return 0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b);
+}
+
+function contrastRatio(colorA, colorB) {
+    const l1 = relativeLuminance(colorA);
+    const l2 = relativeLuminance(colorB);
+    const lighter = Math.max(l1, l2);
+    const darker = Math.min(l1, l2);
+    return (lighter + 0.05) / (darker + 0.05);
+}
+
+function extractCssRule(cssText, selector) {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?:^|\\})\\s*${escaped}\\s*\\{([^}]*)\\}`, 'm');
+    const match = re.exec(cssText);
+    assert.ok(match, `Expected CSS rule for selector "${selector}"`);
+    return match[1];
+}
+
+function extractCssProperty(ruleBody, propName) {
+    const re = new RegExp(`(?:^|;)\\s*${propName}\\s*:\\s*([^;]+)`, 'i');
+    const match = re.exec(ruleBody);
+    assert.ok(match, `Expected CSS property "${propName}" in rule: ${ruleBody}`);
+    return match[1].trim();
+}
+
+// 1. Assert a <main> landmark wraps page content
+const mainMatch = /<main\b[^>]*>([\s\S]*?)<\/main>/i.exec(html);
+assert.ok(mainMatch, 'Expected a <main>...</main> landmark wrapping page content');
+const mainContent = mainMatch[1];
+assert.ok(mainContent.includes('<h1>'), 'Expected <main> to wrap the page <h1> heading');
+assert.ok(mainContent.includes('id="script-display"'), 'Expected <main> to wrap the script card content');
+
+// 2. Assert #toggle-btn attributes and toggleCode() updating aria-expanded
+const toggleBtnMatch = /<button\b[^>]*\bid="toggle-btn"[^>]*>/i.exec(html);
+assert.ok(toggleBtnMatch, 'Expected a <button> element with id="toggle-btn"');
+const toggleBtnTag = toggleBtnMatch[0];
+assert.match(toggleBtnTag, /\btype="button"/i, '#toggle-btn must have type="button"');
+assert.match(toggleBtnTag, /\baria-expanded="false"/i, '#toggle-btn must have aria-expanded="false"');
+assert.match(toggleBtnTag, /\baria-controls="script-display"/i, '#toggle-btn must have aria-controls="script-display"');
+
+const toggleCodeMatch = /function\s+toggleCode\s*\(\s*\)\s*\{([\s\S]*?)\n\s*\}/m.exec(html);
+assert.ok(toggleCodeMatch, 'Expected function toggleCode() in <script>');
+assert.match(
+    toggleCodeMatch[1],
+    /setAttribute\(\s*['"]aria-expanded['"]\s*,/,
+    'toggleCode() must update aria-expanded'
+);
+
+// 3. Assert #script-status has role="status" and aria-live="polite"
+const scriptStatusMatch = /<span\b[^>]*\bid="script-status"[^>]*>/i.exec(html);
+assert.ok(scriptStatusMatch, 'Expected #script-status element');
+const scriptStatusTag = scriptStatusMatch[0];
+assert.match(scriptStatusTag, /\brole="status"/i, '#script-status must have role="status"');
+assert.match(scriptStatusTag, /\baria-live="polite"/i, '#script-status must have aria-live="polite"');
+
+// 4. Assert #script-display has tabindex="0" and userscript accessibility features
+const scriptDisplayMatch = /<pre\b([^>]*\bid="script-display"[^>]*)>([\s\S]*?)<\/pre>/i.exec(html);
+assert.ok(scriptDisplayMatch, 'Expected <pre id="script-display"> element');
+const scriptDisplayAttrs = scriptDisplayMatch[1];
+assert.match(scriptDisplayAttrs, /\btabindex="0"/i, '#script-display must have tabindex="0"');
+
+const userscript = decodeHtmlEntities(scriptDisplayMatch[2]);
+assert.match(
+    userscript,
+    /(?:role="dialog"|setAttribute\(\s*['"]role['"]\s*,\s*['"]dialog['"]\s*\))/,
+    'Userscript panel must define role="dialog"'
+);
+assert.ok(
+    userscript.includes('<button type="button" id="ball"'),
+    'Userscript must define <button type="button" id="ball"'
+);
+assert.ok(
+    userscript.includes('<button type="button" id="p-close"'),
+    'Userscript must define <button type="button" id="p-close"'
+);
+assert.ok(
+    userscript.includes('<label for='),
+    'Userscript must associate inputs with <label for='
+);
+assert.match(
+    userscript,
+    /e\.key\s*===\s*['"]Escape['"]/,
+    "Userscript must handle e.key === 'Escape'"
+);
+
+// 5. Compute WCAG 2.2 relative luminance contrast ratios (>= 4.5:1)
+const pageStyleMatch = /<style\b[^>]*>([\s\S]*?)<\/style>/i.exec(html);
+assert.ok(pageStyleMatch, 'Expected <style> block in index.html');
+const pageCss = pageStyleMatch[1];
+
+const userscriptStyleMatch = /style\.textContent\s*=\s*'([^']+)'/.exec(userscript);
+assert.ok(userscriptStyleMatch, 'Expected userscript style.textContent CSS');
+const userscriptCss = userscriptStyleMatch[1];
+
+const contrastTargets = [
+    { name: '.btn-copy', css: pageCss, selector: '.btn-copy' },
+    { name: '#ball', css: userscriptCss, selector: '#ball' },
+    { name: '#ball-close', css: userscriptCss, selector: '#ball-close' },
+];
+
+for (const target of contrastTargets) {
+    const ruleBody = extractCssRule(target.css, target.selector);
+    const bgColor = parseCssColor(extractCssProperty(ruleBody, 'background'));
+    const fgColor = parseCssColor(extractCssProperty(ruleBody, 'color'));
+    const ratio = contrastRatio(fgColor, bgColor);
+    assert.ok(
+        ratio >= 4.5,
+        `Expected WCAG AA contrast >= 4.5:1 for ${target.name}, got ${ratio.toFixed(2)}:1`
+    );
+}
+
+console.log('All index.html accessibility tests passed.');
