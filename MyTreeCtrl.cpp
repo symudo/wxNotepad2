@@ -1762,14 +1762,18 @@ void MyTreeCtrl::OnSelChanging(wxTreeEvent& event){
     event.Skip();
 }
 
-void MyTreeCtrl::AddWebCollection(const wxString& url, const wxString& title, const wxString& content){
+bool MyTreeCtrl::AddWebCollection(const wxString& url, const wxString& title, const wxString& content){
     sqlite3* db = GetMyAppInstance()->db;
-    if (!db) return;
+    if (!db) {
+        _wxLogError(L"数据库未初始化，无法保存网页收集。");
+        return false;
+    }
     auto rootItemIt = m_idToItem.find(WebCollectionRootID);
     auto rootDataIt = m_idToData.find(WebCollectionRootID);
     if (rootItemIt == m_idToItem.end() || !rootItemIt->second.IsOk() ||
         rootDataIt == m_idToData.end() || !rootDataIt->second){
-        return;
+        _wxLogError(L"未找到网页收集根节点。");
+        return false;
     }
     wxString newNoteName = (title == wxEmptyString) ? wxString(L"新记录") : title;
     const auto& parentItem = rootItemIt->second;
@@ -1783,17 +1787,17 @@ void MyTreeCtrl::AddWebCollection(const wxString& url, const wxString& title, co
         SqliteTransactionGuard tx(db);
         if (!tx.IsActive()){
             _wxLogError("SQL begin error in AddWebCollection: %s", tx.LastErrorMessage().c_str());
-            return;
+            return false;
         }
         newItemID = AppendNewRecordToPaths(db, newNoteName, parentID, 0, order, TreeIcon::ICON_NOTE, -1);
         if (newItemID == -1){
             _wxLogError(L"无法在数据库PATHS中创建新笔记。");
-            return;
+            return false;
         }
         noteID = AppendNewRecordToNotes(db, content, newItemID, url);
         if (noteID == -1){
             _wxLogError(L"无法在数据库NOTES中创建新笔记。");
-            return;
+            return false;
         }
         {
             const char* sql = "UPDATE PATHS SET NOTE_ID = ? WHERE ID = ?;";
@@ -1801,12 +1805,12 @@ void MyTreeCtrl::AddWebCollection(const wxString& url, const wxString& title, co
             if (!stmt.ok() || stmt.bindInt(1, static_cast<int>(noteID)) != SQLITE_OK ||
                 stmt.bindInt(2, static_cast<int>(newItemID)) != SQLITE_OK || stmt.step() != SQLITE_DONE){
                 _wxLogError("SQL error updating NOTE_ID: %s", sqlite3_errmsg(db));
-                return;
+                return false;
             }
         }
         if (!tx.Commit()){
             _wxLogError("SQL commit error in AddWebCollection: %s", tx.LastErrorMessage().c_str());
-            return;
+            return false;
         }
     }
 
@@ -1816,11 +1820,12 @@ void MyTreeCtrl::AddWebCollection(const wxString& url, const wxString& title, co
     if (!noteItem.IsOk()){
         _wxLogError(L"无法创建树节点。");
         delete noteData;
-        return;
+        return false;
     }
 
     m_idToItem[newItemID] = noteItem;
     m_idToData[newItemID] = noteData;
+    return true;
 }
 
 int MyTreeCtrl::SwitchToWebCollectionNote(){

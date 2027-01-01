@@ -49,7 +49,9 @@ public:
     void SyncFindBarReadOnlyState();
     void FreezeSplitter()const { m_splitter->Freeze(); }
     void ThawSplitter()const { m_splitter->Thaw(); }
-    bool RestartServer();
+    bool RestartServer(int fallbackPort = -1, const wxString& fallbackToken = wxEmptyString);
+    bool IsNetServerRunning() const;
+    void OpenWebClipperSetupPage(wxWindow* dialogParent = nullptr);
 
     MySTC* m_scintilla;
     MyCardViewPanel* m_cardViewPanel;
@@ -86,6 +88,7 @@ public:
         MENU_QUICK_SWITCH,
         MENU_DELETE_HOTKEY,
         // 工具菜单
+        MENU_OPEN_SETUP_PAGE,
         MENU_GLOBAL_SETTINGS,
         MENU_EDIT_CONFIGFILE,
         MENU_CHECK_UPDATE,
@@ -266,7 +269,9 @@ private:
     void InitUI();
     void InitBind();
     void UpdateTrashBanner(bool show);
-    bool StartServer();
+    bool StartServer(bool showErrorDialog = true);
+    void PersistNetServerEnabled(bool enabled);
+    void SyncNetServerMenuCheck();
 
     void OnQuit(wxCommandEvent& event);
     bool PersistStateBeforeExit(bool closeDialogs = true);

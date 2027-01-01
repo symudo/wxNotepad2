@@ -274,20 +274,25 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     box_sizer4->Add(box_sizer5, wxSizerFlags().Border(wxALL));
     auto box_sizer6 = new wxBoxSizer(wxHORIZONTAL);
     auto  m_staticText2 = new wxStaticText(page4, wxID_ANY, L"自定义Token");
-    box_sizer6->Add(m_staticText2, wxSizerFlags().Border(wxALL));
+    box_sizer6->Add(m_staticText2, wxSizerFlags().Center().Border(wxALL));
     m_token = new wxTextCtrl(page4, wxID_ANY, wxEmptyString, wxDefaultPosition,
-        ConvertDialogToPixels(wxSize(200, -1)));
+        ConvertDialogToPixels(wxSize(160, -1)));
     m_token->SetMaxLength(64);
-    box_sizer6->Add(m_token, wxSizerFlags().Border(wxALL));
+    box_sizer6->Add(m_token, wxSizerFlags(1).Center().Border(wxALL));
+    m_copyTokenBtn = new wxButton(page4, wxID_ANY, wxT("复制 Token"));
+    box_sizer6->Add(m_copyTokenBtn, wxSizerFlags().Center().Border(wxALL, 3));
+    m_generateTokenBtn = new wxButton(page4, wxID_ANY, wxT("生成 Token"));
+    box_sizer6->Add(m_generateTokenBtn, wxSizerFlags().Center().Border(wxALL, 3));
     box_sizer4->Add(box_sizer6, wxSizerFlags().Expand().Border(wxALL));
     auto box_sizer7 = new wxBoxSizer(wxHORIZONTAL);
     m_netApply = new wxButton(page4, wxID_ANY, L"应用设置");
     box_sizer7->Add(m_netApply, wxSizerFlags().Center().Border(wxALL));
-    auto m_staticText3 = new wxStaticText(page4, wxID_ANY,
-        L"修改后请点击应用设置，并在弹出的页面中重新安装油猴脚本");
-    box_sizer7->Add(m_staticText3, wxSizerFlags().Border(wxALL));
-
+    m_openSetupPageBtn = new wxButton(page4, wxID_ANY, L"打开配置页面");
+    box_sizer7->Add(m_openSetupPageBtn, wxSizerFlags().Center().Border(wxALL));
     box_sizer4->Add(box_sizer7, wxSizerFlags().Border(wxALL));
+    auto m_staticText3 = new wxStaticText(page4, wxID_ANY,
+        wxT("修改后请点击应用设置，并在配置页面中重新安装或更新油猴脚本"));
+    box_sizer4->Add(m_staticText3, wxSizerFlags().Border(wxLEFT | wxRIGHT | wxBOTTOM, 8));
     page4->SetSizerAndFit(box_sizer4);
     //page 4 end
     SetMinSize(ConvertDialogToPixels(wxSize(260, 200)));
@@ -306,6 +311,15 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
     m_stcBGcolor->Bind(wxEVT_COLOURPICKER_CHANGED, &SettingDialog::OnEditorColorChanged, this);
 
     m_netApply->Bind(wxEVT_BUTTON, &SettingDialog::OnNetApply, this);
+    m_copyTokenBtn->Bind(wxEVT_BUTTON, &SettingDialog::OnCopyToken, this);
+    m_generateTokenBtn->Bind(wxEVT_BUTTON, &SettingDialog::OnGenerateToken, this);
+    m_openSetupPageBtn->Bind(wxEVT_BUTTON, &SettingDialog::OnOpenSetupPage, this);
+    m_token->Bind(wxEVT_TEXT, [this](wxCommandEvent& e) {
+        if (m_copyTokenBtn) {
+            m_copyTokenBtn->SetLabel(wxT("复制 Token"));
+        }
+        e.Skip();
+    });
     return true;
 }
 
@@ -557,16 +571,15 @@ void SettingDialog::OnHotkeyPressed(wxKeyEvent& event) {
     event.Skip(false);
 }
 
-void SettingDialog::OnNetApply(wxCommandEvent& event) {
+bool SettingDialog::ApplyNetworkSettings(bool openBrowser) {
     auto App = GetMyAppInstance();
-    int newPort = m_portSpin->GetValue();
-    wxString newToken = m_token->GetValue();
+    int newPort = m_portSpin ? m_portSpin->GetValue() : App->GetPort();
+    wxString newToken = m_token ? m_token->GetValue() : wxString();
     if (!IsValidNetToken(newToken)) {
         wxMessageBox(L"自定义 Token 不能为空，且仅允许英文字母、数字、下划线(_)与短横线(-)，长度不超过 128 位。",
             L"参数错误", wxOK | wxICON_WARNING, this);
-        m_token->SetFocus();
-        event.Skip(false);
-        return;
+        if (m_token) m_token->SetFocus();
+        return false;
     }
 
     int oldPort = App->GetPort();
@@ -574,11 +587,10 @@ void SettingDialog::OnNetApply(wxCommandEvent& event) {
     App->SetPort(newPort);
     App->SetToken(newToken);
 
-    if (!m_parent || !m_parent->RestartServer()) {
+    if (!m_parent || !m_parent->RestartServer(oldPort, oldToken)) {
         App->SetPort(oldPort);
         App->SetToken(oldToken);
-        event.Skip(false);
-        return;
+        return false;
     }
 
     changedData.dm_port = newPort;
@@ -588,9 +600,73 @@ void SettingDialog::OnNetApply(wxCommandEvent& event) {
     wxFileConfig config{ wxEmptyString,wxEmptyString,App->GetConfigFilePath(), wxEmptyString, wxCONFIG_USE_LOCAL_FILE };
     config.Write("Network/Port", changedData.dm_port);
     config.Write("Network/APIToken", changedData.dm_token);
+    config.Write("Network/EnableServer", true);
     config.Flush();
+    App->SetEnableNetServer(true);
 
-    wxLaunchDefaultBrowser(wxString::Format("http://localhost:%d", changedData.dm_port));
+    if (openBrowser) {
+        wxLaunchDefaultBrowser(wxString::Format("http://localhost:%d", changedData.dm_port));
+    }
+    return true;
+}
+
+void SettingDialog::OnNetApply(wxCommandEvent& event) {
+    ApplyNetworkSettings(true);
+    event.Skip(false);
+}
+
+void SettingDialog::OnCopyToken(wxCommandEvent& event) {
+    wxString token = m_token ? m_token->GetValue() : wxString();
+    if (token.IsEmpty()) {
+        wxMessageBox(L"当前 Token 为空，无法复制。", L"提示", wxOK | wxICON_INFORMATION, this);
+        event.Skip(false);
+        return;
+    }
+    if (wxTheClipboard->Open()) {
+        wxTheClipboard->SetData(new wxTextDataObject(token));
+        wxTheClipboard->Close();
+        if (m_copyTokenBtn) {
+            m_copyTokenBtn->SetLabel(wxT("已复制"));
+        }
+        if (m_parent) {
+            m_parent->SetStatusText(L"API Token 已复制到剪贴板", 0);
+        }
+    } else {
+        wxMessageBox(L"无法打开剪贴板，请手动复制 Token。", L"剪贴板错误", wxOK | wxICON_WARNING, this);
+    }
+    event.Skip(false);
+}
+
+void SettingDialog::OnGenerateToken(wxCommandEvent& event) {
+    if (m_token) {
+        m_token->SetValue(GenerateRandomToken());
+        m_token->SetFocus();
+        m_token->SelectAll();
+    }
+    event.Skip(false);
+}
+
+void SettingDialog::OnOpenSetupPage(wxCommandEvent& event) {
+    if (!m_parent) {
+        event.Skip(false);
+        return;
+    }
+    auto App = GetMyAppInstance();
+    int uiPort = m_portSpin ? m_portSpin->GetValue() : App->GetPort();
+    wxString uiToken = m_token ? m_token->GetValue() : App->GetToken();
+    if (uiPort != App->GetPort() || uiToken != App->GetToken()) {
+        int answer = wxMessageBox(
+            L"端口或自定义 Token 已修改但尚未应用。是否先应用新配置并打开配置页面？",
+            L"存在未应用的网络设置",
+            wxYES_NO | wxICON_QUESTION,
+            this);
+        if (answer == wxYES) {
+            ApplyNetworkSettings(true);
+        }
+        event.Skip(false);
+        return;
+    }
+    m_parent->OpenWebClipperSetupPage(this);
     event.Skip(false);
 }
 

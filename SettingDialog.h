@@ -68,7 +68,11 @@ private:
     void GetControlState();
     void OnOK(wxCommandEvent& event);
     void OnHotkeyPressed(wxKeyEvent& event);
+    bool ApplyNetworkSettings(bool openBrowser);
     void OnNetApply(wxCommandEvent& event);
+    void OnCopyToken(wxCommandEvent& event);
+    void OnGenerateToken(wxCommandEvent& event);
+    void OnOpenSetupPage(wxCommandEvent& event);
     void OnEditorColorChanged(wxColourPickerEvent& event);
     // Validator variables
 
@@ -83,6 +87,9 @@ private:
 
     // Class member variables
     wxButton* m_netApply;
+    wxButton* m_copyTokenBtn = nullptr;
+    wxButton* m_generateTokenBtn = nullptr;
+    wxButton* m_openSetupPageBtn = nullptr;
     wxCheckBox* m_ClipboardGetMoreInfo;
     wxCheckBox* m_CloseToTray;
     wxCheckBox* m_MinimizeToTray;

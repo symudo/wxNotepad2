@@ -107,7 +107,7 @@ public:
     void CommitPendingLabelEdit();
     void ApplyTheme(bool isDark);
 
-    void AddWebCollection(const wxString& url, const wxString& title, const wxString& content);
+    bool AddWebCollection(const wxString& url, const wxString& title, const wxString& content);
     int SwitchToWebCollectionNote();
 
     void ExecuteGlobalSearch(const wxString& findText);

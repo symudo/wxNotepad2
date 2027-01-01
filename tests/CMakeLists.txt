@@ -117,6 +117,9 @@ add_wxnotepad2_test(note_read_debounce_test note_read_debounce_test.cpp KEEP_ASS
 target_link_libraries(note_read_debounce_test PRIVATE ${SQLITE3_TEST_TARGET})
 target_compile_definitions(note_read_debounce_test PRIVATE WXNOTEPAD2_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/..")
 
+add_wxnotepad2_test(web_clipper_query_tests web_clipper_query_tests.cpp KEEP_ASSERTS)
+target_link_libraries(web_clipper_query_tests PRIVATE ${SQLITE3_TEST_TARGET})
+
 add_wxnotepad2_test(theme_helper_tests theme_helper_tests.cpp KEEP_ASSERTS)
 
 add_wxnotepad2_test(http_append_guard_tests test_http_append_guard.cpp KEEP_ASSERTS)
