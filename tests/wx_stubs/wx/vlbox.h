@@ -10,10 +10,10 @@ class wxRect {};
 
 class wxVListBox : public wxWindow {
 public:
-    ~wxVListBox() override = default;
+    virtual ~wxVListBox() = default;
 
 protected:
-    virtual void OnDrawItem(wxDC&, const wxRect&, size_t) const {}
-    virtual void OnDrawBackground(wxDC&, const wxRect&, size_t) const {}
-    virtual wxCoord OnMeasureItem(size_t) const { return 0; }
+    virtual void OnDrawItem(wxDC& dc, const wxRect& rect, size_t n) const = 0;
+    virtual void OnDrawBackground(wxDC& dc, const wxRect& rect, size_t n) const = 0;
+    virtual wxCoord OnMeasureItem(size_t n) const = 0;
 };

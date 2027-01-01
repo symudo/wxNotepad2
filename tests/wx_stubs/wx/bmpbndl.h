@@ -1,2 +1,3 @@
 #pragma once
-#include <wx/panel.h>
+
+class wxBitmapBundle {};
