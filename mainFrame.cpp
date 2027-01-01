@@ -13,6 +13,7 @@
 #include <picojson/picojson.h>
 #include "MongooseServer.h"
 #include "FindMatchCache.h"
+#include "SqliteTransactionGuard.h"
 #include "resource.h"
 
 class FindReplaceBar : public wxPanel {
@@ -1268,8 +1269,9 @@ bool MainFrame::SaveNoteContent(int noteID) {
         sqlite3_bind_blob(targetStmt, paramIndex, buffer.data(), static_cast<int>(totalBytes), SQLITE_TRANSIENT);
     };
 
-    if (sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr) != SQLITE_OK) {
-        _wxLogError("SQL begin transaction failed: %s", sqlite3_errmsg(db));
+    SqliteTransactionGuard tx(db);
+    if (!tx.IsActive()) {
+        _wxLogError("SQL begin transaction failed: %s", tx.LastErrorMessage().c_str());
         return false;
     }
 
@@ -1279,7 +1281,6 @@ bool MainFrame::SaveNoteContent(int noteID) {
         const char* sql_update = "UPDATE NOTES SET CONTENT = ?, STYLEDATA = ?, MODIFY_TIME = CURRENT_TIMESTAMP, ACCESS_TIME = CURRENT_TIMESTAMP WHERE ID = ?;";
         if (sqlite3_prepare_v2(db, sql_update, -1, &stmt, nullptr) != SQLITE_OK) {
             _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
             return false;
         }
 
@@ -1297,7 +1298,6 @@ bool MainFrame::SaveNoteContent(int noteID) {
         const char* sql_update = "UPDATE NOTES SET STYLEDATA = ?, MODIFY_TIME = CURRENT_TIMESTAMP, ACCESS_TIME = CURRENT_TIMESTAMP WHERE ID = ?;";
         if (sqlite3_prepare_v2(db, sql_update, -1, &stmt, nullptr) != SQLITE_OK) {
             _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
             return false;
         }
 
@@ -1312,13 +1312,11 @@ bool MainFrame::SaveNoteContent(int noteID) {
     }
 
     if (!success) {
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
         return false;
     }
 
-    if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK) {
-        _wxLogError("SQL commit failed: %s", sqlite3_errmsg(db));
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+    if (!tx.Commit()) {
+        _wxLogError("SQL commit failed: %s", tx.LastErrorMessage().c_str());
         return false;
     }
 

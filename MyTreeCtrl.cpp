@@ -8,6 +8,7 @@
 #include "Helper.h"
 #include "TreeSaveGate.h"
 #include "SVG_ICON.h"
+#include "SqliteTransactionGuard.h"
 #include <commctrl.h>
 #include <memory>
 #include <wx/weakref.h>
@@ -39,40 +40,53 @@ MyTreeCtrl::~MyTreeCtrl(){
     if (!db){
         return;
     }
-    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+    SqliteTransactionGuard tx(db);
+    if (!tx.IsActive()){
+        _wxLogError("SQL begin transaction failed in ~MyTreeCtrl: %s", tx.LastErrorMessage().c_str());
+        return;
+    }
 
     int rc = sqlite3_exec(db, "UPDATE PATHS SET TYPE = TYPE &~6;", nullptr, nullptr, nullptr);
     if (rc != SQLITE_OK){
-        _wxLogError("Reset status failed.");
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-
+        _wxLogError("Reset status failed: %s", sqlite3_errmsg(db));
         return;
     }
 
     sqlite3_stmt* stmt_update = nullptr;
     const char* sql_update = "UPDATE PATHS SET TYPE = TYPE | 2 WHERE ID = ?;";
     rc = sqlite3_prepare_v2(db, sql_update, -1, &stmt_update, nullptr);
-    if (rc == SQLITE_OK){
-        for (int id : stateExpanded){
-            sqlite3_reset(stmt_update);
-            sqlite3_bind_int(stmt_update, 1, id);
-            sqlite3_step(stmt_update);
-        }
-        sqlite3_finalize(stmt_update);
-    } else{
+    if (rc != SQLITE_OK){
         _wxLogError("Prepare update failed: %s", sqlite3_errmsg(db));
+        return;
     }
+    for (int id : stateExpanded){
+        sqlite3_reset(stmt_update);
+        if (sqlite3_bind_int(stmt_update, 1, id) != SQLITE_OK || sqlite3_step(stmt_update) != SQLITE_DONE){
+            _wxLogError("Update expanded status failed: %s", sqlite3_errmsg(db));
+            sqlite3_finalize(stmt_update);
+            return;
+        }
+    }
+    sqlite3_finalize(stmt_update);
+
     if (currentItemId > 0){
         sqlite3_stmt* stmt_last = nullptr;
         const char* sql_last = "UPDATE PATHS SET TYPE = TYPE | 4 WHERE ID = ?;";
         rc = sqlite3_prepare_v2(db, sql_last, -1, &stmt_last, nullptr);
-        if (rc == SQLITE_OK){
-            sqlite3_bind_int(stmt_last, 1, currentItemId);
-            sqlite3_step(stmt_last);
-            sqlite3_finalize(stmt_last);
+        if (rc != SQLITE_OK){
+            _wxLogError("Prepare last item update failed: %s", sqlite3_errmsg(db));
+            return;
         }
+        if (sqlite3_bind_int(stmt_last, 1, currentItemId) != SQLITE_OK || sqlite3_step(stmt_last) != SQLITE_DONE){
+            _wxLogError("Update last item failed: %s", sqlite3_errmsg(db));
+            sqlite3_finalize(stmt_last);
+            return;
+        }
+        sqlite3_finalize(stmt_last);
     }
-    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    if (!tx.Commit()){
+        _wxLogError("SQL commit failed in ~MyTreeCtrl: %s", tx.LastErrorMessage().c_str());
+    }
 }
 
 void MyTreeCtrl::ShowRecent(){
@@ -197,39 +211,51 @@ void MyTreeCtrl::Initialization(){
 
 
     // 开始读取paths并构建树
-    sqlite3_exec(db, "BEGIN TRANSACTION;", NULL, NULL, NULL);
-    sqlite3_stmt* stmt = nullptr;
-    // 查询所有 PATHS 表中的数据，并直接按 PARENT_ID 和 NODE_ORDER 进行排序
-    const char* sql = "SELECT ID, NAME, PARENT_ID, TYPE, NODE_ORDER, STATEICON, NOTE_ID, TRASHED FROM PATHS ORDER BY PARENT_ID, NODE_ORDER ASC;";
-    int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
-    if (rc != SQLITE_OK){
-        _wxLogError("SQL prepare error: %s", sqlite3_errmsg(db));
-        sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL);
-        return;
-    }
     std::vector<PathRecord> pathRecords;
     pathRecords.reserve(64);
     std::vector<int> stateExpanded;
     stateExpanded.reserve(64);
     int focusItemId = 0;    //恢复关闭时节点
-    while (sqlite3_step(stmt) == SQLITE_ROW){
-        PathRecord record;
-        record.ID = sqlite3_column_int(stmt, 0);
-        const unsigned char* nameCol = sqlite3_column_text(stmt, 1);
-        record.name = nameCol ? wxString::FromUTF8(reinterpret_cast<const char*>(nameCol)) : wxString();
-        record.parentID = sqlite3_column_int(stmt, 2);
-        int typeBit = sqlite3_column_int(stmt, 3);
-        record.isFolder = (typeBit & 1);
-        record.nodeOrder = sqlite3_column_int(stmt, 4);
-        record.stateIcon = sqlite3_column_int(stmt, 5);
-        record.noteID = sqlite3_column_int(stmt, 6);
-        record.isTrashed = (sqlite3_column_int(stmt, 7) == 1);
-        if (record.isFolder && typeBit & 2){ stateExpanded.push_back(record.ID); };
-        if (typeBit & 4)focusItemId = record.ID;
-        pathRecords.push_back(std::move(record));
+    {
+        SqliteTransactionGuard tx(db);
+        if (!tx.IsActive()){
+            _wxLogError("SQL begin error in Initialization (PATHS): %s", tx.LastErrorMessage().c_str());
+            return;
+        }
+        sqlite3_stmt* stmt = nullptr;
+        // 查询所有 PATHS 表中的数据，并直接按 PARENT_ID 和 NODE_ORDER 进行排序
+        const char* sql = "SELECT ID, NAME, PARENT_ID, TYPE, NODE_ORDER, STATEICON, NOTE_ID, TRASHED FROM PATHS ORDER BY PARENT_ID, NODE_ORDER ASC;";
+        int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
+        if (rc != SQLITE_OK){
+            _wxLogError("SQL prepare error: %s", sqlite3_errmsg(db));
+            return;
+        }
+        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW){
+            PathRecord record;
+            record.ID = sqlite3_column_int(stmt, 0);
+            const unsigned char* nameCol = sqlite3_column_text(stmt, 1);
+            record.name = nameCol ? wxString::FromUTF8(reinterpret_cast<const char*>(nameCol)) : wxString();
+            record.parentID = sqlite3_column_int(stmt, 2);
+            int typeBit = sqlite3_column_int(stmt, 3);
+            record.isFolder = (typeBit & 1);
+            record.nodeOrder = sqlite3_column_int(stmt, 4);
+            record.stateIcon = sqlite3_column_int(stmt, 5);
+            record.noteID = sqlite3_column_int(stmt, 6);
+            record.isTrashed = (sqlite3_column_int(stmt, 7) == 1);
+            if (record.isFolder && typeBit & 2){ stateExpanded.push_back(record.ID); };
+            if (typeBit & 4)focusItemId = record.ID;
+            pathRecords.push_back(std::move(record));
+        }
+        sqlite3_finalize(stmt);
+        if (rc != SQLITE_DONE){
+            _wxLogError("SQL step error in Initialization (PATHS): %s", sqlite3_errmsg(db));
+            return;
+        }
+        if (!tx.Commit()){
+            _wxLogError("SQL commit error in Initialization (PATHS): %s", tx.LastErrorMessage().c_str());
+            return;
+        }
     }
-    sqlite3_finalize(stmt);
-    sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL);
     Freeze();
     std::unordered_map<int, std::vector<PathRecord>> childrenMap;
     for (auto& record : pathRecords) {
@@ -306,23 +332,39 @@ void MyTreeCtrl::Initialization(){
     Thaw();
 
     //读取tag
-    sqlite3_exec(db, "BEGIN TRANSACTION;", NULL, NULL, NULL);
-
-    const char* sql2 = "SELECT ID, TAG_NAME FROM TAGS ORDER BY ID ASC;";
-    rc = sqlite3_prepare_v2(db, sql2, -1, &stmt, NULL);
-    if (rc != SQLITE_OK){
-        _wxLogError("SQL prepare error: %s", sqlite3_errmsg(db));
-        sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL);
-        return;
+    {
+        SqliteTransactionGuard tx(db);
+        if (!tx.IsActive()){
+            _wxLogError("SQL begin error in Initialization (TAGS): %s", tx.LastErrorMessage().c_str());
+            return;
+        }
+        sqlite3_stmt* stmt = nullptr;
+        const char* sql2 = "SELECT ID, TAG_NAME FROM TAGS ORDER BY ID ASC;";
+        int rc = sqlite3_prepare_v2(db, sql2, -1, &stmt, NULL);
+        if (rc != SQLITE_OK){
+            _wxLogError("SQL prepare error: %s", sqlite3_errmsg(db));
+            return;
+        }
+        std::vector<std::pair<int, wxString>> loadedTags;
+        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW){
+            int id = sqlite3_column_int(stmt, 0);
+            const unsigned char* tagCol = sqlite3_column_text(stmt, 1);
+            wxString name = tagCol ? wxString::FromUTF8(reinterpret_cast<const char*>(tagCol)) : wxString();
+            loadedTags.emplace_back(id, std::move(name));
+        }
+        sqlite3_finalize(stmt);
+        if (rc != SQLITE_DONE){
+            _wxLogError("SQL step error in Initialization (TAGS): %s", sqlite3_errmsg(db));
+            return;
+        }
+        if (!tx.Commit()){
+            _wxLogError("SQL commit error in Initialization (TAGS): %s", tx.LastErrorMessage().c_str());
+            return;
+        }
+        for (auto& [id, name] : loadedTags){
+            m_TagsList[id] = std::move(name);
+        }
     }
-    while (sqlite3_step(stmt) == SQLITE_ROW){
-        int id = sqlite3_column_int(stmt, 0);
-        const unsigned char* tagCol = sqlite3_column_text(stmt, 1);
-        wxString name = tagCol ? wxString::FromUTF8(reinterpret_cast<const char*>(tagCol)) : wxString();
-        m_TagsList[id] = name;
-    }
-    sqlite3_finalize(stmt);
-    sqlite3_exec(db, "COMMIT;", 0, 0, 0);
     if (focusItemId && m_idToItem.count(focusItemId)){
         m_currentItem = m_idToItem[focusItemId];
     } else{
@@ -428,48 +470,51 @@ void MyTreeCtrl::OnEndLabelEdit(wxTreeEvent& event){
 
     //开始数据库事务
     sqlite3* db = GetMyAppInstance()->db;
-    sqlite3_exec(db, "BEGIN;", nullptr, nullptr, nullptr);
+    if (!db){
+        event.Veto();
+        return;
+    }
 
     //处理 PATHS 或 TAGS 表的更新
     if ((itemType == FolderItemID) || (itemType == WebCollectionItemID)){
-        // PATHS 表更新
-        sqlite3_stmt* stmt = nullptr;
-        const char* sql = "UPDATE PATHS SET NAME = ? WHERE ID = ?;";
-        int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-        if (rc != SQLITE_OK){
-            _wxLogError("SQL prepare error: %s", sqlite3_errmsg(db));
-            sqlite3_finalize(stmt);
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        bool commitOk = false;
+        {
+            SqliteTransactionGuard tx(db);
+            if (!tx.IsActive()){
+                _wxLogError("SQL begin error in OnEndLabelEdit: %s", tx.LastErrorMessage().c_str());
+            } else {
+                // PATHS 表更新
+                sqlite3_stmt* stmt = nullptr;
+                const char* sql = "UPDATE PATHS SET NAME = ? WHERE ID = ?;";
+                bool stepOk = false;
+                if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
+                    _wxLogError("SQL prepare error: %s", sqlite3_errmsg(db));
+                } else {
+                    if (sqlite3_bind_text(stmt, 1, newName.utf8_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+                        sqlite3_bind_int(stmt, 2, data->GetID()) != SQLITE_OK){
+                        _wxLogError("SQL bind error: %s", sqlite3_errmsg(db));
+                    } else if (sqlite3_step(stmt) != SQLITE_DONE){
+                        _wxLogError("SQL step error: %s", sqlite3_errmsg(db));
+                    } else {
+                        stepOk = true;
+                    }
+                    sqlite3_finalize(stmt);
+                }
+                if (stepOk){
+                    if (!tx.Commit()){
+                        _wxLogError("SQL commit error in OnEndLabelEdit: %s", tx.LastErrorMessage().c_str());
+                    } else {
+                        commitOk = true;
+                    }
+                }
+            }
+        }
+        if (!commitOk){
             event.Veto();
+            wxMessageBox(L"重命名失败：数据库保存出错，更改已回滚。", L"重命名失败", wxOK | wxICON_ERROR, m_mainFrame);
             return;
         }
-        rc = sqlite3_bind_text(stmt, 1, newName.utf8_str(), -1, SQLITE_TRANSIENT);
-        if (rc != SQLITE_OK){
-            _wxLogError("SQL bind error: %s", sqlite3_errmsg(db));
-            sqlite3_finalize(stmt);
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-            event.Veto();
-            return;
-        }
-        rc = sqlite3_bind_int(stmt, 2, data->GetID());
-        if (rc != SQLITE_OK){
-            _wxLogError("SQL bind error: %s", sqlite3_errmsg(db));
-            sqlite3_finalize(stmt);
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-            event.Veto();
-            return;
-        }
-        rc = sqlite3_step(stmt);
-        if (rc != SQLITE_DONE){
-            _wxLogError("SQL step error: %s", sqlite3_errmsg(db));
-            sqlite3_finalize(stmt);
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-            event.Veto();
-            return;
-        }
-        sqlite3_finalize(stmt);
         data->SetName(newName);
-        sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
         if (fileModified){
             newName += "*";
         }
@@ -484,56 +529,60 @@ void MyTreeCtrl::OnEndLabelEdit(wxTreeEvent& event){
             });
         if (it != m_TagsList.end()){
             _wxLogError("Tag name '%s' already exists", newName);
-            //wxMessageBox(wxString::Format("标签名称 '%s' 已存在，请选择其他名称", newName),"错误", wxOK | wxTreeIcon::ICON_ERROR);
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
             event.Veto();
             return;
         }
 
-        // TAGS 表更新
-        sqlite3_stmt* stmt = nullptr;
-        const char* sql = "UPDATE TAGS SET TAG_NAME = ? WHERE ID = ?;";
-        int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-        if (rc != SQLITE_OK){
-            _wxLogError("SQL prepare error: %s", sqlite3_errmsg(db));
-            sqlite3_finalize(stmt);
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-            event.Veto();
-            return;
-        }
-        rc = sqlite3_bind_text(stmt, 1, newName.utf8_str(), -1, SQLITE_TRANSIENT);
-        if (rc != SQLITE_OK){
-            _wxLogError("SQL bind error: %s", sqlite3_errmsg(db));
-            sqlite3_finalize(stmt);
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-            event.Veto();
-            return;
-        }
-        rc = sqlite3_bind_int(stmt, 2, data->GetID());
-        if (rc != SQLITE_OK){
-            _wxLogError("SQL bind error: %s", sqlite3_errmsg(db));
-            sqlite3_finalize(stmt);
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-            event.Veto();
-            return;
-        }
-        rc = sqlite3_step(stmt);
-        if (rc != SQLITE_DONE){
-            if (rc == SQLITE_CONSTRAINT){
-                _wxLogError("Tag name '%s' already exists in TAGS table", newName);
-                //	wxMessageBox(wxString::Format("标签名称 '%s' 已存在，请选择其他名称", newName),"错误", wxOK | wxTreeIcon::ICON_ERROR);
-            } else{
-                _wxLogError("SQL step error: %s", sqlite3_errmsg(db));
+        bool commitOk = false;
+        bool duplicateTag = false;
+        {
+            SqliteTransactionGuard tx(db);
+            if (!tx.IsActive()){
+                _wxLogError("SQL begin error in OnEndLabelEdit (TAGS): %s", tx.LastErrorMessage().c_str());
+            } else {
+                // TAGS 表更新
+                sqlite3_stmt* stmt = nullptr;
+                const char* sql = "UPDATE TAGS SET TAG_NAME = ? WHERE ID = ?;";
+                bool stepOk = false;
+                if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
+                    _wxLogError("SQL prepare error: %s", sqlite3_errmsg(db));
+                } else {
+                    if (sqlite3_bind_text(stmt, 1, newName.utf8_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+                        sqlite3_bind_int(stmt, 2, data->GetID()) != SQLITE_OK){
+                        _wxLogError("SQL bind error: %s", sqlite3_errmsg(db));
+                    } else {
+                        int rc = sqlite3_step(stmt);
+                        if (rc != SQLITE_DONE){
+                            if (rc == SQLITE_CONSTRAINT){
+                                duplicateTag = true;
+                                _wxLogError("Tag name '%s' already exists in TAGS table", newName);
+                            } else{
+                                _wxLogError("SQL step error: %s", sqlite3_errmsg(db));
+                            }
+                        } else {
+                            stepOk = true;
+                        }
+                    }
+                    sqlite3_finalize(stmt);
+                }
+                if (stepOk){
+                    if (!tx.Commit()){
+                        _wxLogError("SQL commit error in OnEndLabelEdit (TAGS): %s", tx.LastErrorMessage().c_str());
+                    } else {
+                        commitOk = true;
+                    }
+                }
             }
-            sqlite3_finalize(stmt);
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        }
+        if (!commitOk){
             event.Veto();
+            if (!duplicateTag){
+                wxMessageBox(L"重命名标签失败：数据库保存出错，更改已回滚。", L"重命名失败", wxOK | wxICON_ERROR, m_mainFrame);
+            }
             return;
         }
-        sqlite3_finalize(stmt);
         m_TagsList[data->GetID()] = newName;
         data->SetName(newName);
-        sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
         event.Veto();
         ScheduleSetItemText(itemId, newName);
         return;
@@ -659,37 +708,85 @@ void MyTreeCtrl::ApplyNoteTagChanges(const wxString& newTagsText, const std::vec
     }
     sqlite3* db = GetMyAppInstance()->db;
     if (!db) return;
-    sqlite3_exec(db, "BEGIN;", nullptr, nullptr, nullptr);
-    // 首先处理标签删除
-    for (int tagID : deletedTagIds){
-        RemoveTagForNote(itemId, tagID);
-    }
-    // 然后处理标签添加（同时支持空格、Tab 与换行分隔）
+
     wxString normalized = newTagsText;
     normalized.Replace(L"\r\n", L" ");
     normalized.Replace(L"\r", L" ");
     normalized.Replace(L"\n", L" ");
     normalized.Replace(L"\t", L" ");
     auto TagStrs = wxSplit(normalized, ' ');
-    for (auto tagName : TagStrs){
-        if (tagName.IsEmpty()) continue;
-        int existID = CheckTagExits(tagName);
-        if (existID == -1){
-            int newTagID = AddNewTag(db, tagName);
-            if (newTagID <= 0) continue;
-            m_TagsList[newTagID] = tagName;
-            // 只有 tags 根节点显示时才添加实际节点
-            if (m_idToItem.count(TagsRootID) && m_idToItem[TagsRootID].IsOk()){
-                auto order = GetChildrenCount(m_idToItem[TagsRootID], false);
-                MyTreeItemData* newTagData = new MyTreeItemData(newTagID, TagsRootID, tagName, order, TreeIcon::ICON_TAG, -1, false, false, false);
-                AppendItem(m_idToItem[TagsRootID], tagName, TreeIcon::ICON_TAG, -1, newTagData);
+
+    std::vector<std::pair<int, wxString>> pendingNewTags;
+    bool commitOk = false;
+    {
+        SqliteTransactionGuard tx(db);
+        if (!tx.IsActive()){
+            _wxLogError("SQL begin error in ApplyNoteTagChanges: %s", tx.LastErrorMessage().c_str());
+        } else {
+            bool allOk = true;
+            // 首先处理标签删除
+            for (int tagID : deletedTagIds){
+                if (!RemoveTagForNote(itemId, tagID)){
+                    allOk = false;
+                    break;
+                }
             }
-            AddTagForNote(itemId, newTagID);
-        } else{
-            AddTagForNote(itemId, existID);
+            // 然后处理标签添加（同时支持空格、Tab 与换行分隔）
+            if (allOk){
+                for (auto tagName : TagStrs){
+                    if (tagName.IsEmpty()) continue;
+                    int existID = CheckTagExits(tagName);
+                    if (existID == -1){
+                        for (const auto& [pendingId, pendingName] : pendingNewTags){
+                            if (pendingName == tagName){
+                                existID = pendingId;
+                                break;
+                            }
+                        }
+                    }
+                    if (existID == -1){
+                        int newTagID = AddNewTag(db, tagName);
+                        if (newTagID <= 0){
+                            allOk = false;
+                            break;
+                        }
+                        pendingNewTags.emplace_back(newTagID, tagName);
+                        if (!AddTagForNote(itemId, newTagID)){
+                            allOk = false;
+                            break;
+                        }
+                    } else{
+                        if (!AddTagForNote(itemId, existID)){
+                            allOk = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (allOk){
+                if (!tx.Commit()){
+                    _wxLogError("SQL commit error in ApplyNoteTagChanges: %s", tx.LastErrorMessage().c_str());
+                } else {
+                    commitOk = true;
+                }
+            }
         }
     }
-    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+
+    if (!commitOk){
+        wxMessageBox(L"更新标签失败：数据库操作出错，更改已回滚。", L"标签更新失败", wxOK | wxICON_ERROR, m_mainFrame);
+        return;
+    }
+
+    // 数据库提交成功后，再同步 m_TagsList 与标签树节点
+    for (const auto& [newTagID, tagName] : pendingNewTags){
+        m_TagsList[newTagID] = tagName;
+        if (m_idToItem.count(TagsRootID) && m_idToItem[TagsRootID].IsOk()){
+            auto order = GetChildrenCount(m_idToItem[TagsRootID], false);
+            MyTreeItemData* newTagData = new MyTreeItemData(newTagID, TagsRootID, tagName, order, TreeIcon::ICON_TAG, -1, false, false, false);
+            AppendItem(m_idToItem[TagsRootID], tagName, TreeIcon::ICON_TAG, -1, newTagData);
+        }
+    }
 }
 
 inline int MyTreeCtrl::GetTreeItemType(wxTreeItemId item){
@@ -838,46 +935,58 @@ void MyTreeCtrl::UpdateStateIcon(sqlite3* db, wxTreeItemId item){
     sqlite3_finalize(stmt);
 }
 
-void MyTreeCtrl::AddTagForNote(wxTreeItemId item, int tagID){
+bool MyTreeCtrl::AddTagForNote(wxTreeItemId item, int tagID){
     // 获取源节点的ID
+    if (!item.IsOk() || tagID <= 0) return false;
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
-    if (!itemData) return;
-    if (m_TagsList.count(tagID) == 0)return;
+    if (!itemData) return false;
     int pathID = itemData->GetID();
 
     sqlite3* db = GetMyAppInstance()->db;
+    if (!db) return false;
     const char* sql = "INSERT OR IGNORE INTO PATHS_TAGS (PATH_ID, TAG_ID) VALUES (?, ?);";
     sqlite3_stmt* stmt = nullptr;
 
     int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
     if (rc != SQLITE_OK){
-        return;
+        _wxLogError("SQL error preparing AddTagForNote: %s", sqlite3_errmsg(db));
+        return false;
     }
-    sqlite3_bind_int(stmt, 1, pathID);
-    sqlite3_bind_int(stmt, 2, tagID);
-    rc = sqlite3_step(stmt);
+    bool ok = (sqlite3_bind_int(stmt, 1, pathID) == SQLITE_OK &&
+               sqlite3_bind_int(stmt, 2, tagID) == SQLITE_OK &&
+               sqlite3_step(stmt) == SQLITE_DONE);
+    if (!ok){
+        _wxLogError("SQL error executing AddTagForNote: %s", sqlite3_errmsg(db));
+    }
     sqlite3_finalize(stmt);
+    return ok;
 }
 
-void MyTreeCtrl::RemoveTagForNote(wxTreeItemId item, int tagID){
+bool MyTreeCtrl::RemoveTagForNote(wxTreeItemId item, int tagID){
     // 获取源节点的ID
+    if (!item.IsOk() || tagID <= 0) return false;
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
-    if (!itemData)return;
-    if (m_TagsList.count(tagID) == 0)return;
+    if (!itemData) return false;
     int pathID = itemData->GetID();
 
     sqlite3* db = GetMyAppInstance()->db;
+    if (!db) return false;
     const char* sql = "DELETE FROM PATHS_TAGS WHERE PATH_ID = ? AND TAG_ID = ?;";
     sqlite3_stmt* stmt = nullptr;
 
     int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
     if (rc != SQLITE_OK){
-        return;
+        _wxLogError("SQL error preparing RemoveTagForNote: %s", sqlite3_errmsg(db));
+        return false;
     }
-    sqlite3_bind_int(stmt, 1, pathID);
-    sqlite3_bind_int(stmt, 2, tagID);
-    rc = sqlite3_step(stmt);
+    bool ok = (sqlite3_bind_int(stmt, 1, pathID) == SQLITE_OK &&
+               sqlite3_bind_int(stmt, 2, tagID) == SQLITE_OK &&
+               sqlite3_step(stmt) == SQLITE_DONE);
+    if (!ok){
+        _wxLogError("SQL error executing RemoveTagForNote: %s", sqlite3_errmsg(db));
+    }
     sqlite3_finalize(stmt);
+    return ok;
 }
 
 int MyTreeCtrl::AddNewTag(sqlite3* db, wxString& name){
@@ -1134,40 +1243,52 @@ wxString MyTreeCtrl::GetNoteTimestamp(sqlite3* db, int noteID, int type){
     return result;
 }
 
-void MyTreeCtrl::RemoveTagFromTags(sqlite3* db, int tagID){
+bool MyTreeCtrl::RemoveTagFromTags(sqlite3* db, int tagID){
+    if (!db || tagID <= 0) return false;
     const char* sql = "DELETE FROM TAGS WHERE ID = ?;";
     sqlite3_stmt* stmt = nullptr;
     int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-    if (rc != SQLITE_OK || sqlite3_bind_int(stmt, 1, tagID) != SQLITE_OK ||
-        sqlite3_step(stmt) != SQLITE_DONE){
+    bool ok = (rc == SQLITE_OK &&
+               sqlite3_bind_int(stmt, 1, tagID) == SQLITE_OK &&
+               sqlite3_step(stmt) == SQLITE_DONE);
+    if (!ok){
         _wxLogError("SQL error deleting tag: %s", sqlite3_errmsg(db));
     }
     sqlite3_finalize(stmt);
+    return ok;
 }
 
-void MyTreeCtrl::DeleteItemAndData(sqlite3* db, wxTreeItemId item){
-    //删除map记录、删除数据库记录、移除节点和数据
-    auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
-    if (!itemData->IsTrashed()){
-        return;
+bool MyTreeCtrl::DeleteItemAndData(sqlite3* db, wxTreeItemId item, std::vector<int>& deletedIds){
+    // 仅删除数据库记录并收集受影响 ID，待事务提交成功后再清理内存映射与树节点
+    if (!db || !item.IsOk()){
+        return false;
     }
-    int i = itemData->GetID();
-    m_idToItem.erase(i);
-    m_idToData.erase(i);
+    auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
+    if (!itemData || !itemData->IsTrashed()){
+        return false;
+    }
+    int id = itemData->GetID();
     const char* sql = "DELETE FROM PATHS WHERE ID = ?;";
     sqlite3_stmt* stmt = nullptr;
     int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-    if (rc != SQLITE_OK || sqlite3_bind_int(stmt, 1, i) != SQLITE_OK ||
+    if (rc != SQLITE_OK || sqlite3_bind_int(stmt, 1, id) != SQLITE_OK ||
         sqlite3_step(stmt) != SQLITE_DONE){
         _wxLogError("SQL error deleting item: %s", sqlite3_errmsg(db));
+        sqlite3_finalize(stmt);
+        return false;
     }
     sqlite3_finalize(stmt);
+    deletedIds.push_back(id);
+
     wxTreeItemIdValue cookie;
     auto child = GetFirstChild(item, cookie);
     while (child.IsOk()){
-        DeleteItemAndData(db, child);
+        if (!DeleteItemAndData(db, child, deletedIds)){
+            return false;
+        }
         child = GetNextChild(item, cookie);
     }
+    return true;
 }
 
 void MyTreeCtrl::DeleteTrashedItemWithConfirm(wxTreeItemId item){
@@ -1206,16 +1327,68 @@ void MyTreeCtrl::DeleteTrashedItemWithConfirm(wxTreeItemId item){
     }
 
     wxTreeItemId parentItem = GetItemParent(item);
-    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
-    DeleteItemAndData(db, item);
-    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    std::vector<int> deletedIds;
+    std::vector<std::pair<MyTreeItemData*, int>> updatedSiblingOrders;
+    bool commitOk = false;
+
+    {
+        SqliteTransactionGuard tx(db);
+        if (!tx.IsActive()){
+            _wxLogError("SQL begin error in DeleteTrashedItemWithConfirm: %s", tx.LastErrorMessage().c_str());
+        } else if (DeleteItemAndData(db, item, deletedIds)){
+            bool reorderOk = true;
+            if (parentItem.IsOk()){
+                const char* orderSql = "UPDATE PATHS SET NODE_ORDER = ? WHERE ID = ?;";
+                sqlite3_stmt* orderStmt = nullptr;
+                if (sqlite3_prepare_v2(db, orderSql, -1, &orderStmt, nullptr) != SQLITE_OK){
+                    _wxLogError(wxT("SQL 预处理错误: %s, SQL: %s"), wxString::FromUTF8(sqlite3_errmsg(db)), wxString::FromUTF8(orderSql));
+                    reorderOk = false;
+                } else {
+                    int order = 0;
+                    wxTreeItemIdValue cookie;
+                    for (wxTreeItemId sib = GetFirstChild(parentItem, cookie); sib.IsOk(); sib = GetNextChild(parentItem, cookie)){
+                        if (sib == item) continue;
+                        auto* sibData = static_cast<MyTreeItemData*>(GetItemData(sib));
+                        if (!sibData) continue;
+                        if (sqlite3_bind_int(orderStmt, 1, order) != SQLITE_OK ||
+                            sqlite3_bind_int(orderStmt, 2, sibData->GetID()) != SQLITE_OK ||
+                            sqlite3_step(orderStmt) != SQLITE_DONE){
+                            _wxLogError(wxT("SQL 执行错误或绑定失败: %s, ID: %d"), wxString::FromUTF8(sqlite3_errmsg(db)), sibData->GetID());
+                            reorderOk = false;
+                            break;
+                        }
+                        sqlite3_reset(orderStmt);
+                        updatedSiblingOrders.emplace_back(sibData, order);
+                        order++;
+                    }
+                    sqlite3_finalize(orderStmt);
+                }
+            }
+            if (reorderOk){
+                if (!tx.Commit()){
+                    _wxLogError("SQL commit error in DeleteTrashedItemWithConfirm: %s", tx.LastErrorMessage().c_str());
+                } else {
+                    commitOk = true;
+                }
+            }
+        }
+    }
+
+    if (!commitOk){
+        wxMessageBox(L"永久删除失败：数据库操作出错，更改已回滚。", L"删除失败", wxOK | wxICON_ERROR, m_mainFrame);
+        return;
+    }
+
+    // 数据库提交成功后，再同步清理内存映射、兄弟节点排序与 UI 树节点
+    for (int id : deletedIds){
+        m_idToItem.erase(id);
+        m_idToData.erase(id);
+    }
+    for (auto& [sibData, newOrder] : updatedSiblingOrders){
+        sibData->SetNodeOrder(newOrder);
+    }
     AdvanceSelectionGeneration();
     Delete(item);
-    if (parentItem.IsOk()){
-        sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
-        UpdateNodeOrderForParent(db, parentItem);
-        sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
-    }
 }
 
 void MyTreeCtrl::RemoveTagWithConfirm(wxTreeItemId item){
@@ -1254,7 +1427,10 @@ void MyTreeCtrl::RemoveTagWithConfirm(wxTreeItemId item){
     }
 
     int tagID = itemData->GetID();
-    RemoveTagFromTags(db, tagID);
+    if (!RemoveTagFromTags(db, tagID)){
+        wxMessageBox(L"删除标签失败：数据库操作出错。", L"删除失败", wxOK | wxICON_ERROR, m_mainFrame);
+        return;
+    }
     m_TagsList.erase(tagID);
     AdvanceSelectionGeneration();
     Delete(item);
@@ -1749,48 +1925,64 @@ void MyTreeCtrl::OnSelChanging(wxTreeEvent& event){
 
 void MyTreeCtrl::AddWebCollection(const wxString& url, const wxString& title, const wxString& content){
     sqlite3* db = GetMyAppInstance()->db;
+    if (!db) return;
+    auto rootItemIt = m_idToItem.find(WebCollectionRootID);
+    auto rootDataIt = m_idToData.find(WebCollectionRootID);
+    if (rootItemIt == m_idToItem.end() || !rootItemIt->second.IsOk() ||
+        rootDataIt == m_idToData.end() || !rootDataIt->second){
+        return;
+    }
     wxString newNoteName = (title == wxEmptyString) ? wxString(L"新记录") : title;
-    const auto& parentItem = m_idToItem[WebCollectionRootID];
-    const auto& parentData = m_idToData[WebCollectionRootID];
+    const auto& parentItem = rootItemIt->second;
+    const auto& parentData = rootDataIt->second;
     int order = GetChildrenCount(parentItem, false);
     int parentID = parentData->GetID();
-    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
-    auto newItemID = AppendNewRecordToPaths(db, newNoteName, parentID, 0, order, TreeIcon::ICON_NOTE, -1);
-    if (newItemID == -1){
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        _wxLogError(L"无法在数据库PATHS中创建新笔记。");
-        return;
-    }
-    auto noteID = AppendNewRecordToNotes(db, content, newItemID, url);
-    if (noteID == -1){
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        _wxLogError(L"无法在数据库NOTES中创建新笔记。");
-        return;
-    }
-    sqlite3_stmt* stmt = nullptr;
-    const char* sql = "UPDATE PATHS SET NOTE_ID = ? WHERE ID = ?;";
-    int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-    if (rc != SQLITE_OK || sqlite3_bind_int(stmt, 1, noteID) != SQLITE_OK ||
-        sqlite3_bind_int(stmt, 2, newItemID) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE){
-        _wxLogError("SQL error updating NOTE_ID: %s", sqlite3_errmsg(db));
+
+    long long newItemID = -1;
+    long long noteID = -1;
+    {
+        SqliteTransactionGuard tx(db);
+        if (!tx.IsActive()){
+            _wxLogError("SQL begin error in AddWebCollection: %s", tx.LastErrorMessage().c_str());
+            return;
+        }
+        newItemID = AppendNewRecordToPaths(db, newNoteName, parentID, 0, order, TreeIcon::ICON_NOTE, -1);
+        if (newItemID == -1){
+            _wxLogError(L"无法在数据库PATHS中创建新笔记。");
+            return;
+        }
+        noteID = AppendNewRecordToNotes(db, content, newItemID, url);
+        if (noteID == -1){
+            _wxLogError(L"无法在数据库NOTES中创建新笔记。");
+            return;
+        }
+        sqlite3_stmt* stmt = nullptr;
+        const char* sql = "UPDATE PATHS SET NOTE_ID = ? WHERE ID = ?;";
+        int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
+        if (rc != SQLITE_OK || sqlite3_bind_int(stmt, 1, noteID) != SQLITE_OK ||
+            sqlite3_bind_int(stmt, 2, newItemID) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE){
+            _wxLogError("SQL error updating NOTE_ID: %s", sqlite3_errmsg(db));
+            sqlite3_finalize(stmt);
+            return;
+        }
         sqlite3_finalize(stmt);
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        return;
+        if (!tx.Commit()){
+            _wxLogError("SQL commit error in AddWebCollection: %s", tx.LastErrorMessage().c_str());
+            return;
+        }
     }
-    sqlite3_finalize(stmt);
+
+    // 数据库提交成功后，再创建树节点并更新内存映射
     auto noteData = new MyTreeItemData(newItemID, parentID, newNoteName, order, TreeIcon::ICON_NOTE, noteID, false, false, false);
     auto noteItem = AppendItem(parentItem, newNoteName, TreeIcon::ICON_NOTE, -1, noteData);
     if (!noteItem.IsOk()){
         _wxLogError(L"无法创建树节点。");
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
         delete noteData;
         return;
     }
 
     m_idToItem[newItemID] = noteItem;
     m_idToData[newItemID] = noteData;
-    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
-
 }
 
 void MyTreeCtrl::SwitchToWebCollectionNote(){
@@ -2297,29 +2489,45 @@ void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
         return;
     }
 
+    std::vector<int> itemsToDelete;
+    bool commitOk = false;
+    {
+        SqliteTransactionGuard tx(db);
+        if (!tx.IsActive()){
+            _wxLogError("SQL begin error in OnEmptyRecycleBin: %s", tx.LastErrorMessage().c_str());
+        } else {
+            const char* sql = "DELETE FROM PATHS WHERE TRASHED = 1 RETURNING ID;";
+            sqlite3_stmt* stmt = nullptr;
+            int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
+            if (rc != SQLITE_OK){
+                _wxLogError("SQL error preparing statement: %s", sqlite3_errmsg(db));
+            } else {
+                while ((rc = sqlite3_step(stmt)) == SQLITE_ROW){
+                    int id = sqlite3_column_int(stmt, 0);
+                    itemsToDelete.push_back(id);
+                }
+                sqlite3_finalize(stmt);
+                if (rc != SQLITE_DONE){
+                    _wxLogError("SQL error emptying recycle bin: %s", sqlite3_errmsg(db));
+                } else if (!tx.Commit()){
+                    _wxLogError("SQL commit error in OnEmptyRecycleBin: %s", tx.LastErrorMessage().c_str());
+                } else {
+                    commitOk = true;
+                }
+            }
+        }
+    }
+
+    if (!commitOk){
+        wxMessageBox(L"清空回收站失败：数据库操作出错，更改已回滚。", L"清空失败", wxOK | wxICON_ERROR, m_mainFrame);
+        return;
+    }
+
     //处理焦点：无论当前是否停留在回收站子项，清空前都切回回收站根节点，防止后续事件携带已删除子项的失效句柄
     auto currentItem = m_idToItem[TrashRootID];
     if (GetSelection() != currentItem){
         SelectItem(currentItem);
     }
-
-    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
-    std::vector<int> itemsToDelete;
-    const char* sql = "DELETE FROM PATHS WHERE TRASHED = 1 RETURNING ID;";
-    sqlite3_stmt* stmt = nullptr;
-    int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-    if (rc != SQLITE_OK){
-        _wxLogError("SQL error preparing statement: %s", sqlite3_errmsg(db));
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        sqlite3_finalize(stmt);
-        return;
-    }
-    while (sqlite3_step(stmt) == SQLITE_ROW){
-        int id = sqlite3_column_int(stmt, 0);
-        itemsToDelete.push_back(id);
-    }
-    sqlite3_finalize(stmt);
-    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
 
     for (auto&& id : itemsToDelete){
         m_idToItem.erase(id);
@@ -2366,14 +2574,14 @@ void MyTreeCtrl::OnNewFolder(wxCommandEvent& event){
         clickedItem = m_idToItem[FolderRootID];
     }
     clickedItemData = static_cast<MyTreeItemData*>(GetItemData(clickedItem));
+    if (!clickedItemData) return;
 
     wxTreeItemId parentItem, folderItem;
     MyTreeItemData* folderData = nullptr;
     int order, parentID;
     sqlite3* db = GetMyAppInstance()->db;
+    if (!db) return;
     wxString newFolderName = L"新文件夹";
-
-    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
 
     // 根据clickedItem是否为文件夹来确定父节点和顺序
     if (clickedItemData->IsFolder()){
@@ -2386,50 +2594,55 @@ void MyTreeCtrl::OnNewFolder(wxCommandEvent& event){
         parentID = clickedItemData->GetParentID();
     }
 
-    // 1. 在数据库中插入新文件夹记录
-    auto newItemID = AppendNewRecordToPaths(db, newFolderName, parentID, TreeIcon::ICON_DEFAULT_FOLDER, order, TreeIcon::ICON_DEFAULT_FOLDER, -1);
-    if (newItemID == -1){
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        _wxLogError(L"无法在数据库中创建新文件夹。");
-        return;
-    }
-
-    // 2. 更新后续兄弟节点的数据库 NODE_ORDER（在 COMMIT 前完成，失败回滚不污染 UI/map）
-    if (!clickedItemData->IsFolder()){
-        sqlite3_stmt* stmt = nullptr;
-        const char* sql = "UPDATE PATHS SET NODE_ORDER = ? WHERE ID = ?;";
-        int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-
-        if (rc != SQLITE_OK){
-            _wxLogError(L"SQL 语句准备失败: %s", sqlite3_errmsg(db));
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+    long long newItemID = -1;
+    {
+        SqliteTransactionGuard tx(db);
+        if (!tx.IsActive()){
+            _wxLogError("SQL begin error in OnNewFolder: %s", tx.LastErrorMessage().c_str());
             return;
         }
 
-        int i = order + 1;
-        for (auto it = GetNextSibling(clickedItem); it.IsOk(); it = GetNextSibling(it)){
-            auto itData = static_cast<MyTreeItemData*>(GetItemData(it));
-            if (!itData) continue;
+        // 1. 在数据库中插入新文件夹记录
+        newItemID = AppendNewRecordToPaths(db, newFolderName, parentID, TreeIcon::ICON_DEFAULT_FOLDER, order, TreeIcon::ICON_DEFAULT_FOLDER, -1);
+        if (newItemID == -1){
+            _wxLogError(L"无法在数据库中创建新文件夹。");
+            return;
+        }
 
-            sqlite3_bind_int(stmt, 1, i);
-            sqlite3_bind_int(stmt, 2, itData->GetID());
+        // 2. 更新后续兄弟节点的数据库 NODE_ORDER（在 COMMIT 前完成，失败回滚不污染 UI/map）
+        if (!clickedItemData->IsFolder()){
+            sqlite3_stmt* stmt = nullptr;
+            const char* sql = "UPDATE PATHS SET NODE_ORDER = ? WHERE ID = ?;";
+            int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
 
-            if (sqlite3_step(stmt) != SQLITE_DONE){
-                _wxLogError("SQL error updating NODE_ORDER: %s", sqlite3_errmsg(db));
-                sqlite3_finalize(stmt);
-                sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+            if (rc != SQLITE_OK){
+                _wxLogError(L"SQL 语句准备失败: %s", sqlite3_errmsg(db));
                 return;
             }
-            sqlite3_reset(stmt);
-            i++;
-        }
-        sqlite3_finalize(stmt);
-    }
 
-    if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK){
-        _wxLogError("SQL commit error: %s", sqlite3_errmsg(db));
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        return;
+            int i = order + 1;
+            for (auto it = GetNextSibling(clickedItem); it.IsOk(); it = GetNextSibling(it)){
+                auto itData = static_cast<MyTreeItemData*>(GetItemData(it));
+                if (!itData) continue;
+
+                sqlite3_bind_int(stmt, 1, i);
+                sqlite3_bind_int(stmt, 2, itData->GetID());
+
+                if (sqlite3_step(stmt) != SQLITE_DONE){
+                    _wxLogError("SQL error updating NODE_ORDER: %s", sqlite3_errmsg(db));
+                    sqlite3_finalize(stmt);
+                    return;
+                }
+                sqlite3_reset(stmt);
+                i++;
+            }
+            sqlite3_finalize(stmt);
+        }
+
+        if (!tx.Commit()){
+            _wxLogError("SQL commit error in OnNewFolder: %s", tx.LastErrorMessage().c_str());
+            return;
+        }
     }
 
     // 3. 数据库提交成功后，再同步创建树节点与更新内存状态
@@ -2475,14 +2688,14 @@ bool MyTreeCtrl::CreateNoteWithContent(const wxString& initialTitle, const wxStr
         clickedItem = m_idToItem[FolderRootID];
     }
     clickedItemData = static_cast<MyTreeItemData*>(GetItemData(clickedItem));
+    if (!clickedItemData) return false;
 
     wxTreeItemId parentItem, noteItem;
     MyTreeItemData* noteData = nullptr;
     int order, parentID;
     sqlite3* db = GetMyAppInstance()->db;
+    if (!db) return false;
     wxString newNoteName = initialTitle.IsEmpty() ? wxString(L"新笔记") : initialTitle;
-
-    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
 
     // 根据clickedItem是否为文件夹来确定父节点和顺序
     if (clickedItemData->IsFolder()){
@@ -2495,69 +2708,73 @@ bool MyTreeCtrl::CreateNoteWithContent(const wxString& initialTitle, const wxStr
         parentID = clickedItemData->GetParentID();
     }
 
-    // 1. 在数据库中插入新笔记路径记录与笔记记录
-    auto newItemID = AppendNewRecordToPaths(db, newNoteName, parentID, 0, order, TreeIcon::ICON_NOTE, -1);
-    if (newItemID == -1){
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        _wxLogError(L"无法在数据库PATHS中创建新笔记。");
-        return false;
-    }
-    wxString noteString = initialContent;
-    auto noteID = AppendNewRecordToNotes(db, noteString, newItemID);
-    if (noteID == -1){
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        _wxLogError(L"无法在数据库NOTES中创建新笔记。");
-        return false;
-    }
-    // 更新PATHS表中的NOTE_ID字段
-    sqlite3_stmt* stmt = nullptr;
-    const char* sql = "UPDATE PATHS SET NOTE_ID = ? WHERE ID = ?;";
-    int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-    if (rc != SQLITE_OK || sqlite3_bind_int(stmt, 1, noteID) != SQLITE_OK ||
-        sqlite3_bind_int(stmt, 2, newItemID) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE){
-        _wxLogError("SQL error updating NOTE_ID: %s", sqlite3_errmsg(db));
-        sqlite3_finalize(stmt);
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        return false;
-    }
-    sqlite3_finalize(stmt);
-
-    // 2. 更新后续兄弟节点的数据库 NODE_ORDER（在 COMMIT 前完成，失败回滚不污染 UI/map）
-    if (!clickedItemData->IsFolder()){
-        sqlite3_stmt* orderStmt = nullptr;
-        const char* orderSql = "UPDATE PATHS SET NODE_ORDER = ? WHERE ID = ?;";
-        int orderRc = sqlite3_prepare_v2(db, orderSql, -1, &orderStmt, nullptr);
-
-        if (orderRc != SQLITE_OK){
-            _wxLogError(L"SQL 语句准备失败: %s", sqlite3_errmsg(db));
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+    long long newItemID = -1;
+    long long noteID = -1;
+    {
+        SqliteTransactionGuard tx(db);
+        if (!tx.IsActive()){
+            _wxLogError("SQL begin error in CreateNoteWithContent: %s", tx.LastErrorMessage().c_str());
             return false;
         }
 
-        int i = order + 1;
-        for (auto it = GetNextSibling(clickedItem); it.IsOk(); it = GetNextSibling(it)){
-            auto itData = static_cast<MyTreeItemData*>(GetItemData(it));
-            if (!itData) continue;
+        // 1. 在数据库中插入新笔记路径记录与笔记记录
+        newItemID = AppendNewRecordToPaths(db, newNoteName, parentID, 0, order, TreeIcon::ICON_NOTE, -1);
+        if (newItemID == -1){
+            _wxLogError(L"无法在数据库PATHS中创建新笔记。");
+            return false;
+        }
+        wxString noteString = initialContent;
+        noteID = AppendNewRecordToNotes(db, noteString, newItemID);
+        if (noteID == -1){
+            _wxLogError(L"无法在数据库NOTES中创建新笔记。");
+            return false;
+        }
+        // 更新PATHS表中的NOTE_ID字段
+        sqlite3_stmt* stmt = nullptr;
+        const char* sql = "UPDATE PATHS SET NOTE_ID = ? WHERE ID = ?;";
+        int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
+        if (rc != SQLITE_OK || sqlite3_bind_int(stmt, 1, noteID) != SQLITE_OK ||
+            sqlite3_bind_int(stmt, 2, newItemID) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE){
+            _wxLogError("SQL error updating NOTE_ID: %s", sqlite3_errmsg(db));
+            sqlite3_finalize(stmt);
+            return false;
+        }
+        sqlite3_finalize(stmt);
 
-            sqlite3_bind_int(orderStmt, 1, i);
-            sqlite3_bind_int(orderStmt, 2, itData->GetID());
+        // 2. 更新后续兄弟节点的数据库 NODE_ORDER（在 COMMIT 前完成，失败回滚不污染 UI/map）
+        if (!clickedItemData->IsFolder()){
+            sqlite3_stmt* orderStmt = nullptr;
+            const char* orderSql = "UPDATE PATHS SET NODE_ORDER = ? WHERE ID = ?;";
+            int orderRc = sqlite3_prepare_v2(db, orderSql, -1, &orderStmt, nullptr);
 
-            if (sqlite3_step(orderStmt) != SQLITE_DONE){
-                _wxLogError("SQL error updating NODE_ORDER: %s", sqlite3_errmsg(db));
-                sqlite3_finalize(orderStmt);
-                sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+            if (orderRc != SQLITE_OK){
+                _wxLogError(L"SQL 语句准备失败: %s", sqlite3_errmsg(db));
                 return false;
             }
-            sqlite3_reset(orderStmt);
-            i++;
-        }
-        sqlite3_finalize(orderStmt);
-    }
 
-    if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK){
-        _wxLogError("SQL commit error: %s", sqlite3_errmsg(db));
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        return false;
+            int i = order + 1;
+            for (auto it = GetNextSibling(clickedItem); it.IsOk(); it = GetNextSibling(it)){
+                auto itData = static_cast<MyTreeItemData*>(GetItemData(it));
+                if (!itData) continue;
+
+                sqlite3_bind_int(orderStmt, 1, i);
+                sqlite3_bind_int(orderStmt, 2, itData->GetID());
+
+                if (sqlite3_step(orderStmt) != SQLITE_DONE){
+                    _wxLogError("SQL error updating NODE_ORDER: %s", sqlite3_errmsg(db));
+                    sqlite3_finalize(orderStmt);
+                    return false;
+                }
+                sqlite3_reset(orderStmt);
+                i++;
+            }
+            sqlite3_finalize(orderStmt);
+        }
+
+        if (!tx.Commit()){
+            _wxLogError("SQL commit error in CreateNoteWithContent: %s", tx.LastErrorMessage().c_str());
+            return false;
+        }
     }
 
     // 3. 数据库提交成功后，再同步创建树节点与更新内存状态
@@ -2601,7 +2818,7 @@ void MyTreeCtrl::OnNewTag(wxCommandEvent& event){
     }
     wxTreeItemId parentItem = tagsRootIt->second;
     sqlite3* db = GetMyAppInstance()->db;
-    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+    if (!db) return;
 
     wxString baseName = L"新标签";
     wxString tagName = baseName;
@@ -2621,21 +2838,38 @@ void MyTreeCtrl::OnNewTag(wxCommandEvent& event){
         }
     } while (found); // 直到找到不重复的名称
 
-    int newTagID = AddNewTag(db, tagName);
-    if (newTagID <= 0){
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+    int newTagID = -1;
+    bool commitOk = false;
+    {
+        SqliteTransactionGuard tx(db);
+        if (!tx.IsActive()){
+            _wxLogError("SQL begin error in OnNewTag: %s", tx.LastErrorMessage().c_str());
+        } else {
+            newTagID = AddNewTag(db, tagName);
+            if (newTagID > 0){
+                if (!tx.Commit()){
+                    _wxLogError("SQL commit error in OnNewTag: %s", tx.LastErrorMessage().c_str());
+                } else {
+                    commitOk = true;
+                }
+            }
+        }
+    }
+
+    if (!commitOk){
+        wxMessageBox(L"新建标签失败：数据库操作出错，更改已回滚。", L"新建失败", wxOK | wxICON_ERROR, m_mainFrame);
         return;
     }
+
     auto order = GetChildrenCount(parentItem, false);
     MyTreeItemData* newTagData = new MyTreeItemData(newTagID, TagsRootID, tagName, order, TreeIcon::ICON_TAG, -1, false, false, false);
     auto newTagItem = AppendItem(parentItem, tagName, TreeIcon::ICON_TAG, -1, newTagData);
     if (!newTagItem.IsOk()){
         delete newTagData;
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        _wxLogError(L"无法创建标签树节点。");
         return;
     }
     m_TagsList[newTagID] = tagName;
-    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
     SelectItem(newTagItem);
     ScheduleEditLabel(newTagItem);
 }
@@ -2676,20 +2910,31 @@ void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
     wxArrayString paths;
     openFileDialog.GetPaths(paths);
     sqlite3* db = GetMyAppInstance()->db;
+    if (!db) return;
     Freeze();
-    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
-    // 遍历并导入每个文件
-    bool allSuccess = true;
+    bool commitOk = false;
     std::vector<int> createdIds;
-    for (const wxString& path : paths){
-        if (!ImportSingleNote(clickedItem, path, &createdIds)){
-            allSuccess = false; // 标记失败
-            break;
+    {
+        SqliteTransactionGuard tx(db);
+        if (!tx.IsActive()){
+            _wxLogError("SQL begin error in OnImportNote: %s", tx.LastErrorMessage().c_str());
+        } else {
+            // 遍历并导入每个文件
+            bool allSuccess = true;
+            for (const wxString& path : paths){
+                if (!ImportSingleNote(clickedItem, path, &createdIds)){
+                    allSuccess = false; // 标记失败
+                    break;
+                }
+            }
+            if (allSuccess && tx.Commit()){
+                commitOk = true;
+            } else if (allSuccess){
+                _wxLogError("SQL commit error in OnImportNote: %s", tx.LastErrorMessage().c_str());
+            }
         }
     }
-    if (allSuccess && sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK){
-    } else{
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+    if (!commitOk){
         AdvanceSelectionGeneration();
         SetEvtHandlerEnabled(false);
         for (auto it = createdIds.rbegin(); it != createdIds.rend(); ++it){
@@ -3023,58 +3268,70 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
     wxString baseDirWithSep = currentFolderPath.EndsWith(sep) ? currentFolderPath : (currentFolderPath + sep);
 
     sqlite3* db = GetMyAppInstance()->db;
+    if (!db) return;
     Freeze();
-    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
-    bool shouldRollback = false;
+    bool commitOk = false;
     std::vector<int> createdIds;
-    for (auto& currentPath : Paths){
-        int parentIndex = currentPath.depth - 1;
-        if (parentIndex < 0 || parentIndex >= static_cast<int>(folderIndex.size())){
-            shouldRollback = true;
-            break;
-        }
-        auto parentID = folderIndex[parentIndex];
-        auto parentItem = m_idToItem[parentID];
-        if (currentPath.isDir){
-            auto order = GetChildrenCount(parentItem, false);
-            auto name = currentPath.name;
+    {
+        SqliteTransactionGuard tx(db);
+        if (!tx.IsActive()){
+            _wxLogError("SQL begin error in RecursiveImportFolder: %s", tx.LastErrorMessage().c_str());
+        } else {
+            bool shouldRollback = false;
+            for (auto& currentPath : Paths){
+                int parentIndex = currentPath.depth - 1;
+                if (parentIndex < 0 || parentIndex >= static_cast<int>(folderIndex.size())){
+                    shouldRollback = true;
+                    break;
+                }
+                auto parentID = folderIndex[parentIndex];
+                auto parentItem = m_idToItem[parentID];
+                if (currentPath.isDir){
+                    auto order = GetChildrenCount(parentItem, false);
+                    auto name = currentPath.name;
 
-            auto newItemID = AppendNewRecordToPaths(db, name, parentID, TreeIcon::ICON_DEFAULT_FOLDER, order, TreeIcon::ICON_DEFAULT_FOLDER, -1);
-            if (newItemID == -1){
-                shouldRollback = true;
-                _wxLogError(L"无法在数据库中创建新文件夹。");
-                break;
+                    auto newItemID = AppendNewRecordToPaths(db, name, parentID, TreeIcon::ICON_DEFAULT_FOLDER, order, TreeIcon::ICON_DEFAULT_FOLDER, -1);
+                    if (newItemID == -1){
+                        shouldRollback = true;
+                        _wxLogError(L"无法在数据库中创建新文件夹。");
+                        break;
+                    }
+                    auto folderData = new MyTreeItemData(newItemID, parentID, name, order, TreeIcon::ICON_DEFAULT_FOLDER, -1, true, false, false);
+                    auto folderItem = AppendItem(parentItem, name, TreeIcon::ICON_DEFAULT_FOLDER, -1, folderData);
+                    if (!folderItem.IsOk()){
+                        _wxLogError(L"无法创建树节点。");
+                        shouldRollback = true;
+                        delete folderData;
+                        break;
+                    }
+
+                    m_idToItem[newItemID] = folderItem;
+                    m_idToData[newItemID] = folderData;
+                    createdIds.push_back(static_cast<int>(newItemID));
+                    folderIndex[currentPath.depth] = newItemID;
+                } else{
+                    wxString pathAfterCorrection = currentPath.fullpath;
+                    if (!redundantPrefix.IsEmpty() && pathAfterCorrection.StartsWith(redundantPrefix)){
+                        // 如果 fullpath 是 "a/xxx.txt"，则移除 "a/"（兼容目录名含点号如 "v1.0"）
+                        pathAfterCorrection.Remove(0, redundantPrefix.Length());
+                    }
+
+                    wxString fullFilePath = baseDirWithSep + pathAfterCorrection;
+
+                    if (!ImportSingleNote(parentItem, fullFilePath, &createdIds)){
+                        shouldRollback = true;
+                        break;
+                    }
+                }
             }
-            auto folderData = new MyTreeItemData(newItemID, parentID, name, order, TreeIcon::ICON_DEFAULT_FOLDER, -1, true, false, false);
-            auto folderItem = AppendItem(parentItem, name, TreeIcon::ICON_DEFAULT_FOLDER, -1, folderData);
-            if (!folderItem.IsOk()){
-                _wxLogError(L"无法创建树节点。");
-                shouldRollback = true;
-                delete folderData;
-                break;
-            }
-
-            m_idToItem[newItemID] = folderItem;
-            m_idToData[newItemID] = folderData;
-            createdIds.push_back(static_cast<int>(newItemID));
-            folderIndex[currentPath.depth] = newItemID;
-        } else{
-            wxString pathAfterCorrection = currentPath.fullpath;
-            if (!redundantPrefix.IsEmpty() && pathAfterCorrection.StartsWith(redundantPrefix)){
-                // 如果 fullpath 是 "a/xxx.txt"，则移除 "a/"（兼容目录名含点号如 "v1.0"）
-                pathAfterCorrection.Remove(0, redundantPrefix.Length());
-            }
-
-            wxString fullFilePath = baseDirWithSep + pathAfterCorrection;
-
-            if (!ImportSingleNote(parentItem, fullFilePath, &createdIds)){
-                shouldRollback = true;
-                break;
+            if (!shouldRollback && tx.Commit()){
+                commitOk = true;
+            } else if (!shouldRollback){
+                _wxLogError("SQL commit error in RecursiveImportFolder: %s", tx.LastErrorMessage().c_str());
             }
         }
     }
-    if (shouldRollback || sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK){
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+    if (!commitOk){
         AdvanceSelectionGeneration();
         SetEvtHandlerEnabled(false);
         for (auto it = createdIds.rbegin(); it != createdIds.rend(); ++it){
@@ -3466,33 +3723,34 @@ wxTreeItemId MyTreeCtrl::TreeSwapSiblings(wxTreeItemId& currentItem, int directi
     }
 
     sqlite3* db = GetMyAppInstance()->db;
-    if (sqlite3_exec(db, "BEGIN;", nullptr, nullptr, nullptr) != SQLITE_OK){
-        _wxLogError("SQL begin error: %s", sqlite3_errmsg(db));
-        return currentItem;
-    }
-    sqlite3_stmt* stmt = nullptr;
-    const char* sql = "UPDATE PATHS SET NODE_ORDER = ? WHERE ID = ?;";
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
-        _wxLogError("SQL prepare error updating NODE_ORDER: %s", sqlite3_errmsg(db));
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        return currentItem;
-    }
-    for (const auto& [id, ord] : newOrders){
-        if (sqlite3_bind_int(stmt, 1, ord) != SQLITE_OK ||
-            sqlite3_bind_int(stmt, 2, id) != SQLITE_OK ||
-            sqlite3_step(stmt) != SQLITE_DONE){
-            _wxLogError("SQL error updating NODE_ORDER: %s", sqlite3_errmsg(db));
-            sqlite3_finalize(stmt);
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+    if (!db) return currentItem;
+    {
+        SqliteTransactionGuard tx(db);
+        if (!tx.IsActive()){
+            _wxLogError("SQL begin error: %s", tx.LastErrorMessage().c_str());
             return currentItem;
         }
-        sqlite3_reset(stmt);
-    }
-    sqlite3_finalize(stmt);
-    if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK){
-        _wxLogError("SQL commit error updating NODE_ORDER: %s", sqlite3_errmsg(db));
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        return currentItem;
+        sqlite3_stmt* stmt = nullptr;
+        const char* sql = "UPDATE PATHS SET NODE_ORDER = ? WHERE ID = ?;";
+        if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
+            _wxLogError("SQL prepare error updating NODE_ORDER: %s", sqlite3_errmsg(db));
+            return currentItem;
+        }
+        for (const auto& [id, ord] : newOrders){
+            if (sqlite3_bind_int(stmt, 1, ord) != SQLITE_OK ||
+                sqlite3_bind_int(stmt, 2, id) != SQLITE_OK ||
+                sqlite3_step(stmt) != SQLITE_DONE){
+                _wxLogError("SQL error updating NODE_ORDER: %s", sqlite3_errmsg(db));
+                sqlite3_finalize(stmt);
+                return currentItem;
+            }
+            sqlite3_reset(stmt);
+        }
+        sqlite3_finalize(stmt);
+        if (!tx.Commit()){
+            _wxLogError("SQL commit error updating NODE_ORDER: %s", tx.LastErrorMessage().c_str());
+            return currentItem;
+        }
     }
 
     // 2. 数据库提交成功后，再使用 GetPrevSibling 锚点同步 UI 树，避免依赖 GetNodeOrder() 位置索引
@@ -3544,47 +3802,59 @@ wxTreeItemId MyTreeCtrl::FindOrCreateWebCollectionNote(const wxTreeItemId& paren
     }
     //没找到，新建节点
     sqlite3* db = GetMyAppInstance()->db;
-    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+    if (!db) return wxTreeItemId();
     auto parentData = static_cast<MyTreeItemData*>(GetItemData(parentItem));
+    if (!parentData) return wxTreeItemId();
     int order = GetChildrenCount(parentItem, false);
     int parentID = parentData->GetID();
-    auto newItemID = AppendNewRecordToPaths(db, targetText, parentID, TreeIcon::ICON_NOTE, order, TreeIcon::ICON_NOTE, -1);
-    if (newItemID == -1){
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        _wxLogError(L"无法在数据库PATHS中创建新笔记。");
-        return wxTreeItemId();
-    }
-    wxString noteString = wxEmptyString;
-    auto noteID = AppendNewRecordToNotes(db, noteString, newItemID);
-    if (noteID == -1){
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        _wxLogError(L"无法在数据库NOTES中创建新笔记。");
-        return wxTreeItemId();
-    }
-    // 更新PATHS表中的NOTE_ID字段
-    sqlite3_stmt* stmt = nullptr;
-    const char* sql = "UPDATE PATHS SET NOTE_ID = ? WHERE ID = ?;";
-    int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-    if (rc != SQLITE_OK || sqlite3_bind_int(stmt, 1, noteID) != SQLITE_OK ||
-        sqlite3_bind_int(stmt, 2, newItemID) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE){
-        _wxLogError("SQL error updating NOTE_ID: %s", sqlite3_errmsg(db));
+
+    long long newItemID = -1;
+    long long noteID = -1;
+    {
+        SqliteTransactionGuard tx(db);
+        if (!tx.IsActive()){
+            _wxLogError("SQL begin error in FindOrCreateWebCollectionNote: %s", tx.LastErrorMessage().c_str());
+            return wxTreeItemId();
+        }
+        newItemID = AppendNewRecordToPaths(db, targetText, parentID, TreeIcon::ICON_NOTE, order, TreeIcon::ICON_NOTE, -1);
+        if (newItemID == -1){
+            _wxLogError(L"无法在数据库PATHS中创建新笔记。");
+            return wxTreeItemId();
+        }
+        wxString noteString = wxEmptyString;
+        noteID = AppendNewRecordToNotes(db, noteString, newItemID);
+        if (noteID == -1){
+            _wxLogError(L"无法在数据库NOTES中创建新笔记。");
+            return wxTreeItemId();
+        }
+        // 更新PATHS表中的NOTE_ID字段
+        sqlite3_stmt* stmt = nullptr;
+        const char* sql = "UPDATE PATHS SET NOTE_ID = ? WHERE ID = ?;";
+        int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
+        if (rc != SQLITE_OK || sqlite3_bind_int(stmt, 1, noteID) != SQLITE_OK ||
+            sqlite3_bind_int(stmt, 2, newItemID) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE){
+            _wxLogError("SQL error updating NOTE_ID: %s", sqlite3_errmsg(db));
+            sqlite3_finalize(stmt);
+            return wxTreeItemId();
+        }
         sqlite3_finalize(stmt);
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        return wxTreeItemId();
+        if (!tx.Commit()){
+            _wxLogError("SQL commit error in FindOrCreateWebCollectionNote: %s", tx.LastErrorMessage().c_str());
+            return wxTreeItemId();
+        }
     }
-    sqlite3_finalize(stmt);
+
+    // 数据库提交成功后，再创建树节点并更新内存映射
     auto noteData = new MyTreeItemData(newItemID, parentID, targetText, order, TreeIcon::ICON_NOTE, noteID, false, false, false);
     auto noteItem = AppendItem(parentItem, targetText, TreeIcon::ICON_NOTE, -1, noteData);
     if (!noteItem.IsOk()){
         _wxLogError(L"无法创建树节点。");
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
         delete noteData;
         return wxTreeItemId();
     }
 
     m_idToItem[newItemID] = noteItem;
     m_idToData[newItemID] = noteData;
-    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
     if (!IsExpanded(parentItem)){ Expand(parentItem); }
     return noteItem;
 }
@@ -3698,98 +3968,94 @@ wxTreeItemId MyTreeCtrl::TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem
     }
 
     sqlite3* db = GetMyAppInstance()->db;
-    if (sqlite3_exec(db, "BEGIN;", nullptr, nullptr, nullptr) != SQLITE_OK){
-        _wxLogError("SQL begin error: %s", sqlite3_errmsg(db));
-        return wxTreeItemId();
-    }
-
-    // 1.1 更新受影响节点的 NODE_ORDER
+    if (!db) return wxTreeItemId();
     {
-        sqlite3_stmt* stmt = nullptr;
-        const char* sql = "UPDATE PATHS SET NODE_ORDER = ? WHERE ID = ?;";
-        if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
-            _wxLogError("SQL prepare error updating NODE_ORDER: %s", sqlite3_errmsg(db));
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        SqliteTransactionGuard tx(db);
+        if (!tx.IsActive()){
+            _wxLogError("SQL begin error: %s", tx.LastErrorMessage().c_str());
             return wxTreeItemId();
         }
-        for (const auto& [id, ord] : orderUpdates){
-            if (sqlite3_bind_int(stmt, 1, ord) != SQLITE_OK ||
-                sqlite3_bind_int(stmt, 2, id) != SQLITE_OK ||
-                sqlite3_step(stmt) != SQLITE_DONE){
-                _wxLogError("SQL error updating NODE_ORDER: %s", sqlite3_errmsg(db));
-                sqlite3_finalize(stmt);
-                sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+
+        // 1.1 更新受影响节点的 NODE_ORDER
+        {
+            sqlite3_stmt* stmt = nullptr;
+            const char* sql = "UPDATE PATHS SET NODE_ORDER = ? WHERE ID = ?;";
+            if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
+                _wxLogError("SQL prepare error updating NODE_ORDER: %s", sqlite3_errmsg(db));
                 return wxTreeItemId();
             }
-            sqlite3_reset(stmt);
-        }
-        sqlite3_finalize(stmt);
-    }
-
-    // 1.2 更新顶层节点的 PARENT_ID
-    {
-        const char* sql = "UPDATE PATHS SET PARENT_ID = ? WHERE ID = ?;";
-        sqlite3_stmt* stmt = nullptr;
-        int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
-        if (rc != SQLITE_OK || sqlite3_bind_int(stmt, 1, newParentID) != SQLITE_OK ||
-            sqlite3_bind_int(stmt, 2, oldID) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE){
-            _wxLogError("SQL error updating PARENT_ID: %s", sqlite3_errmsg(db));
+            for (const auto& [id, ord] : orderUpdates){
+                if (sqlite3_bind_int(stmt, 1, ord) != SQLITE_OK ||
+                    sqlite3_bind_int(stmt, 2, id) != SQLITE_OK ||
+                    sqlite3_step(stmt) != SQLITE_DONE){
+                    _wxLogError("SQL error updating NODE_ORDER: %s", sqlite3_errmsg(db));
+                    sqlite3_finalize(stmt);
+                    return wxTreeItemId();
+                }
+                sqlite3_reset(stmt);
+            }
             sqlite3_finalize(stmt);
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-            return wxTreeItemId();
         }
-        sqlite3_finalize(stmt);
-    }
 
-    // 1.3 更新 TRASHED 字段
-    if (flag == 2 || flag == 3){
-        int isTrashed_int = (flag == 2) ? 1 : 0;
-        sqlite3_stmt* stmt = nullptr;
-        const char* sql = "UPDATE PATHS SET TRASHED = ? WHERE ID = ?;";
-        if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
-            _wxLogError(wxT("SQL 预处理错误: %s"), wxString::FromUTF8(sqlite3_errmsg(db)));
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-            return wxTreeItemId();
-        }
-        for (int subId : subtreeIds){
-            if (sqlite3_bind_int(stmt, 1, isTrashed_int) != SQLITE_OK ||
-                sqlite3_bind_int(stmt, 2, subId) != SQLITE_OK ||
-                sqlite3_step(stmt) != SQLITE_DONE){
-                _wxLogError(wxT("SQL 执行 UPDATE TRASHED 失败: %s, ID: %d"), wxString::FromUTF8(sqlite3_errmsg(db)), subId);
+        // 1.2 更新顶层节点的 PARENT_ID
+        {
+            const char* sql = "UPDATE PATHS SET PARENT_ID = ? WHERE ID = ?;";
+            sqlite3_stmt* stmt = nullptr;
+            int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
+            if (rc != SQLITE_OK || sqlite3_bind_int(stmt, 1, newParentID) != SQLITE_OK ||
+                sqlite3_bind_int(stmt, 2, oldID) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE){
+                _wxLogError("SQL error updating PARENT_ID: %s", sqlite3_errmsg(db));
                 sqlite3_finalize(stmt);
-                sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
                 return wxTreeItemId();
             }
-            sqlite3_reset(stmt);
+            sqlite3_finalize(stmt);
         }
-        sqlite3_finalize(stmt);
-    }
 
-    // 1.4 清除 URL 字段
-    if (flag == 2 || flag == 4){
-        sqlite3_stmt* stmt = nullptr;
-        const char* sql = "UPDATE NOTES SET URL = NULL WHERE PATH_ID = ?;";
-        if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
-            _wxLogError(wxT("SQL 预处理错误: %s"), wxString::FromUTF8(sqlite3_errmsg(db)));
-            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-            return wxTreeItemId();
-        }
-        for (int subId : subtreeIds){
-            if (sqlite3_bind_int(stmt, 1, subId) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE){
-                _wxLogError(wxT("SQL 执行 UPDATE URL 失败: %s, ID: %d"), wxString::FromUTF8(sqlite3_errmsg(db)), subId);
-                sqlite3_finalize(stmt);
-                sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+        // 1.3 更新 TRASHED 字段
+        if (flag == 2 || flag == 3){
+            int isTrashed_int = (flag == 2) ? 1 : 0;
+            sqlite3_stmt* stmt = nullptr;
+            const char* sql = "UPDATE PATHS SET TRASHED = ? WHERE ID = ?;";
+            if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
+                _wxLogError(wxT("SQL 预处理错误: %s"), wxString::FromUTF8(sqlite3_errmsg(db)));
                 return wxTreeItemId();
             }
-            sqlite3_reset(stmt);
+            for (int subId : subtreeIds){
+                if (sqlite3_bind_int(stmt, 1, isTrashed_int) != SQLITE_OK ||
+                    sqlite3_bind_int(stmt, 2, subId) != SQLITE_OK ||
+                    sqlite3_step(stmt) != SQLITE_DONE){
+                    _wxLogError(wxT("SQL 执行 UPDATE TRASHED 失败: %s, ID: %d"), wxString::FromUTF8(sqlite3_errmsg(db)), subId);
+                    sqlite3_finalize(stmt);
+                    return wxTreeItemId();
+                }
+                sqlite3_reset(stmt);
+            }
+            sqlite3_finalize(stmt);
         }
-        sqlite3_finalize(stmt);
-    }
 
-    if (sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK){
-        _wxLogError("SQL commit error in TreeMoveItem: %s", sqlite3_errmsg(db));
-        sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        return wxTreeItemId();
+        // 1.4 清除 URL 字段
+        if (flag == 2 || flag == 4){
+            sqlite3_stmt* stmt = nullptr;
+            const char* sql = "UPDATE NOTES SET URL = NULL WHERE PATH_ID = ?;";
+            if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK){
+                _wxLogError(wxT("SQL 预处理错误: %s"), wxString::FromUTF8(sqlite3_errmsg(db)));
+                return wxTreeItemId();
+            }
+            for (int subId : subtreeIds){
+                if (sqlite3_bind_int(stmt, 1, subId) != SQLITE_OK || sqlite3_step(stmt) != SQLITE_DONE){
+                    _wxLogError(wxT("SQL 执行 UPDATE URL 失败: %s, ID: %d"), wxString::FromUTF8(sqlite3_errmsg(db)), subId);
+                    sqlite3_finalize(stmt);
+                    return wxTreeItemId();
+                }
+                sqlite3_reset(stmt);
+            }
+            sqlite3_finalize(stmt);
+        }
+
+        if (!tx.Commit()){
+            _wxLogError("SQL commit error in TreeMoveItem: %s", tx.LastErrorMessage().c_str());
+            return wxTreeItemId();
+        }
     }
 
     // 2. 数据库提交成功后，再同步 UI 树与内存映射（使用 GetPrevSibling 锚点并校验 newItem.IsOk()）

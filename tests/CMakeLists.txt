@@ -43,3 +43,16 @@ add_wxnotepad2_test(tree_save_gate_tests tree_save_gate_tests.cpp KEEP_ASSERTS)
 
 add_wxnotepad2_test(display_events_test display_events_test.cpp KEEP_ASSERTS)
 target_include_directories(display_events_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/wx_stubs")
+
+if(NOT TARGET unofficial::sqlite3::sqlite3)
+    find_package(unofficial-sqlite3 CONFIG QUIET)
+endif()
+if(TARGET unofficial::sqlite3::sqlite3)
+    set(SQLITE3_TEST_TARGET unofficial::sqlite3::sqlite3)
+else()
+    find_package(SQLite3 REQUIRED)
+    set(SQLITE3_TEST_TARGET SQLite::SQLite3)
+endif()
+
+add_wxnotepad2_test(sqlite_transaction_guard_tests sqlite_transaction_guard_tests.cpp KEEP_ASSERTS)
+target_link_libraries(sqlite_transaction_guard_tests PRIVATE ${SQLITE3_TEST_TARGET})
