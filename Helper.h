@@ -698,6 +698,53 @@ inline std::pair<int, int> DecompressStyleInfoV1(UINT16 compressed) {
     return { actualStyle, pos };
 }
 
+inline std::vector<unsigned char> EncodeStyleBlob(const std::vector<uint32_t>& styleData) {
+    const INT32 elementCount = static_cast<INT32>(styleData.size());
+    if (elementCount == 0) {
+        return {};
+    }
+    // V2 格式：[INT32 magic=-2][INT32 elementCount][uint32_t * elementCount]
+    const INT32 magic = STYLE_BLOB_V2_MAGIC;
+    const size_t totalBytes = sizeof(INT32) * 2 + styleData.size() * sizeof(uint32_t);
+    std::vector<unsigned char> buffer(totalBytes);
+    std::memcpy(buffer.data(), &magic, sizeof(INT32));
+    std::memcpy(buffer.data() + sizeof(INT32), &elementCount, sizeof(INT32));
+    std::memcpy(buffer.data() + sizeof(INT32) * 2, styleData.data(), styleData.size() * sizeof(uint32_t));
+    return buffer;
+}
+
+inline void DecodeStyleBlob(const void* blobData, size_t totalBytes, std::vector<uint32_t>& styleData) {
+    styleData.clear();
+    if (!blobData || totalBytes < sizeof(INT32)) {
+        return;
+    }
+    const unsigned char* bytes = static_cast<const unsigned char*>(blobData);
+    INT32 header = 0;
+    std::memcpy(&header, bytes, sizeof(INT32));
+    if (header == STYLE_BLOB_V2_MAGIC && totalBytes >= sizeof(INT32) * 2) {
+        INT32 elementCount = 0;
+        std::memcpy(&elementCount, bytes + sizeof(INT32), sizeof(INT32));
+        const size_t payloadBytes = totalBytes - sizeof(INT32) * 2;
+        if (elementCount > 0 && static_cast<size_t>(elementCount) * sizeof(uint32_t) <= payloadBytes) {
+            styleData.resize(static_cast<size_t>(elementCount));
+            std::memcpy(styleData.data(), bytes + sizeof(INT32) * 2, static_cast<size_t>(elementCount) * sizeof(uint32_t));
+        }
+    } else if (header > 0) {
+        // 向后兼容旧版 16-bit V1 STYLEDATA 格式
+        const INT32 elementCount = header;
+        const size_t payloadBytes = totalBytes - sizeof(INT32);
+        if (static_cast<size_t>(elementCount) * sizeof(UINT16) <= payloadBytes) {
+            std::vector<UINT16> legacyData(static_cast<size_t>(elementCount));
+            std::memcpy(legacyData.data(), bytes + sizeof(INT32), static_cast<size_t>(elementCount) * sizeof(UINT16));
+            styleData.reserve(static_cast<size_t>(elementCount));
+            for (UINT16 entry : legacyData) {
+                auto [st, pos] = DecompressStyleInfoV1(entry);
+                styleData.push_back(CompressStyleInfo(st, pos));
+            }
+        }
+    }
+}
+
 inline std::string ChangeSVGColor(const char* svgStr, const char* oldColor, const char* newColor) {
     if (!svgStr) return {};
     std::string result(svgStr);

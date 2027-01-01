@@ -1883,7 +1883,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
     event.Skip();
 }
 
-bool MyTreeCtrl::SaveEditableNoteBeforeMutation(const wxTreeItemId& item, const wxString& failureStatusMessage){
+bool MyTreeCtrl::SaveEditableNoteBeforeMutation(const wxTreeItemId& item, const wxString& failureStatusMessage, bool forceRevision){
     if (!item.IsOk() || !m_mainFrame) {
         return true;
     }
@@ -1897,8 +1897,8 @@ bool MyTreeCtrl::SaveEditableNoteBeforeMutation(const wxTreeItemId& item, const 
         itemData->GetNoteID(),
         FolderItemID,
         WebCollectionItemID,
-        [this](int noteId) {
-            return m_mainFrame->SaveNoteContent(noteId);
+        [this, forceRevision](int noteId) {
+            return m_mainFrame->SaveNoteContent(noteId, forceRevision);
         },
         [this, &failureStatusMessage]() {
             if (m_mainFrame) {
@@ -1919,7 +1919,7 @@ void MyTreeCtrl::OnSelChanging(wxTreeEvent& event){
         event.Skip();
         return;
     }
-    if (!SaveEditableNoteBeforeMutation(selectedItem, L"保存笔记失败，已取消切换")) {
+    if (!SaveEditableNoteBeforeMutation(selectedItem, L"保存笔记失败，已取消切换", true)) {
         event.Veto();
         return;
     }

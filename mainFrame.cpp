@@ -449,6 +449,7 @@ void MainFrame::CreatMenuBar() {
     editMenu->Append(MENU_UNDO, L"撤销(&U)\tCtrl-Z");
     editMenu->Append(MENU_REDO, L"恢复(&R)\tCtrl-Y");
     editMenu->Append(MENU_RESTORE, L"还原初始内容(&A)", L"还原当前笔记的初始内容");
+    editMenu->Append(MENU_NOTE_HISTORY, L"历史版本(&H)...", L"查看、预览并恢复当前笔记的历史版本");
     editMenu->AppendSeparator();
     editMenu->Append(MENU_SELECTALL, L"全选(&S)\tCtrl-A");
     editMenu->Append(MENU_CUT, L"剪切(&T)\tCtrl-X");
@@ -845,6 +846,12 @@ MainFrame::MainFrame(const wxString& title) : wxFrame(NULL, wxID_ANY, title) {
     m_recentMaxCount = config->ReadLong("Tree/RecentMaxCount", 10);
     if (m_recentMaxCount < 5)m_recentMaxCount = 5;
     m_autoSaveDelayMs = NormalizeAutoSaveDelayMs(config->ReadLong("Scintilla/AutoSaveDelayMs", 1000));
+    m_revisionConfig.snapshotIntervalMinutes = NoteRevision::NormalizeRevisionIntervalMinutes(
+        config->ReadLong("History/SnapshotIntervalMinutes", NoteRevision::kDefaultSnapshotIntervalMinutes));
+    m_revisionConfig.maxRevisionsPerNote = NoteRevision::NormalizeRevisionMaxCount(
+        config->ReadLong("History/MaxRevisionsPerNote", NoteRevision::kDefaultMaxRevisionsPerNote));
+    m_revisionConfig.retentionDays = NoteRevision::NormalizeRevisionRetentionDays(
+        config->ReadLong("History/RetentionDays", NoteRevision::kDefaultRetentionDays));
     for (int i = 0; i < 9; ++i) {
         m_quickSwitchMenuIds[i] = config->ReadLong("Shortcuts/Shortcut" + std::to_string(i + 1), 0);
     }
@@ -1034,6 +1041,7 @@ void MainFrame::InitBind() {
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {if (!m_scintilla->CanUndo()) return; m_scintilla->Undo(); }, MENU_UNDO);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {if (!m_scintilla->CanRedo()) return; m_scintilla->Redo(); }, MENU_REDO);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_tree->RestoreNoteContent(); }, MENU_RESTORE);
+    Bind(wxEVT_MENU, &MainFrame::OnNoteHistory, this, MENU_NOTE_HISTORY);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->SelectAll(); }, MENU_SELECTALL);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {if (!m_scintilla->CanCut()) { m_scintilla->LineCut(); return; } m_scintilla->Cut(); }, MENU_CUT);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_scintilla->CopyAllowLine(); }, MENU_COPY);
@@ -1166,7 +1174,7 @@ bool MainFrame::PersistStateBeforeExit(bool closeDialogs) {
     if (m_tree) {
         m_tree->CommitPendingLabelEdit();
     }
-    FlushAutoSave();
+    FlushAutoSave(true);
     ResetAutoSaveSession();
     // 快照遍历并按模态/非模态区分关闭所有对话框，避免活链表迭代器失效与非模态 EndModal 断言
     bool hadModalDialog = false;
@@ -1272,7 +1280,7 @@ void MainFrame::OnRestart() {
     }
 }
 
-bool MainFrame::SaveNoteContent(int noteID) {
+bool MainFrame::SaveNoteContent(int noteID, bool forceRevision) {
     if (!m_scintilla || noteID == -1) {
         return false;
     }
@@ -1291,22 +1299,16 @@ bool MainFrame::SaveNoteContent(int noteID) {
     sqlite3_stmt* stmt = nullptr;
     bool success = false;
 
-    auto bindStyleBlob = [this](sqlite3_stmt* targetStmt, int paramIndex) {
-        std::vector<uint32_t> styleData;
-        m_scintilla->GetStyleData(styleData);
-        INT32 elementCount = static_cast<INT32>(styleData.size());
-        if (elementCount == 0) {
+    std::vector<uint32_t> styleData;
+    m_scintilla->GetStyleData(styleData);
+    const std::vector<unsigned char> styleBuffer = EncodeStyleBlob(styleData);
+
+    auto bindStyleBlob = [&styleBuffer](sqlite3_stmt* targetStmt, int paramIndex) {
+        if (styleBuffer.empty()) {
             sqlite3_bind_null(targetStmt, paramIndex);
             return;
         }
-        // V2 格式：[INT32 magic=-2][INT32 elementCount][uint32_t * elementCount]
-        const INT32 magic = STYLE_BLOB_V2_MAGIC;
-        size_t totalBytes = sizeof(INT32) * 2 + styleData.size() * sizeof(uint32_t);
-        std::vector<unsigned char> buffer(totalBytes);
-        memcpy(buffer.data(), &magic, sizeof(INT32));
-        memcpy(buffer.data() + sizeof(INT32), &elementCount, sizeof(INT32));
-        memcpy(buffer.data() + sizeof(INT32) * 2, styleData.data(), styleData.size() * sizeof(uint32_t));
-        sqlite3_bind_blob(targetStmt, paramIndex, buffer.data(), static_cast<int>(totalBytes), SQLITE_TRANSIENT);
+        sqlite3_bind_blob(targetStmt, paramIndex, styleBuffer.data(), static_cast<int>(styleBuffer.size()), SQLITE_TRANSIENT);
     };
 
     SqliteTransactionGuard tx(db);
@@ -1317,6 +1319,29 @@ bool MainFrame::SaveNoteContent(int noteID) {
 
     // 检查内容是否被修改
     if (contentModified) {
+        wxString currentContent = m_scintilla->GetValue();
+        wxScopedCharBuffer utf8Buf = currentContent.ToUTF8();
+        const std::string newContentUtf8(
+            utf8Buf.data() ? utf8Buf.data() : "",
+            utf8Buf.data() ? utf8Buf.length() : 0);
+
+        // 在覆盖 NOTES 前按节流策略（或切换/退出强制）记录历史快照
+        bool revOk = true;
+        NoteRevision::MaybeCaptureRevisionInTx(
+            db,
+            noteID,
+            newContentUtf8,
+            styleBuffer,
+            forceRevision,
+            m_revisionConfig,
+            {},
+            &revOk);
+        if (!revOk) {
+            _wxLogError("SQL capture revision failed: %s", sqlite3_errmsg(db));
+            sqlite3_exec(db, "ROLLBACK;", nullptr, nullptr, nullptr);
+            return false;
+        }
+
         // 内容有改动，更新CONTENT、MODIFY_TIME和ACCESS_TIME
         const char* sql_update = "UPDATE NOTES SET CONTENT = ?, STYLEDATA = ?, MODIFY_TIME = CURRENT_TIMESTAMP, ACCESS_TIME = CURRENT_TIMESTAMP WHERE ID = ?;";
         if (sqlite3_prepare_v2(db, sql_update, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -1324,8 +1349,7 @@ bool MainFrame::SaveNoteContent(int noteID) {
             return false;
         }
 
-        wxString currentContent = m_scintilla->GetValue();
-        sqlite3_bind_text(stmt, 1, currentContent.utf8_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 1, newContentUtf8.data(), static_cast<int>(newContentUtf8.size()), SQLITE_TRANSIENT);
         bindStyleBlob(stmt, 2);
         sqlite3_bind_int(stmt, 3, noteID);
 
@@ -1403,19 +1427,19 @@ void MainFrame::ResetAutoSaveSession() {
     m_currentNoteID = -1;
 }
 
-bool MainFrame::SaveCurrentNoteIfModified() {
+bool MainFrame::SaveCurrentNoteIfModified(bool forceRevision) {
     if (m_currentNoteID == -1 || !m_scintilla || m_scintilla->GetReadOnly()) {
         return false;
     }
     if (!m_scintilla->GetModify() && !m_scintilla->m_styleModified) {
         return false;
     }
-    return SaveNoteContent(m_currentNoteID);
+    return SaveNoteContent(m_currentNoteID, forceRevision);
 }
 
-void MainFrame::FlushAutoSave() {
+void MainFrame::FlushAutoSave(bool forceRevision) {
     m_autoSaveTimer.Stop();
-    SaveCurrentNoteIfModified();
+    SaveCurrentNoteIfModified(forceRevision);
 }
 
 void MainFrame::OnAutoSaveTimer(wxTimerEvent& WXUNUSED(event)) {
@@ -1449,7 +1473,7 @@ void MainFrame::OnUpdateEditorMenu(wxUpdateUIEvent& event) {
     }
     int id = event.GetId();
     if (m_scintilla->GetReadOnly()) {
-        bool allowedInReadOnly = (id == MENU_SELECTALL || id == MENU_COPY || id == MENU_COPY_ALL ||
+        bool allowedInReadOnly = (id == MENU_NOTE_HISTORY || id == MENU_SELECTALL || id == MENU_COPY || id == MENU_COPY_ALL ||
                                   id == MENU_COPY_AS_TXT || id == MENU_COPY_AS_MD || id == MENU_SEARCH_REPLACE ||
                                   id == MENU_AUTO_LINEBREAK || id == MENU_SHOW_MATCHES_INDICATOR ||
                                   id == MENU_SHOW_SYMBOL || id == MENU_SHOW_WHITESPACE || id == MENU_SHOW_EOL);
@@ -2065,7 +2089,7 @@ void MainFrame::OnClose(wxCloseEvent& event) {
         if (m_tree) {
             m_tree->CommitPendingLabelEdit();
         }
-        FlushAutoSave();
+        FlushAutoSave(true);
         Hide();
         event.Veto();
     } else {
@@ -2269,6 +2293,96 @@ void MainFrame::OnShowNoteContent(ShowNoteContentEvent& event) {
     RefreshOutlineChoice();
 }
 
+void MainFrame::OnNoteHistory(wxCommandEvent& WXUNUSED(event)) {
+    if (m_exiting || IsBeingDeleted()) return;
+    if (!m_simplebook || m_simplebook->GetSelection() != ID_ScintillaPage || m_currentNoteID == -1 || !m_scintilla) {
+        return;
+    }
+
+    sqlite3* db = GetMyAppInstance()->db;
+    if (!db) return;
+
+    wxString noteTitle;
+    int noteState = 0;
+    wxTreeItemId selItem;
+    if (m_tree) {
+        selItem = m_tree->GetSelection();
+        if (selItem.IsOk()) {
+            auto selData = static_cast<MyTreeItemData*>(m_tree->GetItemData(selItem));
+            if (selData) {
+                noteTitle = selData->GetName();
+                int type = m_tree->GetTreeItemType(selItem);
+                noteState = (selData->GetStateIcon() << 1) | (type == MyTreeCtrl::TrashItemID ? 1 : 0);
+            }
+            if (noteTitle.IsEmpty()) {
+                noteTitle = m_tree->GetItemText(selItem);
+                if (noteTitle.EndsWith(L"*")) {
+                    noteTitle.RemoveLast(1);
+                }
+            }
+        }
+    }
+
+    const bool isReadOnly = m_scintilla->GetReadOnly();
+    const int targetNoteId = m_currentNoteID;
+    NoteHistoryDialog dlg(this, db, targetNoteId, noteTitle, isReadOnly);
+    if (dlg.ShowModal() != wxID_OK || m_exiting || IsBeingDeleted()) {
+        return;
+    }
+
+    const int64_t selectedRevisionId = dlg.GetSelectedRevisionId();
+    if (selectedRevisionId <= 0 || isReadOnly || m_currentNoteID != targetNoteId) {
+        return;
+    }
+
+    // 捕获当前编辑器中的内容和样式作为恢复前的安全快照
+    wxString currentText = m_scintilla->GetValue();
+    wxScopedCharBuffer utf8Buf = currentText.ToUTF8();
+    const std::string currentContentUtf8(
+        utf8Buf.data() ? utf8Buf.data() : "",
+        utf8Buf.data() ? utf8Buf.length() : 0);
+    std::vector<uint32_t> currentStyles;
+    m_scintilla->GetStyleData(currentStyles);
+    const std::vector<unsigned char> currentStyleBlob = EncodeStyleBlob(currentStyles);
+
+    NoteRevision::NoteRevisionRecord restored;
+    if (!NoteRevision::RestoreRevision(
+            db,
+            targetNoteId,
+            selectedRevisionId,
+            currentContentUtf8,
+            currentStyleBlob,
+            m_revisionConfig,
+            restored)) {
+        wxMessageBox(L"恢复历史版本失败，请稍后重试。", L"恢复失败", wxOK | wxICON_ERROR, this);
+        return;
+    }
+
+    m_autoSaveTimer.Stop();
+    wxString restoredText = wxString::FromUTF8(restored.content.data(), restored.content.size());
+    std::vector<uint32_t> restoredStyles;
+    if (!restored.styleData.empty()) {
+        DecodeStyleBlob(restored.styleData.data(), restored.styleData.size(), restoredStyles);
+    }
+    m_scintilla->LoadContent(restoredText, noteState, restoredStyles);
+
+    if (m_tree && selItem.IsOk()) {
+        auto selData = static_cast<MyTreeItemData*>(m_tree->GetItemData(selItem));
+        if (selData && selData->GetNoteID() == targetNoteId) {
+            wxString name = m_tree->GetItemText(selItem);
+            if (name.EndsWith(L"*")) {
+                name.RemoveLast(1);
+                m_tree->SetItemText(selItem, name);
+            }
+        }
+    }
+
+    m_outlineNeedUpdate = true;
+    RefreshOutlineChoice();
+    m_scintilla->SetFocus();
+    SetStatusText(L"已恢复历史版本（当前内容已自动保存为历史快照）", 0);
+}
+
 void MainFrame::OnEditTags(wxCommandEvent& event) {
     auto selectedItem = m_tree->GetSelection();
     if (!selectedItem.IsOk())return;
@@ -2305,6 +2419,9 @@ void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
         m_ClipboardGetMoreInfo = settingsDialog.changedData.dm_ClipboardGetMoreInfo;
         m_recentMaxCount = settingsDialog.changedData.dm_RecentItemMaxValue;
         m_autoSaveDelayMs = settingsDialog.changedData.dm_autoSaveDelayMs;
+        m_revisionConfig.snapshotIntervalMinutes = settingsDialog.changedData.dm_revisionIntervalMinutes;
+        m_revisionConfig.maxRevisionsPerNote = settingsDialog.changedData.dm_revisionMaxCount;
+        m_revisionConfig.retentionDays = settingsDialog.changedData.dm_revisionRetentionDays;
         if (m_autoSaveDelayMs <= 0) {
             m_autoSaveTimer.Stop();
         } else if (m_autoSaveTimer.IsRunning()) {

@@ -3,6 +3,7 @@
 #include "App.h"
 #include "SettingDialog.h"
 #include "Helper.h"
+#include "NoteRevisionManager.h"
 #include "wx/spinctrl.h"
 #include "mainFrame.h"
 
@@ -50,6 +51,36 @@ bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& titl
         ConvertDialogToPixels(wxSize(60, -1)), wxSP_ARROW_KEYS, 0, 60000, 1000);
     autoSaveSizer->Add(m_AutoSaveDelaySpin, wxSizerFlags().CenterVertical());
     page_sizer_1->Add(autoSaveSizer, wxSizerFlags().Border(wxALL));
+
+    auto revIntervalSizer = new wxBoxSizer(wxHORIZONTAL);
+    auto revIntervalLabel = new wxStaticText(page1, wxID_ANY, wxT("历史快照最小间隔 (分钟)："));
+    revIntervalSizer->Add(revIntervalLabel, wxSizerFlags().CenterVertical().Border(wxRIGHT, 6));
+    m_RevisionIntervalSpin = new wxSpinCtrl(page1, wxID_ANY, wxEmptyString, wxDefaultPosition,
+        ConvertDialogToPixels(wxSize(60, -1)), wxSP_ARROW_KEYS,
+        NoteRevision::kMinSnapshotIntervalMinutes, NoteRevision::kMaxSnapshotIntervalMinutes,
+        NoteRevision::kDefaultSnapshotIntervalMinutes);
+    revIntervalSizer->Add(m_RevisionIntervalSpin, wxSizerFlags().CenterVertical());
+    page_sizer_1->Add(revIntervalSizer, wxSizerFlags().Border(wxALL));
+
+    auto revCountSizer = new wxBoxSizer(wxHORIZONTAL);
+    auto revCountLabel = new wxStaticText(page1, wxID_ANY, wxT("单篇笔记最大保留历史版本数："));
+    revCountSizer->Add(revCountLabel, wxSizerFlags().CenterVertical().Border(wxRIGHT, 6));
+    m_RevisionMaxCountSpin = new wxSpinCtrl(page1, wxID_ANY, wxEmptyString, wxDefaultPosition,
+        ConvertDialogToPixels(wxSize(60, -1)), wxSP_ARROW_KEYS,
+        NoteRevision::kMinMaxRevisionsPerNote, NoteRevision::kMaxMaxRevisionsPerNote,
+        NoteRevision::kDefaultMaxRevisionsPerNote);
+    revCountSizer->Add(m_RevisionMaxCountSpin, wxSizerFlags().CenterVertical());
+    page_sizer_1->Add(revCountSizer, wxSizerFlags().Border(wxALL));
+
+    auto revDaysSizer = new wxBoxSizer(wxHORIZONTAL);
+    auto revDaysLabel = new wxStaticText(page1, wxID_ANY, wxT("历史版本最长保留天数："));
+    revDaysSizer->Add(revDaysLabel, wxSizerFlags().CenterVertical().Border(wxRIGHT, 6));
+    m_RevisionRetentionDaysSpin = new wxSpinCtrl(page1, wxID_ANY, wxEmptyString, wxDefaultPosition,
+        ConvertDialogToPixels(wxSize(60, -1)), wxSP_ARROW_KEYS,
+        NoteRevision::kMinRetentionDays, NoteRevision::kMaxRetentionDays,
+        NoteRevision::kDefaultRetentionDays);
+    revDaysSizer->Add(m_RevisionRetentionDaysSpin, wxSizerFlags().CenterVertical());
+    page_sizer_1->Add(revDaysSizer, wxSizerFlags().Border(wxALL));
 
     page1->SetSizerAndFit(page_sizer_1);
     //page 2
@@ -317,6 +348,12 @@ void SettingDialog::LoadConfig() {
     originData.dm_RecentItemMaxValue = config.ReadLong("Tree/RecentMaxCount", 10);
     if (originData.dm_RecentItemMaxValue < 5)originData.dm_RecentItemMaxValue = 5;
     originData.dm_autoSaveDelayMs = NormalizeAutoSaveDelayMs(config.ReadLong("Scintilla/AutoSaveDelayMs", 1000));
+    originData.dm_revisionIntervalMinutes = NoteRevision::NormalizeRevisionIntervalMinutes(
+        config.ReadLong("History/SnapshotIntervalMinutes", NoteRevision::kDefaultSnapshotIntervalMinutes));
+    originData.dm_revisionMaxCount = NoteRevision::NormalizeRevisionMaxCount(
+        config.ReadLong("History/MaxRevisionsPerNote", NoteRevision::kDefaultMaxRevisionsPerNote));
+    originData.dm_revisionRetentionDays = NoteRevision::NormalizeRevisionRetentionDays(
+        config.ReadLong("History/RetentionDays", NoteRevision::kDefaultRetentionDays));
     config.Read("Scintilla/ClipboardBlackList", &originData.dm_ClipboardBlackList);
     config.Read("MainWindow/GlobalHotkey", &originData.dm_hotkey, L"Ctrl+Shift+F1");
     if (originData.dm_hotkey.IsEmpty() || originData.dm_hotkey.CmpNoCase(L"None") == 0) {
@@ -361,6 +398,9 @@ void SettingDialog::SaveConfig() const {
     config.Write("Scintilla/ImagePreviewMaxSize", changedData.dm_ImagePreviewMaxSize);
     config.Write("Tree/RecentMaxCount", changedData.dm_RecentItemMaxValue);
     config.Write("Scintilla/AutoSaveDelayMs", changedData.dm_autoSaveDelayMs);
+    config.Write("History/SnapshotIntervalMinutes", changedData.dm_revisionIntervalMinutes);
+    config.Write("History/MaxRevisionsPerNote", changedData.dm_revisionMaxCount);
+    config.Write("History/RetentionDays", changedData.dm_revisionRetentionDays);
     config.Write("Scintilla/ClipboardBlackList", changedData.dm_ClipboardBlackList);
     config.Write("MainWindow/GlobalHotkey", changedData.dm_hotkey);
     config.Write("Scintilla/Font/PointSize", changedData.dm_stcFont.GetPointSize());
@@ -398,6 +438,9 @@ void SettingDialog::SetControlState() {
     ImagePreviewMaxSize = originData.dm_ImagePreviewMaxSize;
     RecentItemMaxValue = originData.dm_RecentItemMaxValue;
     m_AutoSaveDelaySpin->SetValue(originData.dm_autoSaveDelayMs);
+    m_RevisionIntervalSpin->SetValue(originData.dm_revisionIntervalMinutes);
+    m_RevisionMaxCountSpin->SetValue(originData.dm_revisionMaxCount);
+    m_RevisionRetentionDaysSpin->SetValue(originData.dm_revisionRetentionDays);
     m_hotkey->SetValue(originData.dm_hotkey);
     for (size_t i = 0; i < kCustomLinkCount; ++i) {
         m_linkControls[i].type->SetSelection(originData.dm_link[i]);
@@ -432,6 +475,9 @@ void SettingDialog::GetControlState() {
     changedData.dm_ImagePreviewMaxSize = ImagePreviewMaxSize;
     changedData.dm_RecentItemMaxValue = RecentItemMaxValue;
     changedData.dm_autoSaveDelayMs = NormalizeAutoSaveDelayMs(m_AutoSaveDelaySpin->GetValue());
+    changedData.dm_revisionIntervalMinutes = NoteRevision::NormalizeRevisionIntervalMinutes(m_RevisionIntervalSpin->GetValue());
+    changedData.dm_revisionMaxCount = NoteRevision::NormalizeRevisionMaxCount(m_RevisionMaxCountSpin->GetValue());
+    changedData.dm_revisionRetentionDays = NoteRevision::NormalizeRevisionRetentionDays(m_RevisionRetentionDaysSpin->GetValue());
     changedData.dm_hotkey = m_hotkey->GetValue();
     for (size_t i = 0; i < kCustomLinkCount; ++i) {
         int linkType = m_linkControls[i].type->GetSelection();
