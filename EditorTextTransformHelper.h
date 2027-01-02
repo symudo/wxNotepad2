@@ -13,24 +13,96 @@ inline bool IsAsciiWhitespace(unsigned char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
 }
 
+inline bool IsUnicodeWhitespace(char32_t cp) {
+    if (cp <= 0x20) {
+        return cp == 0x20 || (cp >= 0x09 && cp <= 0x0D);
+    }
+    return cp == 0x0085 || cp == 0x00A0 || cp == 0x1680 ||
+           (cp >= 0x2000 && cp <= 0x200A) ||
+           cp == 0x2028 || cp == 0x2029 || cp == 0x202F ||
+           cp == 0x205F || cp == 0x3000;
+}
+
 inline bool IsAsciiWordChar(unsigned char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
 }
 
-inline std::string_view TrimAsciiWhitespace(std::string_view sv) {
+inline size_t LeadingWhitespaceBytes(std::string_view sv, size_t pos) {
+    const unsigned char b0 = static_cast<unsigned char>(sv[pos]);
+    if (b0 < 0x80) {
+        return IsAsciiWhitespace(b0) ? 1 : 0;
+    }
+    if ((b0 & 0xE0) == 0xC0 && pos + 1 < sv.size()) {
+        const unsigned char b1 = static_cast<unsigned char>(sv[pos + 1]);
+        if ((b1 & 0xC0) == 0x80) {
+            const char32_t cp = (static_cast<char32_t>(b0 & 0x1F) << 6) |
+                                static_cast<char32_t>(b1 & 0x3F);
+            return (cp >= 0x80 && IsUnicodeWhitespace(cp)) ? 2 : 0;
+        }
+    } else if ((b0 & 0xF0) == 0xE0 && pos + 2 < sv.size()) {
+        const unsigned char b1 = static_cast<unsigned char>(sv[pos + 1]);
+        const unsigned char b2 = static_cast<unsigned char>(sv[pos + 2]);
+        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+            const char32_t cp = (static_cast<char32_t>(b0 & 0x0F) << 12) |
+                                (static_cast<char32_t>(b1 & 0x3F) << 6) |
+                                static_cast<char32_t>(b2 & 0x3F);
+            return (cp >= 0x0800 && IsUnicodeWhitespace(cp)) ? 3 : 0;
+        }
+    }
+    return 0;
+}
+
+inline size_t TrailingWhitespaceBytes(std::string_view sv, size_t start, size_t end) {
+    const unsigned char last = static_cast<unsigned char>(sv[end - 1]);
+    if (last < 0x80) {
+        return IsAsciiWhitespace(last) ? 1 : 0;
+    }
+    if ((last & 0xC0) != 0x80) {
+        return 0;
+    }
+    if (end - start >= 2) {
+        const unsigned char b0 = static_cast<unsigned char>(sv[end - 2]);
+        if ((b0 & 0xE0) == 0xC0) {
+            const char32_t cp = (static_cast<char32_t>(b0 & 0x1F) << 6) |
+                                static_cast<char32_t>(last & 0x3F);
+            return (cp >= 0x80 && IsUnicodeWhitespace(cp)) ? 2 : 0;
+        }
+    }
+    if (end - start >= 3) {
+        const unsigned char b0 = static_cast<unsigned char>(sv[end - 3]);
+        const unsigned char b1 = static_cast<unsigned char>(sv[end - 2]);
+        if ((b0 & 0xF0) == 0xE0 && (b1 & 0xC0) == 0x80) {
+            const char32_t cp = (static_cast<char32_t>(b0 & 0x0F) << 12) |
+                                (static_cast<char32_t>(b1 & 0x3F) << 6) |
+                                static_cast<char32_t>(last & 0x3F);
+            return (cp >= 0x0800 && IsUnicodeWhitespace(cp)) ? 3 : 0;
+        }
+    }
+    return 0;
+}
+
+inline std::string_view TrimWhitespace(std::string_view sv) {
     size_t start = 0;
-    while (start < sv.size() && IsAsciiWhitespace(static_cast<unsigned char>(sv[start]))) {
-        ++start;
+    while (start < sv.size()) {
+        const size_t step = LeadingWhitespaceBytes(sv, start);
+        if (step == 0) {
+            break;
+        }
+        start += step;
     }
     size_t end = sv.size();
-    while (end > start && IsAsciiWhitespace(static_cast<unsigned char>(sv[end - 1]))) {
-        --end;
+    while (end > start) {
+        const size_t step = TrailingWhitespaceBytes(sv, start, end);
+        if (step == 0) {
+            break;
+        }
+        end -= step;
     }
     return sv.substr(start, end - start);
 }
 
 inline bool IsLineBlank(std::string_view line) {
-    return TrimAsciiWhitespace(line).empty();
+    return TrimWhitespace(line).empty();
 }
 
 inline std::string_view DetectPreferredEol(std::string_view text) {
@@ -76,7 +148,7 @@ inline std::string TrimLines(std::string_view text) {
         if (i > 0) {
             result.append(eol);
         }
-        result.append(TrimAsciiWhitespace(lines[i]));
+        result.append(TrimWhitespace(lines[i]));
     }
     return result;
 }
@@ -110,7 +182,7 @@ inline std::string JoinLines(std::string_view text) {
     std::string result;
     result.reserve(text.size());
     for (const std::string_view rawLine : lines) {
-        const std::string_view line = TrimAsciiWhitespace(rawLine);
+        const std::string_view line = TrimWhitespace(rawLine);
         if (line.empty()) {
             continue;
         }

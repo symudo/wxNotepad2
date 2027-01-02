@@ -4,7 +4,7 @@
 #include "ImagePreviewPopup.h"
 #include <cstdint>
 #include <vector>
-#define HYPLNK_REGEX_FULL  "\(?:(?:https?|ftp|file)://|www\\.|ftp\\.)(?:\\./|[^\\s/$.?#]).[^\\s]*"
+#define HYPLNK_REGEX_FULL  "(?:(?:https?|ftp|file)://|www\\.|ftp\\.)(?:\\./|[^\\s/$.?#]).[^\\s]*"
 inline constexpr const char* s_pUrlRegEx = HYPLNK_REGEX_FULL;
 inline constexpr const char* s_pColorRegEx = "#([0-9a-fA-F]){8}|#([0-9a-fA-F]){6}";
 
