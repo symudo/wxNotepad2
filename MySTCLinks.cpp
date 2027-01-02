@@ -234,8 +234,6 @@ void MySTC::OnKeyDown2(wxKeyEvent& event) {
     wxPoint screenPt = wxGetMousePosition();
     wxPoint clientPt = ScreenToClient(screenPt);
     int pos = PositionFromPoint(clientPt);
-    int x = clientPt.x;
-    int y = clientPt.y;
 
     if (IndicatorValueAt(INDIC_URL_HIGHLIGHT, pos) > 0) {
         //鼠标位置 pos 不在文件内容的末尾之后

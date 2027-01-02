@@ -1,6 +1,7 @@
 #include "pch.h"
 
 #include "MySTC.h"
+#include "StyleCodec.h"
 #include "mainFrame.h"
 
 void MySTC::GetStyleData(std::vector<uint32_t>& styles) {

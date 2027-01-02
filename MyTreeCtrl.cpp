@@ -18,6 +18,7 @@
 #include "SqliteGuard.h"
 #include "SqliteTransactionGuard.h"
 #include <commctrl.h>
+#include <uxtheme.h>
 #include <functional>
 #include <memory>
 #include <string>
