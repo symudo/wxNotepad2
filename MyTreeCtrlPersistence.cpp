@@ -2,7 +2,8 @@
 
 #include "App.h"
 #include "CardViewLayout.h"
-#include "Helper.h"
+#include "HelperCore.h"
+#include "WxStringHelper.h"
 #include "mainFrame.h"
 #include "MyCardViewPanel.h"
 #include "MyTreeCtrl.h"

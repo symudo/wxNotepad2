@@ -1,7 +1,7 @@
 #include "pch.h"
 #include "mainFrame.h"
 #include "App.h"
-#include "Helper.h"
+#include "AppConfigHelper.h"
 #include "HttpActionContract.h"
 #include "HttpAppendGuard.h"
 #include "MongooseServer.h"

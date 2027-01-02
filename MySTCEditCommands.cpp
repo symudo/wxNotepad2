@@ -3,7 +3,8 @@
 #include "MySTC.h"
 #include "EditorTextTransformHelper.h"
 #include "WikiLinkPopup.h"
-#include "Helper.h"
+#include "HelperCore.h"
+#include "WxStringHelper.h"
 #include <algorithm>
 #include <cmath>
 

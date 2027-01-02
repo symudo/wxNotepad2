@@ -1,7 +1,8 @@
 #include "pch.h"
 #include "mainFrame.h"
 #include "App.h"
-#include "Helper.h"
+#include "Win32ClipboardHelper.h"
+#include "Win32HotkeyHelper.h"
 #include "MyTreeCtrl.h"
 
 #include <cwchar>

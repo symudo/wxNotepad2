@@ -8,7 +8,8 @@
 #include "mainFrame.h"
 #include "MyTreeCtrl.h"
 #include "App.h"
-#include "Helper.h"
+#include "AppConfigHelper.h"
+#include "WxStringHelper.h"
 #include <wx/display.h>
 #include <algorithm>
 #include <type_traits>

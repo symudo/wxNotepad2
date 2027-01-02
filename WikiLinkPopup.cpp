@@ -2,7 +2,8 @@
 
 #include "WikiLinkPopup.h"
 #include "App.h"
-#include "Helper.h"
+#include "ThemeColours.h"
+#include "WxStringHelper.h"
 #include <wx/dcbuffer.h>
 #include <algorithm>
 

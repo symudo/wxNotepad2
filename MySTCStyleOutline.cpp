@@ -2,7 +2,6 @@
 
 #include "MySTC.h"
 #include "mainFrame.h"
-#include "Helper.h"
 
 void MySTC::GetStyleData(std::vector<uint32_t>& styles) {
     styles.clear();

@@ -4,7 +4,8 @@
 #include "EditorFoldingHelper.h"
 #include "NoteLinkHelper.h"
 #include "mainFrame.h"
-#include "Helper.h"
+#include "ThemeColours.h"
+#include "WxStringHelper.h"
 #include "SVG_ICON.h"
 #include <algorithm>
 

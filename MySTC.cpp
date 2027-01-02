@@ -6,8 +6,14 @@
 #include "mainFrame.h"
 #include "MyTreeCtrl.h"
 #include "App.h"
-#include "Helper.h"
+#include "AppConfigHelper.h"
+#include "CustomLinkHelper.h"
+#include "HelperCore.h"
+#include "StyleCodec.h"
+#include "ThemeColours.h"
+#include "WxStringHelper.h"
 #include "SVG_ICON.h"
+#include <uxtheme.h>
 
 MySTC::MySTC(wxWindow* parent, MainFrame* mainFrame, wxWindowID id) : wxStyledTextCtrl(parent, id), m_mainFrame(mainFrame) {
     wxConfigBase* config = wxConfigBase::Get();
