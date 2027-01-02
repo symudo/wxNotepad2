@@ -125,7 +125,7 @@ public:
     wxTreeItemId GetMenuActionTarget() const;
     bool IsTreeItemAlive(const wxTreeItemId& target) const;
     wxString GetNoteContentTextOnly(sqlite3* db, wxTreeItemId item);
-    inline int GetTreeItemType(wxTreeItemId item);
+    int GetTreeItemType(wxTreeItemId item);
     void RestoreNoteContent();//通过重新发送事件来还原笔记内容
     bool SelectPrevItem();
     bool SelectNextItem();
@@ -228,7 +228,7 @@ private:
     bool m_trashLoaded = true;
 
     //事件辅助，非数据库操作
-    inline bool IsTreeItemDescendant(wxTreeItemId parent, wxTreeItemId child);
+    bool IsTreeItemDescendant(wxTreeItemId parent, wxTreeItemId child);
     std::optional<NavHistoryKey> MakeHistoryKey(const wxTreeItemId& item);
     std::optional<NavHistoryKey> MakeHistoryKey(const wxTreeItemId& item, int itemType) const;
     bool IsHistoryKeyAlive(const NavHistoryKey& key) const;
@@ -243,8 +243,8 @@ private:
     //事件辅助，数据库操作
     bool SaveEditableNoteBeforeMutation(const wxTreeItemId& item, const wxString& failureStatusMessage = L"保存笔记失败，已取消操作", bool forceRevision = false);
     wxTreeItemId TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem, int flag, bool selectMovedItem = true);
-    long long AppendNewRecordToPaths(sqlite3* db, wxString& name, int parentID, int type, int order, int stateIcon, int noteID, int trashed);
-    long long AppendNewRecordToNotes(sqlite3* db, const wxString& content, int pathId, const wxString& url);
+    long long AppendNewRecordToPaths(sqlite3* db, wxString& name, int parentID, int type, int order, int stateIcon, int noteID, int trashed = 0);
+    long long AppendNewRecordToNotes(sqlite3* db, const wxString& content, int pathId, const wxString& url = wxEmptyString);
     void UpdateStateIcon(sqlite3* db, wxTreeItemId item);
     bool AddTagForNote(wxTreeItemId item, int tagID);
     bool RemoveTagForNote(wxTreeItemId item, int tagID);

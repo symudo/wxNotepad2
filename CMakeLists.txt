@@ -38,6 +38,11 @@ set(SOURCE_FILES
     ImagePreviewPopup.cpp
     CompositeDropTarget.cpp
     MyTreeCtrl.cpp
+    MyTreeCtrlPersistence.cpp
+    MyTreeCtrlMenus.cpp
+    MyTreeCtrlSearchTags.cpp
+    MyTreeCtrlImportExport.cpp
+    MyTreeCtrlDragDrop.cpp
     Tray.cpp
     Dialogs.cpp
     SettingDialog.cpp

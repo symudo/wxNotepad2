@@ -426,7 +426,14 @@ void TestSourceWiringRegressions() {
     const std::string mainFrameSrc =
         ReadFileText(root / "mainFrame.cpp") + "\n" +
         ReadFileText(root / "MainFramePersistence.cpp");
-    const std::string treeCtrlSrc = ReadFileText(root / "MyTreeCtrl.cpp");
+    const std::string treeCtrlSrc =
+        ReadFileText(root / "MyTreeCtrl.cpp") + "\n" +
+        ReadFileText(root / "MyTreeCtrlDragDrop.cpp") + "\n" +
+        ReadFileText(root / "MyTreeCtrlImportExport.cpp") + "\n" +
+        ReadFileText(root / "MyTreeCtrlMenus.cpp") + "\n" +
+        ReadFileText(root / "MyTreeCtrlPersistence.cpp") + "\n" +
+        ReadFileText(root / "MyTreeCtrlSearchTags.cpp") + "\n" +
+        ReadFileText(root / "TreeDbHelper.h");
     const std::string treeCtrlHdr = ReadFileText(root / "MyTreeCtrl.h");
 
     EXPECT_FALSE(mainFrameSrc.empty());
@@ -490,10 +497,13 @@ void TestSourceWiringRegressions() {
     EXPECT_TRUE(onCopyAsFile.find("m_tree->GetNoteContentTextOnly(db, targetItem)") != std::string::npos);
     EXPECT_TRUE(onCopyAsFile.find("ShouldReadNoteFromActiveEditor") != std::string::npos);
 
-    // GetNoteContent passes sqlite3_column_bytes(stmt.get(), 0) to avoid NUL truncation
+    // GetNoteContent delegates to TreeDbHelper::GetNoteContent which passes sqlite3_column_bytes(stmt.get(), 0)
     const std::string getNoteContent = ExtractFunctionBody(treeCtrlSrc, "wxString MyTreeCtrl::GetNoteContent(");
     EXPECT_FALSE(getNoteContent.empty());
-    EXPECT_TRUE(getNoteContent.find("sqlite3_column_bytes(stmt.get(), 0)") != std::string::npos);
+    EXPECT_TRUE(getNoteContent.find("TreeDbHelper::GetNoteContent(") != std::string::npos);
+    const std::string getNoteContentHelper = ExtractFunctionBody(treeCtrlSrc, "inline NoteContentResult GetNoteContent(");
+    EXPECT_FALSE(getNoteContentHelper.empty());
+    EXPECT_TRUE(getNoteContentHelper.find("sqlite3_column_bytes(stmt.get(), 0)") != std::string::npos);
 
     // DeleteTrashedItemWithConfirm refreshes active Card View when a trashed card is deleted
     const std::string deleteTrashed = ExtractFunctionBody(treeCtrlSrc, "void MyTreeCtrl::DeleteTrashedItemWithConfirm(");

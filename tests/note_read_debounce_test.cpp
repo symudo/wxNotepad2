@@ -460,11 +460,17 @@ void TestSourceRegressionGuards() {
 #ifdef WXNOTEPAD2_SOURCE_DIR
     const std::filesystem::path root(WXNOTEPAD2_SOURCE_DIR);
     const std::string treeSrc = ReadWholeFile(root / "MyTreeCtrl.cpp");
+    const std::string treePersistenceSrc = ReadWholeFile(root / "MyTreeCtrlPersistence.cpp");
+    const std::string menusSrc = ReadWholeFile(root / "MyTreeCtrlMenus.cpp");
+    const std::string dragDropSrc = ReadWholeFile(root / "MyTreeCtrlDragDrop.cpp");
     const std::string frameSrc = ReadWholeFile(root / "mainFrame.cpp");
-    const std::string persistenceSrc = ReadWholeFile(root / "MainFramePersistence.cpp");
+    const std::string framePersistenceSrc = ReadWholeFile(root / "MainFramePersistence.cpp");
     EXPECT_TRUE(!treeSrc.empty());
+    EXPECT_TRUE(!treePersistenceSrc.empty());
+    EXPECT_TRUE(!menusSrc.empty());
+    EXPECT_TRUE(!dragDropSrc.empty());
     EXPECT_TRUE(!frameSrc.empty());
-    EXPECT_TRUE(!persistenceSrc.empty());
+    EXPECT_TRUE(!framePersistenceSrc.empty());
 
     // Extract MyTreeCtrl::OnSelChanged body up to TagsRootID case.
     auto selPos = treeSrc.find("void MyTreeCtrl::OnSelChanged(");
@@ -479,26 +485,33 @@ void TestSourceRegressionGuards() {
         EXPECT_TRUE(selNoteBranch.find("GetWebNoteUrl(") == std::string::npos);
     }
 
-    // Verify existing helpers remain intact for ExportNode / other callers.
-    EXPECT_TRUE(treeSrc.find("wxString MyTreeCtrl::GetNoteTags(") != std::string::npos);
-    EXPECT_TRUE(treeSrc.find("wxString MyTreeCtrl::GetNoteTimestamp(") != std::string::npos);
-    EXPECT_TRUE(treeSrc.find("wxString MyTreeCtrl::GetNoteContent(") != std::string::npos);
-    EXPECT_TRUE(treeSrc.find("wxString MyTreeCtrl::GetWebNoteUrl(") != std::string::npos);
+    // Verify existing helpers remain intact in MyTreeCtrlPersistence.cpp for ExportNode / other callers.
+    EXPECT_TRUE(treePersistenceSrc.find("bool MyTreeCtrl::LoadNoteForSelection(") != std::string::npos);
+    EXPECT_TRUE(treePersistenceSrc.find("wxString MyTreeCtrl::GetNoteTags(") != std::string::npos);
+    EXPECT_TRUE(treePersistenceSrc.find("wxString MyTreeCtrl::GetNoteTimestamp(") != std::string::npos);
+    EXPECT_TRUE(treePersistenceSrc.find("wxString MyTreeCtrl::GetNoteContent(") != std::string::npos);
+    EXPECT_TRUE(treePersistenceSrc.find("wxString MyTreeCtrl::GetWebNoteUrl(") != std::string::npos);
 
-    // Verify FlushPendingAccessTime is called in RecentAccessedID and GetRecentNotes.
+    // Verify FlushPendingAccessTime is called in RecentAccessedID (MyTreeCtrl.cpp) and GetRecentNotes (MyTreeCtrlPersistence.cpp).
     auto recentAccPos = treeSrc.find("itemType == RecentAccessedID");
     EXPECT_TRUE(recentAccPos != std::string::npos);
     if (recentAccPos != std::string::npos) {
         std::string recentBlock = treeSrc.substr(recentAccPos, 200);
         EXPECT_TRUE(recentBlock.find("FlushPendingAccessTime()") != std::string::npos);
     }
+    auto getRecentPos = treePersistenceSrc.find("std::vector<int> MyTreeCtrl::GetRecentNotes(");
+    EXPECT_TRUE(getRecentPos != std::string::npos);
+    if (getRecentPos != std::string::npos) {
+        std::string getRecentBlock = treePersistenceSrc.substr(getRecentPos, 250);
+        EXPECT_TRUE(getRecentBlock.find("FlushPendingAccessTime()") != std::string::npos);
+    }
 
     // Extract MainFrame::OnShowNoteContent body and verify it schedules debounce instead of sync TouchNoteAccessTime.
-    auto showPos = persistenceSrc.find("void MainFrame::OnShowNoteContent(");
-    auto nextFnPos = persistenceSrc.find("void MainFrame::OnNoteHistory(", showPos);
+    auto showPos = framePersistenceSrc.find("void MainFrame::OnShowNoteContent(");
+    auto nextFnPos = framePersistenceSrc.find("void MainFrame::OnNoteHistory(", showPos);
     EXPECT_TRUE(showPos != std::string::npos && nextFnPos != std::string::npos);
     if (showPos != std::string::npos && nextFnPos != std::string::npos) {
-        std::string showBody = persistenceSrc.substr(showPos, nextFnPos - showPos);
+        std::string showBody = framePersistenceSrc.substr(showPos, nextFnPos - showPos);
         EXPECT_TRUE(showBody.find("ScheduleTouchNoteAccessTime(") != std::string::npos);
         EXPECT_TRUE(showBody.find("\n        TouchNoteAccessTime(") == std::string::npos);
     }
@@ -522,39 +535,38 @@ void TestSourceRegressionGuards() {
         std::string iconizeLine = frameSrc.substr(iconizePos, 250);
         EXPECT_TRUE(iconizeLine.find("FlushPendingAccessTime()") != std::string::npos);
     }
-    auto savePos = persistenceSrc.find("bool MainFrame::SaveNoteContent(");
-    auto schedPos = persistenceSrc.find("void MainFrame::ScheduleAutoSave(", savePos);
+    auto savePos = framePersistenceSrc.find("bool MainFrame::SaveNoteContent(");
+    auto schedPos = framePersistenceSrc.find("void MainFrame::ScheduleAutoSave(", savePos);
     EXPECT_TRUE(savePos != std::string::npos && schedPos != std::string::npos);
     if (savePos != std::string::npos && schedPos != std::string::npos) {
-        std::string saveBody = persistenceSrc.substr(savePos, schedPos - savePos);
+        std::string saveBody = framePersistenceSrc.substr(savePos, schedPos - savePos);
         EXPECT_TRUE(saveBody.find("CancelPendingAccessTime(noteID)") != std::string::npos);
     }
-    auto cancelPos = persistenceSrc.find("void MainFrame::CancelPendingAccessTime(");
+    auto cancelPos = framePersistenceSrc.find("void MainFrame::CancelPendingAccessTime(");
     EXPECT_TRUE(cancelPos != std::string::npos);
     if (cancelPos != std::string::npos) {
-        std::string cancelBody = persistenceSrc.substr(cancelPos, 200);
+        std::string cancelBody = framePersistenceSrc.substr(cancelPos, 200);
         EXPECT_TRUE(cancelBody.find("m_accessTimeDebouncer.ClearIfMatches(noteID)") != std::string::npos);
     }
 
     // Verify deletion, recycle bin empty, and trash-move cancel pending ACCESS_TIME updates.
-    auto deleteConfirmPos = treeSrc.find("void MyTreeCtrl::DeleteTrashedItemWithConfirm(");
-    auto removeTagPos = treeSrc.find("void MyTreeCtrl::RemoveTagWithConfirm(", deleteConfirmPos);
-    EXPECT_TRUE(deleteConfirmPos != std::string::npos && removeTagPos != std::string::npos);
-    if (deleteConfirmPos != std::string::npos && removeTagPos != std::string::npos) {
-        std::string deleteConfirmBody = treeSrc.substr(deleteConfirmPos, removeTagPos - deleteConfirmPos);
+    auto deleteConfirmPos = menusSrc.find("void MyTreeCtrl::DeleteTrashedItemWithConfirm(");
+    auto emptyBinPos = menusSrc.find("void MyTreeCtrl::OnEmptyRecycleBin(", deleteConfirmPos);
+    EXPECT_TRUE(deleteConfirmPos != std::string::npos && emptyBinPos != std::string::npos);
+    if (deleteConfirmPos != std::string::npos && emptyBinPos != std::string::npos) {
+        std::string deleteConfirmBody = menusSrc.substr(deleteConfirmPos, emptyBinPos - deleteConfirmPos);
         EXPECT_TRUE(deleteConfirmBody.find("CancelPendingAccessTime(") != std::string::npos);
     }
-    auto emptyBinPos = treeSrc.find("void MyTreeCtrl::OnEmptyRecycleBin(");
-    auto onDeletePos = treeSrc.find("void MyTreeCtrl::OnDeleteItem(", emptyBinPos);
+    auto onDeletePos = menusSrc.find("void MyTreeCtrl::OnDeleteItem(", emptyBinPos);
     EXPECT_TRUE(emptyBinPos != std::string::npos && onDeletePos != std::string::npos);
     if (emptyBinPos != std::string::npos && onDeletePos != std::string::npos) {
-        std::string emptyBinBody = treeSrc.substr(emptyBinPos, onDeletePos - emptyBinPos);
+        std::string emptyBinBody = menusSrc.substr(emptyBinPos, onDeletePos - emptyBinPos);
         EXPECT_TRUE(emptyBinBody.find("CancelPendingAccessTime(") != std::string::npos);
     }
-    auto moveItemPos = treeSrc.find("wxTreeItemId MyTreeCtrl::TreeMoveItem(");
+    auto moveItemPos = dragDropSrc.find("wxTreeItemId MyTreeCtrl::TreeMoveItem(");
     EXPECT_TRUE(moveItemPos != std::string::npos);
     if (moveItemPos != std::string::npos) {
-        std::string moveBody = treeSrc.substr(moveItemPos);
+        std::string moveBody = dragDropSrc.substr(moveItemPos);
         EXPECT_TRUE(moveBody.find("CancelPendingAccessTime(") != std::string::npos);
     }
 #endif
