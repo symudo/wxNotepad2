@@ -108,6 +108,9 @@ inline int64_t DaysFromCivil(int64_t y, unsigned m, unsigned d) {
     return era * 146097 + static_cast<int64_t>(doe) - 719468;
 }
 
+// Parses a strict fixed-width 19-char UTC timestamp ("YYYY-MM-DD HH:MM:SS", matching
+// CurrentUtcTimestamp() and SQLite CURRENT_TIMESTAMP). Unlike std::sscanf, leading
+// whitespace and single-digit fields are rejected; any trailing suffix after index 18 is ignored.
 inline bool ParseUtcTimestampToEpochSeconds(const std::string& ts, int64_t& outSeconds) {
     if (ts.size() < 19 || ts[4] != '-' || ts[7] != '-' || ts[10] != ' ' ||
         ts[13] != ':' || ts[16] != ':') {

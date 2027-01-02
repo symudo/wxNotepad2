@@ -870,44 +870,47 @@ void MainFrame::CreatMenuBar() {
     editMenu->Append(MENU_COPY_NOTE_URI, L"复制笔记链接 (note://ID)", L"复制当前笔记的 note://ID 链接到剪贴板");
     editMenu->AppendSeparator();
     wxMenu* encodingMenu = new wxMenu;
+    const auto encodingMenuId = [](wxFontEncoding enc) {
+        return static_cast<int>(MENU_ENCODING_BASE) + static_cast<int>(enc);
+    };
     // --- Unicode 系列 ---
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_UTF8, L"UTF-8");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_UTF16LE, L"UTF-16 LE");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_UTF16BE, L"UTF-16 BE");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_UTF32LE, L"UTF-32 LE");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_UTF32BE, L"UTF-32 BE");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_UTF8), L"UTF-8");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_UTF16LE), L"UTF-16 LE");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_UTF16BE), L"UTF-16 BE");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_UTF32LE), L"UTF-32 LE");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_UTF32BE), L"UTF-32 BE");
 
     // --- 中日韩 (CJK) 系列 ---
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_CP936, L"GBK / Windows-936");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_CP950, L"Big5 / Windows-950");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_CP932, L"Shift-JIS / Windows-932");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_EUC_JP, L"EUC-JP");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_CP949, L"EUC-KR / Windows-949");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_CP936), L"GBK / Windows-936");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_CP950), L"Big5 / Windows-950");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_CP932), L"Shift-JIS / Windows-932");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_EUC_JP), L"EUC-JP");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_CP949), L"EUC-KR / Windows-949");
 
     // --- Windows (CP) 系列 ---
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_CP1250, L"Windows-1250 (Central European)");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_CP1251, L"Windows-1251 (Cyrillic)");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_CP1252, L"Windows-1252 (Western)");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_CP1253, L"Windows-1253 (Greek)");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_CP1254, L"Windows-1254 (Turkish)");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_CP1255, L"Windows-1255 (Hebrew)");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_CP1256, L"Windows-1256 (Arabic)");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_CP1257, L"Windows-1257 (Baltic)");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_CP1258, L"Windows-1258 (Vietnamese)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_CP1250), L"Windows-1250 (Central European)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_CP1251), L"Windows-1251 (Cyrillic)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_CP1252), L"Windows-1252 (Western)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_CP1253), L"Windows-1253 (Greek)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_CP1254), L"Windows-1254 (Turkish)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_CP1255), L"Windows-1255 (Hebrew)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_CP1256), L"Windows-1256 (Arabic)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_CP1257), L"Windows-1257 (Baltic)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_CP1258), L"Windows-1258 (Vietnamese)");
 
     // --- ISO-8859 系列 ---
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_ISO8859_1, L"ISO-8859-1 (Latin-1)");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_ISO8859_2, L"ISO-8859-2 (Latin-2)");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_ISO8859_5, L"ISO-8859-5 (Cyrillic)");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_ISO8859_7, L"ISO-8859-7 (Greek)");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_ISO8859_9, L"ISO-8859-9 (Turkish)");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_ISO8859_11, L"ISO-8859-11 (Thai)");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_ISO8859_15, L"ISO-8859-15 (Latin-9)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_ISO8859_1), L"ISO-8859-1 (Latin-1)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_ISO8859_2), L"ISO-8859-2 (Latin-2)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_ISO8859_5), L"ISO-8859-5 (Cyrillic)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_ISO8859_7), L"ISO-8859-7 (Greek)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_ISO8859_9), L"ISO-8859-9 (Turkish)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_ISO8859_11), L"ISO-8859-11 (Thai)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_ISO8859_15), L"ISO-8859-15 (Latin-9)");
 
     // --- 其他常用 ---
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_CP437, L"IBM-CP437 (OEM United States)");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_CP850, L"IBM-CP850 (OEM Multilingual Latin-1)");
-    encodingMenu->Append(MENU_ENCODING_BASE + wxFONTENCODING_KOI8, L"KOI8-R (Russian)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_CP437), L"IBM-CP437 (OEM United States)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_CP850), L"IBM-CP850 (OEM Multilingual Latin-1)");
+    encodingMenu->Append(encodingMenuId(wxFONTENCODING_KOI8), L"KOI8-R (Russian)");
 
     wxMenuItem* encodingMenuItem = new wxMenuItem(editMenu, MENU_CHANGE_ENCODING, L"修复编码(&A)", L"如果导入文本乱码，并且原始编码已知", wxITEM_NORMAL, encodingMenu);
     editMenu->Append(encodingMenuItem);

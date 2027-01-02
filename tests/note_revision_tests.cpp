@@ -336,10 +336,69 @@ void TestConfigNormalization() {
     std::cout << "[PASS] TestConfigNormalization\n";
 }
 
+void TestParseUtcTimestampToEpochSeconds() {
+    int64_t sec = -1;
+
+    // Valid canonical timestamps.
+    assert(NoteRevision::ParseUtcTimestampToEpochSeconds("1970-01-01 00:00:00", sec));
+    assert(sec == 0);
+
+    int64_t leapEnd = 0;
+    int64_t marchStart = 0;
+    assert(NoteRevision::ParseUtcTimestampToEpochSeconds("2024-02-29 23:59:59", leapEnd));
+    assert(NoteRevision::ParseUtcTimestampToEpochSeconds("2024-03-01 00:00:00", marchStart));
+    assert(marchStart - leapEnd == 1);
+
+    // Leap second (second == 60) and trailing suffix beyond 19 chars are accepted.
+    int64_t baseSec = 0;
+    int64_t suffixSec = 0;
+    assert(NoteRevision::ParseUtcTimestampToEpochSeconds("2026-12-30 10:05:30", baseSec));
+    assert(NoteRevision::ParseUtcTimestampToEpochSeconds("2026-12-30 10:05:30.123Z", suffixSec));
+    assert(suffixSec == baseSec);
+    assert(NoteRevision::ParseUtcTimestampToEpochSeconds("2016-12-31 23:59:60", sec));
+
+    // Malformed inputs rejected by the fixed-width parser (including leading whitespace
+    // and single-digit fields that std::sscanf would previously accept).
+    const char* malformed[] = {
+        "",
+        "2026-12-30 10:05",
+        " 2026-12-30 10:05:30",
+        "\t2026-12-30 10:05:30",
+        "2026-1-30 10:05:30",
+        "2026-12-3 10:05:30",
+        "2026-12-30 9:05:30",
+        "2026-12-30 10:5:30",
+        "2026-12-30 10:05:3",
+        "2026/12/30 10:05:30",
+        "2026-12-30T10:05:30",
+        "2026-12-30 10-05-30",
+        "202a-12-30 10:05:30",
+        "2026-12-30 10:05:xx",
+        "2026-00-30 10:05:30",
+        "2026-13-30 10:05:30",
+        "2026-12-00 10:05:30",
+        "2026-12-32 10:05:30",
+        "2026-12-30 24:05:30",
+        "2026-12-30 10:60:30",
+        "2026-12-30 10:05:61",
+    };
+    for (const char* input : malformed) {
+        int64_t out = -12345;
+        assert(!NoteRevision::ParseUtcTimestampToEpochSeconds(input, out));
+    }
+
+    // Throttle check fails open when either timestamp is malformed.
+    assert(NoteRevision::HasThrottleIntervalElapsed(" 2026-12-30 10:00:00", "2026-12-30 10:00:01", 5));
+    assert(NoteRevision::HasThrottleIntervalElapsed("2026-12-30 10:00:00", "2026-12-30 10:0:01", 5));
+
+    std::cout << "[PASS] TestParseUtcTimestampToEpochSeconds\n";
+}
+
 } // namespace
 
 int main() {
     TestConfigNormalization();
+    TestParseUtcTimestampToEpochSeconds();
     TestIdempotentMigrationOnExistingDb();
     TestThrottlingDuplicateSuppressionAndForceCapture();
     TestStylePreservationRestoreAndFtsSync();
