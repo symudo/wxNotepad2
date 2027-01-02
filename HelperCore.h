@@ -266,7 +266,6 @@ constexpr bool IsValidNetToken(std::string_view token) noexcept {
 constexpr bool IsValidNetToken(std::wstring_view token) noexcept {
     return IsValidNetTokenView(token);
 }
-}
 
 } // namespace HelperCore
 
