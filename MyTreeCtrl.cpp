@@ -909,7 +909,7 @@ void MyTreeCtrl::RestoreNoteContent(){
     wxPostEvent(m_mainFrame, evt);
 }
 
-long long MyTreeCtrl::AppendNewRecordToPaths(sqlite3* db, wxString& name, int parentID, int type, int order, int stateIcon, int noteID, int trashed = 0){
+long long MyTreeCtrl::AppendNewRecordToPaths(sqlite3* db, const wxString& name, int parentID, int type, int order, int stateIcon, int noteID, int trashed){
     const char* sql = "INSERT INTO PATHS (NAME, PARENT_ID, TYPE, NODE_ORDER, STATEICON, NOTE_ID, TRASHED) VALUES (?,?,?,?,?,?,?);";
     SqliteStmt stmt(db, sql);
     if (!stmt.ok()){
@@ -938,7 +938,7 @@ long long MyTreeCtrl::AppendNewRecordToPaths(sqlite3* db, wxString& name, int pa
     return sqlite3_last_insert_rowid(db);
 }
 
-long long MyTreeCtrl::AppendNewRecordToNotes(sqlite3* db, const wxString& content, int pathId, const wxString& url = wxEmptyString){
+long long MyTreeCtrl::AppendNewRecordToNotes(sqlite3* db, const wxString& content, int pathId, const wxString& url){
     const char* sql = "INSERT INTO NOTES (PATH_ID, CONTENT, URL) VALUES (?,?,?);";
     SqliteStmt stmt(db, sql);
     if (!stmt.ok()){
