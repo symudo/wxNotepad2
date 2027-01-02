@@ -336,6 +336,189 @@ void TestConfigNormalization() {
     std::cout << "[PASS] TestConfigNormalization\n";
 }
 
+void SyncLinksForNoteInTx(sqlite3* db, int noteId, const std::string& content) {
+    const int pathId = NoteLinkDb::LookupPathIdForNoteId(db, noteId);
+    assert(pathId > 0);
+    ExecOrDie(db, "BEGIN TRANSACTION;");
+    assert(NoteLinkDb::SyncOutgoingLinksInTxn(db, pathId, content));
+    ExecOrDie(db, "COMMIT;");
+}
+
+void TestRestoreRevisionSyncsNoteLinksAndBacklinks() {
+    sqlite3* db = CreateTestDatabase();
+    ExecOrDie(db, SQLITE_CREATE_TABLE_NOTE_REVISIONS);
+    ExecOrDie(db, SQLITE_CREATE_CORE_INDEXES);
+    assert(NoteLinkDb::EnsureNoteLinksSchemaAndBackfill(db));
+
+    const int targetANoteId = InsertSampleNote(db, "TargetA", "Body A", {});
+    const int targetBNoteId = InsertSampleNote(db, "TargetB", "Body B", {});
+    const int targetAPathId = NoteLinkDb::LookupPathIdForNoteId(db, targetANoteId);
+    const int targetBPathId = NoteLinkDb::LookupPathIdForNoteId(db, targetBNoteId);
+    assert(targetAPathId > 0 && targetBPathId > 0);
+
+    const std::string v1Content = "See [[TargetA]] and note://" + std::to_string(targetAPathId);
+    const std::string v2Content = "Plain text without links";
+    const std::string v3Content = "Now links to [[TargetB]]";
+
+    const int sourceNoteId = InsertSampleNote(db, "SourceNote", v1Content, {});
+    const int sourcePathId = NoteLinkDb::LookupPathIdForNoteId(db, sourceNoteId);
+    assert(sourcePathId > 0);
+    SyncLinksForNoteInTx(db, sourceNoteId, v1Content);
+
+    NoteRevision::RevisionConfig cfg;
+    assert(SimulateSaveNoteInTx(db, sourceNoteId, v2Content, {}, true, cfg, "2026-12-30 13:00:00"));
+    SyncLinksForNoteInTx(db, sourceNoteId, v2Content);
+    assert(SimulateSaveNoteInTx(db, sourceNoteId, v3Content, {}, true, cfg, "2026-12-30 13:10:00"));
+    SyncLinksForNoteInTx(db, sourceNoteId, v3Content);
+
+    assert(NoteLinkDb::QueryBacklinksForNote(db, targetAPathId, "TargetA").empty());
+    auto backlinksB = NoteLinkDb::QueryBacklinksForNote(db, targetBPathId, "TargetB");
+    assert(backlinksB.size() == 1);
+    assert(backlinksB[0].sourcePathId == sourcePathId);
+
+    // Revisions are newest-first: [0] = v2Content, [1] = v1Content.
+    auto revs = NoteRevision::ListRevisions(db, sourceNoteId);
+    assert(revs.size() == 2);
+    const int64_t v2RevId = revs[0].id;
+    const int64_t v1RevId = revs[1].id;
+
+    // 1. Restore v1 (adds TargetA links, removes TargetB link).
+    NoteRevision::NoteRevisionRecord restored;
+    assert(NoteRevision::RestoreRevision(
+        db, sourceNoteId, v1RevId, v3Content, {}, cfg, restored, "2026-12-30 13:20:00"));
+    assert(restored.content == v1Content);
+
+    auto backlinksA = NoteLinkDb::QueryBacklinksForNote(db, targetAPathId, "TargetA");
+    assert(backlinksA.size() == 1);
+    assert(backlinksA[0].sourcePathId == sourcePathId);
+    assert(NoteLinkDb::QueryBacklinksForNote(db, targetBPathId, "TargetB").empty());
+
+    // Simulate application restart: EnsureNoteLinksSchemaAndBackfill returns early when NOTE_LINKS exists.
+    assert(NoteLinkDb::EnsureNoteLinksSchemaAndBackfill(db));
+    auto backlinksAAfterRestart = NoteLinkDb::QueryBacklinksForNote(db, targetAPathId, "TargetA");
+    assert(backlinksAAfterRestart.size() == 1);
+    assert(backlinksAAfterRestart[0].sourcePathId == sourcePathId);
+    assert(NoteLinkDb::QueryBacklinksForNote(db, targetBPathId, "TargetB").empty());
+
+    // 2. Restore v2 (removes all outgoing links).
+    assert(NoteRevision::RestoreRevision(
+        db, sourceNoteId, v2RevId, v1Content, {}, cfg, restored, "2026-12-30 13:25:00"));
+    assert(restored.content == v2Content);
+    assert(NoteLinkDb::QueryBacklinksForNote(db, targetAPathId, "TargetA").empty());
+    assert(NoteLinkDb::QueryBacklinksForNote(db, targetBPathId, "TargetB").empty());
+    assert(QueryInt(db, "SELECT COUNT(*) FROM NOTE_LINKS;") == 0);
+
+    sqlite3_close(db);
+    std::cout << "[PASS] TestRestoreRevisionSyncsNoteLinksAndBacklinks\n";
+}
+
+void TestRestoreRevisionEnablesRenameLinkRewrite() {
+    sqlite3* db = CreateTestDatabase();
+    ExecOrDie(db, SQLITE_CREATE_TABLE_NOTE_REVISIONS);
+    ExecOrDie(db, SQLITE_CREATE_CORE_INDEXES);
+    assert(NoteLinkDb::EnsureNoteLinksSchemaAndBackfill(db));
+
+    const int targetNoteId = InsertSampleNote(db, "TargetNote", "Target body", {});
+    const int targetPathId = NoteLinkDb::LookupPathIdForNoteId(db, targetNoteId);
+    assert(targetPathId > 0);
+
+    const std::string v1Content = "Referencing [[TargetNote]] and [[TargetNote|Custom Alias]].";
+    const std::string v2Content = "Links removed in newer draft.";
+    const int sourceNoteId = InsertSampleNote(db, "SourceNote", v1Content, {});
+    const int sourcePathId = NoteLinkDb::LookupPathIdForNoteId(db, sourceNoteId);
+    assert(sourcePathId > 0);
+    SyncLinksForNoteInTx(db, sourceNoteId, v1Content);
+
+    NoteRevision::RevisionConfig cfg;
+    assert(SimulateSaveNoteInTx(db, sourceNoteId, v2Content, {}, true, cfg, "2026-12-30 14:00:00"));
+    SyncLinksForNoteInTx(db, sourceNoteId, v2Content);
+    assert(NoteLinkDb::QueryBacklinksForNote(db, targetPathId, "TargetNote").empty());
+
+    auto revs = NoteRevision::ListRevisions(db, sourceNoteId);
+    assert(revs.size() == 1);
+
+    NoteRevision::NoteRevisionRecord restored;
+    assert(NoteRevision::RestoreRevision(
+        db, sourceNoteId, revs[0].id, v2Content, {}, cfg, restored, "2026-12-30 14:05:00"));
+    assert(restored.content == v1Content);
+
+    // Rename TargetNote -> RenamedTarget inside a transaction and run SyncLinksOnNoteRenameInTxn.
+    ExecOrDie(db, "BEGIN TRANSACTION;");
+    {
+        sqlite3_stmt* stmt = nullptr;
+        assert(sqlite3_prepare_v2(db, "UPDATE PATHS SET NAME = ? WHERE ID = ?;", -1, &stmt, nullptr) == SQLITE_OK);
+        sqlite3_bind_text(stmt, 1, "RenamedTarget", -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(stmt, 2, targetPathId);
+        assert(sqlite3_step(stmt) == SQLITE_DONE);
+        sqlite3_finalize(stmt);
+    }
+    std::vector<int> modifiedPathIds;
+    assert(NoteLinkDb::SyncLinksOnNoteRenameInTxn(db, targetPathId, "TargetNote", "RenamedTarget", &modifiedPathIds));
+    ExecOrDie(db, "COMMIT;");
+
+    assert(modifiedPathIds.size() == 1);
+    assert(modifiedPathIds[0] == sourcePathId);
+    assert(QueryNoteContent(db, sourceNoteId) == "Referencing [[RenamedTarget]] and [[RenamedTarget|Custom Alias]].");
+    auto backlinksAfterRename = NoteLinkDb::QueryBacklinksForNote(db, targetPathId, "RenamedTarget");
+    assert(backlinksAfterRename.size() == 1);
+    assert(backlinksAfterRename[0].sourcePathId == sourcePathId);
+
+    sqlite3_close(db);
+    std::cout << "[PASS] TestRestoreRevisionEnablesRenameLinkRewrite\n";
+}
+
+void TestRestoreRevisionRollsBackAtomicallyOnLinkSyncFailure() {
+    sqlite3* db = CreateTestDatabase();
+    ExecOrDie(db, SQLITE_CREATE_TABLE_NOTE_REVISIONS);
+    ExecOrDie(db, SQLITE_CREATE_CORE_INDEXES);
+    assert(NoteLinkDb::EnsureNoteLinksSchemaAndBackfill(db));
+
+    const int targetANoteId = InsertSampleNote(db, "TargetA", "Body A", {});
+    const int targetBNoteId = InsertSampleNote(db, "TargetB", "Body B", {});
+    const int targetAPathId = NoteLinkDb::LookupPathIdForNoteId(db, targetANoteId);
+    const int targetBPathId = NoteLinkDb::LookupPathIdForNoteId(db, targetBNoteId);
+    assert(targetAPathId > 0 && targetBPathId > 0);
+
+    const std::string v1Content = "Old alpha link [[TargetA]]";
+    const std::string v2Content = "Current omega link [[TargetB]]";
+    const int sourceNoteId = InsertSampleNote(db, "SourceNote", v1Content, {});
+    const int sourcePathId = NoteLinkDb::LookupPathIdForNoteId(db, sourceNoteId);
+    assert(sourcePathId > 0);
+    SyncLinksForNoteInTx(db, sourceNoteId, v1Content);
+
+    NoteRevision::RevisionConfig cfg;
+    assert(SimulateSaveNoteInTx(db, sourceNoteId, v2Content, {}, true, cfg, "2026-12-30 15:00:00"));
+    SyncLinksForNoteInTx(db, sourceNoteId, v2Content);
+
+    auto revsBefore = NoteRevision::ListRevisions(db, sourceNoteId);
+    assert(revsBefore.size() == 1);
+
+    // Force SyncOutgoingLinksInTxn to fail on INSERT into NOTE_LINKS.
+    ExecOrDie(db,
+        "CREATE TRIGGER FAIL_NOTE_LINKS_INSERT "
+        "BEFORE INSERT ON NOTE_LINKS "
+        "BEGIN "
+        "  SELECT RAISE(ABORT, 'simulated link sync failure'); "
+        "END;");
+
+    NoteRevision::NoteRevisionRecord restored;
+    assert(!NoteRevision::RestoreRevision(
+        db, sourceNoteId, revsBefore[0].id, v2Content, {}, cfg, restored, "2026-12-30 15:05:00"));
+
+    // Verify full atomic rollback across NOTES, NOTES_FTS, NOTE_REVISIONS, and NOTE_LINKS.
+    assert(QueryNoteContent(db, sourceNoteId) == v2Content);
+    assert(CountFtsMatches(db, "omega") == 1);
+    assert(CountFtsMatches(db, "alpha") == 0);
+    assert(NoteRevision::ListRevisions(db, sourceNoteId).size() == 1);
+    assert(NoteLinkDb::QueryBacklinksForNote(db, targetAPathId, "TargetA").empty());
+    auto backlinksB = NoteLinkDb::QueryBacklinksForNote(db, targetBPathId, "TargetB");
+    assert(backlinksB.size() == 1);
+    assert(backlinksB[0].sourcePathId == sourcePathId);
+
+    sqlite3_close(db);
+    std::cout << "[PASS] TestRestoreRevisionRollsBackAtomicallyOnLinkSyncFailure\n";
+}
+
 } // namespace
 
 int main() {
@@ -345,6 +528,9 @@ int main() {
     TestStylePreservationRestoreAndFtsSync();
     TestCascadeDeleteFromPaths();
     TestRetentionPruningByCountAndAge();
+    TestRestoreRevisionSyncsNoteLinksAndBacklinks();
+    TestRestoreRevisionEnablesRenameLinkRewrite();
+    TestRestoreRevisionRollsBackAtomicallyOnLinkSyncFailure();
     std::cout << "All note revision tests passed!\n";
     return 0;
 }
