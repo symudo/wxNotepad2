@@ -86,6 +86,7 @@ public:
         MENU_FIND_SQL,
         // 导航菜单
         MENU_PREV_VIEW,
+        MENU_NEXT_VIEW,
         MENU_EXPAND_ALL,
         MENU_COLLAPSE_ALL,
         MENU_EMPTY_RECYCLE_BIN,

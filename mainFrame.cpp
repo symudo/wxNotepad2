@@ -969,6 +969,7 @@ void MainFrame::CreatMenuBar() {
     wxMenu* navMenu = new wxMenu;
     navMenu->Append(MENU_TOGGLE_TREE, L"显示目录树(&B)\tCtrl-B", L"折叠或展开左侧目录树面板", wxITEM_CHECK)->Check(m_treeVisible);
     navMenu->Append(MENU_PREV_VIEW, L"上一视图(&L)\tAlt-Left");
+    navMenu->Append(MENU_NEXT_VIEW, L"下一视图(&X)\tAlt-Right");
     navMenu->Append(MENU_EXPAND_ALL, L"展开所有(&E)\tCtrl-Shift-E");
     navMenu->Append(MENU_COLLAPSE_ALL, L"折叠所有(&C)\tCtrl-Alt-C");
     navMenu->AppendSeparator();
@@ -1087,7 +1088,9 @@ void MainFrame::CreateMyToolBar() {
     //toolBar->AddTool(MENU_RESTORE, L"还原初始内容", bundle, L"还原初始内容");
     toolBar->AddSeparator();
     bundle = wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_last_view, color, 73), Size_i);
-    toolBar->AddTool(MENU_PREV_VIEW, L"上一视图", bundle, L"上一视图");
+    toolBar->AddTool(MENU_PREV_VIEW, L"上一视图", bundle, L"上一视图 (Alt+Left)");
+    bundle = wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_next_view, color, 73), Size_i);
+    toolBar->AddTool(MENU_NEXT_VIEW, L"下一视图", bundle, L"下一视图 (Alt+Right)");
     bundle = wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_pin, color, 73), Size_i);
     toolBar->AddTool(MENU_ALWAYS_TOP, L"总在最前", bundle, L"总在最前", wxITEM_CHECK);
 
@@ -1528,6 +1531,7 @@ void MainFrame::InitBind() {
     Bind(wxEVT_MENU, &MainFrame::OnToggleTree, this, MENU_TOGGLE_TREE);
     Bind(wxEVT_MENU, &MainFrame::OnFuzzyQuickSwitch, this, MENU_FUZZY_QUICK_SWITCH);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { if (m_tree) m_tree->SelectPrevItem(); }, MENU_PREV_VIEW);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { if (m_tree) m_tree->SelectNextItem(); }, MENU_NEXT_VIEW);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_tree->ExpandAll(); }, MENU_EXPAND_ALL);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {m_tree->CollapseAll(); }, MENU_COLLAPSE_ALL);
     Bind(wxEVT_MENU, [this](wxCommandEvent& event) {if (m_showTags) { m_tree->OnHideTags(event); } else { m_tree->OnShowTags(event); }}, MENU_SHOW_TAGS);
@@ -1566,6 +1570,12 @@ void MainFrame::InitBind() {
     }, MENU_HELP_TOPICS);
     Bind(wxEVT_MENU, &MainFrame::OnCheckUpdate, this, MENU_CHECK_UPDATE);
     //UpdateUI事件
+    Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent& event) {
+        event.Enable(m_tree && m_tree->CanSelectPrevItem());
+    }, MENU_PREV_VIEW);
+    Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent& event) {
+        event.Enable(m_tree && m_tree->CanSelectNextItem());
+    }, MENU_NEXT_VIEW);
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateQuickSwitchMenu, this, MENU_QUICK_SWITCH_BASE, MENU_ASSIGN_HOTKEY_BASE + 50);
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEditorMenu, this, MENU_UNDO, MENU_SET_STYLE_LEVEL2);//仅笔记节点（不包括回收站的），编辑菜单和sci显示设置
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateItemMenu, this, MENU_RENAME_ITEM, MENU_EXPORT_ITEM);//笔记和文件夹（不包括回收站的）
@@ -2317,6 +2327,7 @@ void MainFrame::UpdateToolBarIcons() {
     toolBar->SetToolNormalBitmap(MENU_UNDO, wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_undo, color, 73), Size_i));
     toolBar->SetToolNormalBitmap(MENU_REDO, wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_redo, color, 73), Size_i));
     toolBar->SetToolNormalBitmap(MENU_PREV_VIEW, wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_last_view, color, 73), Size_i));
+    toolBar->SetToolNormalBitmap(MENU_NEXT_VIEW, wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_next_view, color, 73), Size_i));
     toolBar->SetToolNormalBitmap(MENU_ALWAYS_TOP, wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_pin, color, 73), Size_i));
     toolBar->SetToolNormalBitmap(MENU_SEARCH_REPLACE, wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_search, color, 73), Size_i));
     toolBar->SetToolNormalBitmap(MENU_FIND_SQL, wxBitmapBundle::FromSVG(ChangeSVGColor(buff, icon_database_search, color, 73), Size_i));
