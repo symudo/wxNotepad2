@@ -196,4 +196,72 @@ for (const target of contrastTargets) {
     );
 }
 
+// 6. Assert WCAG 2.2 SC 1.4.10 Reflow rules on configuration page and embedded userscript panel
+const codeHeaderRule = extractCssRule(pageCss, '.code-header');
+assert.equal(
+    extractCssProperty(codeHeaderRule, 'flex-wrap'),
+    'wrap',
+    '.code-header must set flex-wrap: wrap'
+);
+assert.ok(
+    extractCssProperty(codeHeaderRule, 'gap'),
+    '.code-header must set a gap for wrapped items'
+);
+
+const tokenInputRule = extractCssRule(pageCss, '.token-input');
+assert.equal(
+    extractCssProperty(tokenInputRule, 'box-sizing'),
+    'border-box',
+    '.token-input must set box-sizing: border-box'
+);
+assert.equal(
+    extractCssProperty(tokenInputRule, 'min-width'),
+    '0',
+    '.token-input must set min-width: 0 to allow shrinking at 320px'
+);
+assert.equal(
+    extractCssProperty(tokenInputRule, 'width'),
+    '100%',
+    '.token-input must set width: 100%'
+);
+assert.match(
+    pageCss,
+    /@media\s*\(max-width:\s*480px\)\s*\{[\s\S]*overflow-wrap:\s*anywhere/,
+    'Expected @media (max-width: 480px) block with overflow-wrap: anywhere for narrow viewports'
+);
+
+const panelRule = extractCssRule(userscriptCss, '#panel');
+assert.equal(
+    extractCssProperty(panelRule, 'box-sizing'),
+    'border-box',
+    'Userscript #panel must set box-sizing: border-box'
+);
+assert.match(
+    extractCssProperty(panelRule, 'width'),
+    /min\(\s*340px\s*,\s*calc\(\s*100vw\s*-\s*24px\s*\)\s*\)/,
+    'Userscript #panel width must be capped with min(340px, calc(100vw - 24px))'
+);
+assert.match(
+    extractCssProperty(panelRule, 'max-height'),
+    /calc\(\s*100vh\s*-\s*24px\s*\)/,
+    'Userscript #panel must bound max-height to calc(100vh - 24px)'
+);
+assert.equal(
+    extractCssProperty(panelRule, 'overflow-y'),
+    'auto',
+    'Userscript #panel must set overflow-y: auto'
+);
+
+const btnsRule = extractCssRule(userscriptCss, '.btns');
+assert.equal(
+    extractCssProperty(btnsRule, 'flex-wrap'),
+    'wrap',
+    'Userscript .btns must set flex-wrap: wrap'
+);
+assert.match(
+    userscriptCss,
+    /@media\s*\(max-width:\s*360px\)\s*\{\s*\.pos-btns\s*\{\s*grid-template-columns:\s*repeat\(\s*2\s*,\s*1fr\s*\)\s*;\s*\}\s*\}/,
+    'Userscript Shadow DOM must switch .pos-btns to 2 columns at max-width: 360px'
+);
+
 console.log('All index.html accessibility tests passed.');
