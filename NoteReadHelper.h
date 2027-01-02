@@ -154,6 +154,50 @@ inline bool LoadNoteRecord(sqlite3* db, int pathID, int noteID, NoteRecord& outR
     return false;
 }
 
+// Fetches only NOTES.CONTENT using sqlite3_column_bytes (preserving embedded NULs) without touching STYLEDATA.
+inline bool LoadNoteContentOnly(sqlite3* db, int noteID, std::string& outContentUtf8, std::string* outError = nullptr) {
+    outContentUtf8.clear();
+    if (!db || noteID <= 0) {
+        return false;
+    }
+
+    static constexpr const char* kSql = "SELECT CONTENT FROM NOTES WHERE ID = ?;";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db, kSql, -1, &stmt, nullptr) != SQLITE_OK) {
+        if (outError) {
+            *outError = sqlite3_errmsg(db);
+        }
+        return false;
+    }
+
+    if (sqlite3_bind_int(stmt, 1, noteID) != SQLITE_OK) {
+        if (outError) {
+            *outError = sqlite3_errmsg(db);
+        }
+        sqlite3_finalize(stmt);
+        return false;
+    }
+
+    int rc = sqlite3_step(stmt);
+    if (rc == SQLITE_ROW) {
+        if (const unsigned char* contentCol = sqlite3_column_text(stmt, 0)) {
+            int contentBytes = sqlite3_column_bytes(stmt, 0);
+            if (contentBytes > 0) {
+                outContentUtf8.assign(reinterpret_cast<const char*>(contentCol),
+                                      static_cast<size_t>(contentBytes));
+            }
+        }
+        sqlite3_finalize(stmt);
+        return true;
+    }
+
+    if (outError) {
+        *outError = sqlite3_errmsg(db);
+    }
+    sqlite3_finalize(stmt);
+    return false;
+}
+
 inline bool TouchNoteAccessTime(sqlite3* db, int noteID) {
     if (!db || noteID <= 0) {
         return false;

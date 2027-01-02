@@ -136,3 +136,7 @@ target_compile_definitions(http_server_contract_tests PRIVATE WXNOTEPAD2_TESTS_D
 
 add_wxnotepad2_test(operation_feedback_tests operation_feedback_tests.cpp KEEP_ASSERTS)
 add_wxnotepad2_test(navigation_history_tests navigation_history_tests.cpp KEEP_ASSERTS)
+
+add_wxnotepad2_test(card_menu_action_tests card_menu_action_tests.cpp KEEP_ASSERTS)
+target_link_libraries(card_menu_action_tests PRIVATE ${SQLITE3_TEST_TARGET})
+target_compile_definitions(card_menu_action_tests PRIVATE WXNOTEPAD2_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/..")

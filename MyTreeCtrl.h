@@ -121,7 +121,10 @@ public:
     void RenameCurrentItem(wxString& newName);
     void OnMyCardViewPanelDClick(wxCommandEvent& event);
     void OnMyCardViewPanelContextMenu(wxContextMenuEvent& event);
-    void ApplyNoteTagChanges(const wxString& newTagsText, const std::vector<int>& deletedTagIds);
+    void ApplyNoteTagChanges(const wxTreeItemId& targetItem, const wxString& newTagsText, const std::vector<int>& deletedTagIds);
+    wxTreeItemId GetMenuActionTarget() const;
+    bool IsTreeItemAlive(const wxTreeItemId& target) const;
+    wxString GetNoteContentTextOnly(sqlite3* db, wxTreeItemId item);
     inline int GetTreeItemType(wxTreeItemId item);
     void RestoreNoteContent();//通过重新发送事件来还原笔记内容
     bool SelectPrevItem();
@@ -226,18 +229,20 @@ private:
 
     //事件辅助，非数据库操作
     inline bool IsTreeItemDescendant(wxTreeItemId parent, wxTreeItemId child);
-    bool IsTreeItemAlive(const wxTreeItemId& target) const;
     std::optional<NavHistoryKey> MakeHistoryKey(const wxTreeItemId& item);
     std::optional<NavHistoryKey> MakeHistoryKey(const wxTreeItemId& item, int itemType) const;
     bool IsHistoryKeyAlive(const NavHistoryKey& key) const;
     wxTreeItemId ResolveHistoryKeyToItem(const NavHistoryKey& key) const;
     bool SelectHistoryTarget(const NavHistoryKey& key);
     wxTreeItemId ResolveCardTargetItem(int nodeId);
-    wxTreeItemId GetMenuActionTarget() const;
     void ShowItemContextMenu(const wxTreeItemId& clickedItem, const wxPoint& popupPos, bool selectItem = true);
+    void PostTagsRootToCardViewPanel(const wxTreeItemId& currentItem);
+    void PostTagItemToCardViewPanel(const wxTreeItemId& currentItem);
+    void PostRecentToCardViewPanel(const wxTreeItemId& currentItem, int itemType);
+    void RefreshCardViewForSelection(const wxTreeItemId& selection);
     //事件辅助，数据库操作
     bool SaveEditableNoteBeforeMutation(const wxTreeItemId& item, const wxString& failureStatusMessage = L"保存笔记失败，已取消操作", bool forceRevision = false);
-    wxTreeItemId TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem, int flag);
+    wxTreeItemId TreeMoveItem(wxTreeItemId fromItem, wxTreeItemId toItem, int flag, bool selectMovedItem = true);
     long long AppendNewRecordToPaths(sqlite3* db, wxString& name, int parentID, int type, int order, int stateIcon, int noteID, int trashed);
     long long AppendNewRecordToNotes(sqlite3* db, const wxString& content, int pathId, const wxString& url);
     void UpdateStateIcon(sqlite3* db, wxTreeItemId item);
