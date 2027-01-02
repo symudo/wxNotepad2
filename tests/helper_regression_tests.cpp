@@ -107,12 +107,204 @@ void TestPathInfoOrdering() {
     EXPECT_TRUE(!HelperCore::ComparePathInfoLess(L"same", false, L"same", true));
 }
 
+void TestIsDarkRgbAndInversion() {
+    // Pure extremes and theme base colors
+    EXPECT_TRUE(HelperCore::IsDarkRgb(0, 0, 0));
+    EXPECT_TRUE(!HelperCore::IsDarkRgb(255, 255, 255));
+    EXPECT_TRUE(HelperCore::IsDarkRgb(HelperCore::kDarkDefaultBg));
+    EXPECT_TRUE(!HelperCore::IsDarkRgb(HelperCore::kLightDefaultBg));
+
+    // Exact luminance threshold at 128.0: in IEEE-754 double arithmetic,
+    // 0.299*128 + 0.587*128 + 0.114*128 evaluates just below 128.0, whereas 129 is >= 128.0
+    EXPECT_TRUE(HelperCore::IsDarkRgb(127, 127, 127));
+    EXPECT_TRUE(HelperCore::IsDarkRgb(128, 128, 128));
+    EXPECT_TRUE(!HelperCore::IsDarkRgb(129, 129, 129));
+
+    // Weighted RGB channel verification
+    EXPECT_TRUE(HelperCore::IsDarkRgb(255, 0, 0));   // 76.245 < 128
+    EXPECT_TRUE(!HelperCore::IsDarkRgb(0, 255, 0));  // 149.685 >= 128
+    EXPECT_TRUE(HelperCore::IsDarkRgb(0, 0, 255));   // 29.07 < 128
+
+    // Inversion returns pure white on dark and pure black on light
+    const HelperCore::RgbColor white{ 255, 255, 255 };
+    const HelperCore::RgbColor black{ 0, 0, 0 };
+    EXPECT_EQ(HelperCore::GetInvertedRgb(0, 0, 0), white);
+    EXPECT_EQ(HelperCore::GetInvertedRgb(127, 127, 127), white);
+    EXPECT_EQ(HelperCore::GetInvertedRgb(128, 128, 128), white);
+    EXPECT_EQ(HelperCore::GetInvertedRgb(129, 129, 129), black);
+    EXPECT_EQ(HelperCore::GetInvertedRgb(255, 255, 255), black);
+    EXPECT_EQ(HelperCore::GetInvertedRgb(HelperCore::kDarkDefaultBg), white);
+    EXPECT_EQ(HelperCore::GetInvertedRgb(HelperCore::kLightDefaultBg), black);
+}
+
+void TestResolveEditorColorsMigrationAndFlags() {
+    const HelperCore::RgbColor legacyBlack{ 0x00, 0x00, 0x00 };
+    const HelperCore::RgbColor legacyWhite{ 0xFF, 0xFF, 0xFF };
+    const HelperCore::RgbColor customFg{ 0x11, 0x22, 0x33 };
+    const HelperCore::RgbColor customBg{ 0xFA, 0xF0, 0xE6 };
+
+    // 1. Legacy config without UseCustom: #000000/#FFFFFF migrates to theme defaults (non-custom)
+    {
+        HelperCore::EditorColorInput darkLegacy;
+        darkLegacy.isDark = true;
+        darkLegacy.hasUseCustom = false;
+        darkLegacy.hasValidFg = true;
+        darkLegacy.parsedFg = legacyBlack;
+        darkLegacy.hasValidBg = true;
+        darkLegacy.parsedBg = legacyWhite;
+
+        const auto resolved = HelperCore::ResolveEditorColors(darkLegacy);
+        EXPECT_TRUE(!resolved.useCustom);
+        EXPECT_EQ(resolved.foreground, HelperCore::kDarkDefaultFg);
+        EXPECT_EQ(resolved.background, HelperCore::kDarkDefaultBg);
+    }
+    {
+        HelperCore::EditorColorInput lightLegacy;
+        lightLegacy.isDark = false;
+        lightLegacy.hasUseCustom = false;
+        lightLegacy.hasValidFg = true;
+        lightLegacy.parsedFg = legacyBlack;
+        lightLegacy.hasValidBg = true;
+        lightLegacy.parsedBg = legacyWhite;
+
+        const auto resolved = HelperCore::ResolveEditorColors(lightLegacy);
+        EXPECT_TRUE(!resolved.useCustom);
+        EXPECT_EQ(resolved.foreground, HelperCore::kLightDefaultFg);
+        EXPECT_EQ(resolved.background, HelperCore::kLightDefaultBg);
+    }
+
+    // 2. Legacy config without UseCustom: missing both or only one legacy default stays non-custom
+    {
+        HelperCore::EditorColorInput emptyDark;
+        emptyDark.isDark = true;
+        const auto resolved = HelperCore::ResolveEditorColors(emptyDark);
+        EXPECT_TRUE(!resolved.useCustom);
+        EXPECT_EQ(resolved.foreground, HelperCore::kDarkDefaultFg);
+        EXPECT_EQ(resolved.background, HelperCore::kDarkDefaultBg);
+    }
+    {
+        HelperCore::EditorColorInput onlyLegacyFg;
+        onlyLegacyFg.isDark = true;
+        onlyLegacyFg.hasValidFg = true;
+        onlyLegacyFg.parsedFg = legacyBlack;
+        const auto resolved = HelperCore::ResolveEditorColors(onlyLegacyFg);
+        EXPECT_TRUE(!resolved.useCustom);
+        EXPECT_EQ(resolved.foreground, HelperCore::kDarkDefaultFg);
+        EXPECT_EQ(resolved.background, HelperCore::kDarkDefaultBg);
+    }
+    {
+        HelperCore::EditorColorInput onlyLegacyBg;
+        onlyLegacyBg.isDark = true;
+        onlyLegacyBg.hasValidBg = true;
+        onlyLegacyBg.parsedBg = legacyWhite;
+        const auto resolved = HelperCore::ResolveEditorColors(onlyLegacyBg);
+        EXPECT_TRUE(!resolved.useCustom);
+        EXPECT_EQ(resolved.foreground, HelperCore::kDarkDefaultFg);
+        EXPECT_EQ(resolved.background, HelperCore::kDarkDefaultBg);
+    }
+
+    // 3. Legacy config without UseCustom: non-default fg or bg preserves custom intent
+    {
+        HelperCore::EditorColorInput legacyCustomFg;
+        legacyCustomFg.isDark = true;
+        legacyCustomFg.hasUseCustom = false;
+        legacyCustomFg.hasValidFg = true;
+        legacyCustomFg.parsedFg = customFg;
+        legacyCustomFg.hasValidBg = true;
+        legacyCustomFg.parsedBg = legacyWhite;
+
+        const auto resolved = HelperCore::ResolveEditorColors(legacyCustomFg);
+        EXPECT_TRUE(resolved.useCustom);
+        EXPECT_EQ(resolved.foreground, customFg);
+        EXPECT_EQ(resolved.background, legacyWhite);
+    }
+    {
+        HelperCore::EditorColorInput legacyCustomFgMissingBg;
+        legacyCustomFgMissingBg.isDark = true;
+        legacyCustomFgMissingBg.hasUseCustom = false;
+        legacyCustomFgMissingBg.hasValidFg = true;
+        legacyCustomFgMissingBg.parsedFg = customFg;
+        legacyCustomFgMissingBg.hasValidBg = false;
+
+        const auto resolved = HelperCore::ResolveEditorColors(legacyCustomFgMissingBg);
+        EXPECT_TRUE(resolved.useCustom);
+        EXPECT_EQ(resolved.foreground, customFg);
+        EXPECT_EQ(resolved.background, HelperCore::kDarkDefaultBg);
+    }
+
+    // 4. Explicit UseCustom = false ignores custom saved colors
+    {
+        HelperCore::EditorColorInput explicitOff;
+        explicitOff.isDark = true;
+        explicitOff.hasUseCustom = true;
+        explicitOff.useCustomValue = false;
+        explicitOff.hasValidFg = true;
+        explicitOff.parsedFg = customFg;
+        explicitOff.hasValidBg = true;
+        explicitOff.parsedBg = customBg;
+
+        const auto resolved = HelperCore::ResolveEditorColors(explicitOff);
+        EXPECT_TRUE(!resolved.useCustom);
+        EXPECT_EQ(resolved.foreground, HelperCore::kDarkDefaultFg);
+        EXPECT_EQ(resolved.background, HelperCore::kDarkDefaultBg);
+    }
+
+    // 5. Explicit UseCustom = true honors #000000/#FFFFFF even in dark mode
+    {
+        HelperCore::EditorColorInput explicitOnBlackOnWhite;
+        explicitOnBlackOnWhite.isDark = true;
+        explicitOnBlackOnWhite.hasUseCustom = true;
+        explicitOnBlackOnWhite.useCustomValue = true;
+        explicitOnBlackOnWhite.hasValidFg = true;
+        explicitOnBlackOnWhite.parsedFg = legacyBlack;
+        explicitOnBlackOnWhite.hasValidBg = true;
+        explicitOnBlackOnWhite.parsedBg = legacyWhite;
+
+        const auto resolved = HelperCore::ResolveEditorColors(explicitOnBlackOnWhite);
+        EXPECT_TRUE(resolved.useCustom);
+        EXPECT_EQ(resolved.foreground, legacyBlack);
+        EXPECT_EQ(resolved.background, legacyWhite);
+    }
+
+    // 6. Explicit UseCustom = true falls back to theme defaults when fg or bg is missing/invalid
+    {
+        HelperCore::EditorColorInput missingFg;
+        missingFg.isDark = true;
+        missingFg.hasUseCustom = true;
+        missingFg.useCustomValue = true;
+        missingFg.hasValidFg = false;
+        missingFg.hasValidBg = true;
+        missingFg.parsedBg = customBg;
+
+        const auto resolved = HelperCore::ResolveEditorColors(missingFg);
+        EXPECT_TRUE(resolved.useCustom);
+        EXPECT_EQ(resolved.foreground, HelperCore::kDarkDefaultFg);
+        EXPECT_EQ(resolved.background, customBg);
+    }
+    {
+        HelperCore::EditorColorInput missingBg;
+        missingBg.isDark = false;
+        missingBg.hasUseCustom = true;
+        missingBg.useCustomValue = true;
+        missingBg.hasValidFg = true;
+        missingBg.parsedFg = customFg;
+        missingBg.hasValidBg = false;
+
+        const auto resolved = HelperCore::ResolveEditorColors(missingBg);
+        EXPECT_TRUE(resolved.useCustom);
+        EXPECT_EQ(resolved.foreground, customFg);
+        EXPECT_EQ(resolved.background, HelperCore::kLightDefaultBg);
+    }
+}
+
 } // namespace
 
 int main() {
     TestCutStringForPreviewBoundary();
     TestSanitizeFileName();
     TestPathInfoOrdering();
+    TestIsDarkRgbAndInversion();
+    TestResolveEditorColorsMigrationAndFlags();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " test assertion(s) failed.\n";

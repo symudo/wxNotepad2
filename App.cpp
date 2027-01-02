@@ -9,17 +9,14 @@
 #include "Helper.h"
 #include "Fts5CharTokenizer.h"
 #include "SVG_ICON.h"
+#include "ErrorLogCore.h"
 #include "wx/imagwebp.h"
 #include <wx/file.h>
-#include <chrono>
-#include <ctime>
-#include <iomanip>
 #include <mutex>
-#include <sstream>
 
 namespace wxNotepadLog {
     namespace {
-        constexpr wxULongLong_t kMaxErrorLogSizeBytes = 1024ULL * 1024ULL; // 1 MB 轮转上限
+        constexpr std::uintmax_t kMaxErrorLogSizeBytes = ErrorLogCore::kDefaultMaxErrorLogSizeBytes; // 1 MB 轮转上限
         std::mutex g_errorLogMutex;
         wxString g_errorLogPath;
         bool g_errorLogReady = false;
@@ -52,45 +49,15 @@ namespace wxNotepadLog {
             return;
         }
 
-        // 抑制 wxFile / wxRenameFile 内部日志弹窗，避免底层写日志失败递归触发模态框
+        // 抑制底层日志弹窗，避免写日志失败递归触发模态框
         wxLogNull noLog;
 
-        wxULongLong fileSize = wxFileName::GetSize(g_errorLogPath);
-        if (fileSize != wxInvalidSize && fileSize.GetValue() >= kMaxErrorLogSizeBytes) {
-            wxString backupPath = g_errorLogPath + L".1";
-            if (wxFileName::FileExists(backupPath)) {
-                wxRemoveFile(backupPath);
-            }
-            wxRenameFile(g_errorLogPath, backupPath, true);
-        }
-
-        auto now = std::chrono::system_clock::now();
-        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
-        std::time_t tt = std::chrono::system_clock::to_time_t(now);
-        std::tm localTm{};
-#ifdef _WIN32
-        localtime_s(&localTm, &tt);
-#else
-        localtime_r(&tt, &localTm);
-#endif
-        std::ostringstream ts;
-        ts << std::put_time(&localTm, "%Y-%m-%d %H:%M:%S")
-           << '.' << std::setfill('0') << std::setw(3) << ms.count();
-
-        wxString sanitized = message;
-        sanitized.Replace(L"\r\n", L" ");
-        sanitized.Replace(L"\n", L" ");
-        sanitized.Replace(L"\r", L" ");
-
-        wxString line = wxString::Format(L"[%s] [ERROR] %s\n", wxString::FromUTF8(ts.str().c_str()), sanitized);
-        wxScopedCharBuffer utf8 = line.ToUTF8();
-        if (utf8.data() && utf8.length() > 0) {
-            wxFile logFile;
-            if (logFile.Open(g_errorLogPath, wxFile::write_append)) {
-                logFile.Write(utf8.data(), utf8.length());
-                logFile.Close();
-            }
-        }
+        const std::filesystem::path logPath(g_errorLogPath.ToStdWstring());
+        const wxScopedCharBuffer utf8 = message.ToUTF8();
+        const std::string_view msgUtf8 = utf8.data()
+            ? std::string_view(utf8.data(), utf8.length())
+            : std::string_view{};
+        ErrorLogCore::WriteErrorEntry(logPath, msgUtf8, kMaxErrorLogSizeBytes);
     }
 }
 

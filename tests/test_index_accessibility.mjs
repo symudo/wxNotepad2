@@ -157,6 +157,53 @@ assert.match(
     "Userscript must handle e.key === 'Escape'"
 );
 
+// 4b. Assert drag-alternative .pos-btn corner buttons, role="group", and moveBallToCorner aria-pressed updates
+assert.match(
+    userscript,
+    /<div\b[^>]*\bclass="pos-row"[^>]*\brole="group"[^>]*\baria-label="[^"]+"[^>]*>/,
+    'Userscript corner position controls must use a role="group" container with aria-label'
+);
+for (const corner of ['tl', 'tr', 'bl', 'br']) {
+    const cornerBtnRe = new RegExp(
+        `<button\\b[^>]*\\btype="button"[^>]*\\bclass="pos-btn"[^>]*\\bdata-corner="${corner}"[^>]*\\baria-label="[^"]+"[^>]*>`
+    );
+    assert.match(
+        userscript,
+        cornerBtnRe,
+        `Userscript must define accessible .pos-btn button for corner "${corner}"`
+    );
+}
+const moveBallToCornerStart = /const\s+moveBallToCorner\s*=\s*\(\s*corner\s*\)\s*=>\s*\{/.exec(userscript);
+assert.ok(moveBallToCornerStart, 'Userscript must define moveBallToCorner(corner)');
+const bodyStartIdx = moveBallToCornerStart.index + moveBallToCornerStart[0].length;
+let braceDepth = 1;
+let bodyEndIdx = bodyStartIdx;
+while (bodyEndIdx < userscript.length && braceDepth > 0) {
+    const ch = userscript[bodyEndIdx];
+    if (ch === '{') braceDepth++;
+    else if (ch === '}') braceDepth--;
+    bodyEndIdx++;
+}
+assert.equal(braceDepth, 0, 'Expected balanced braces in moveBallToCorner(corner)');
+const moveBallToCornerBody = userscript.slice(bodyStartIdx, bodyEndIdx - 1);
+for (const corner of ['tl', 'tr', 'bl', 'br']) {
+    assert.match(
+        moveBallToCornerBody,
+        new RegExp(`\\b${corner}\\s*:`),
+        `moveBallToCorner() must define coordinates for corner "${corner}"`
+    );
+}
+assert.match(
+    moveBallToCornerBody,
+    /setAttribute\(\s*['"]aria-pressed['"]\s*,\s*String\(\s*btn\.dataset\.corner\s*===\s*corner\s*\)\s*\)/,
+    'moveBallToCorner() must update aria-pressed on .pos-btn buttons'
+);
+assert.match(
+    userscript,
+    /posBtns\.forEach\(\s*btn\s*=>\s*\{\s*btn\.addEventListener\(\s*['"]click['"]\s*,\s*\(\s*\)\s*=>\s*moveBallToCorner\(\s*btn\.dataset\.corner\s*\)\s*\)/,
+    '.pos-btn click handlers must invoke moveBallToCorner(btn.dataset.corner)'
+);
+
 // 5. Compute WCAG 2.2 relative luminance contrast ratios (>= 4.5:1)
 const pageStyleMatch = /<style\b[^>]*>([\s\S]*?)<\/style>/i.exec(html);
 assert.ok(pageStyleMatch, 'Expected <style> block in index.html');
