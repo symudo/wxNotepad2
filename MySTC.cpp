@@ -4,7 +4,7 @@
 #include "FileUrlValidator.h"
 #include "NoteLinkHelper.h"
 #include "QuickSwitchMatcher.h"
-#include "MainFrame.h"
+#include "mainFrame.h"
 #include "MyTreeCtrl.h"
 #include "App.h"
 #include "Helper.h"
@@ -947,7 +947,7 @@ void MySTC::UpdateMatchesIndicator() {
     _wxLogDebug(L"%s [结束] 待测函数运行。", GetCurrentTimestampWithMs());
 }
 
-void MySTC::ShowImagePreview(int x, int y, wxString& url) {
+void MySTC::ShowImagePreview(int x, int y, const wxString& url) {
     const std::wstring urlWide = url.ToStdWstring();
     if (!FileUrlValidator::IsFileUrl(urlWide)) return;
 
@@ -1925,13 +1925,13 @@ void MySTC::ChangeAllStyleFont(int pointSize, const wxString& faceName) {
     }
 }
 
-void MySTC::ChangeAllStyleForeground(wxColour& color) {
+void MySTC::ChangeAllStyleForeground(const wxColour& color) {
     for (int i : {STYLE_BOLD, STYLE_TITLE, STYLE_LEVEL1, STYLE_LEVEL2}) {
         StyleSetForeground(i, color);
     }
 }
 
-void MySTC::ChangeAllStyleBackground(wxColour& color) {
+void MySTC::ChangeAllStyleBackground(const wxColour& color) {
     for (int i : { STYLE_BOLD, STYLE_ITALICGREY, STYLE_RED, STYLE_BLUE, STYLE_TITLE, STYLE_LEVEL1, STYLE_LEVEL2}) {
         StyleSetBackground(i, color);
     }

@@ -115,7 +115,7 @@ public:
     void CloseGlobalSearch();
     void SelectFolderRoot();
     void OnHideSearch(wxCommandEvent& event);
-    void RenameCurrentItem(wxString& newName);
+    void RenameCurrentItem(const wxString& newName);
     void OnMyCardViewPanelDClick(wxCommandEvent& event);
     void OnMyCardViewPanelContextMenu(wxContextMenuEvent& event);
     void ApplyNoteTagChanges(const wxString& newTagsText, const std::vector<int>& deletedTagIds);
@@ -219,11 +219,11 @@ private:
     void UpdateStateIcon(sqlite3* db, wxTreeItemId item);
     bool AddTagForNote(wxTreeItemId item, int tagID);
     bool RemoveTagForNote(wxTreeItemId item, int tagID);
-    int AddNewTag(sqlite3* db, wxString& name);
+    int AddNewTag(sqlite3* db, const wxString& name);
     //获取笔记的标签
     wxString GetNoteTags(sqlite3* db, int pathID);
     std::vector<std::string> GetNoteTagNames(sqlite3* db, int pathID);
-    int CheckTagExits(wxString& name);
+    int CheckTagExits(const wxString& name);
 
     //获取最近笔记的路径ID,type=0为创建时间，1为修改时间,2为访问时间
     std::vector<int> GetRecentNotes(sqlite3* db, int type, int maxCount);
@@ -239,7 +239,7 @@ private:
     //获取笔记内容
     bool LoadNoteForSelection(sqlite3* db, wxTreeItemId item, NoteSelectionData& outData, std::vector<uint32_t>& styleData);
     wxString GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<uint32_t>& styleData);
-    wxString GetWebNoteUrl(sqlite3* db, wxTreeItemId& item);
+    wxString GetWebNoteUrl(sqlite3* db, const wxTreeItemId& item);
 
     void ExportNode(
         const wxString& path,
@@ -265,9 +265,9 @@ private:
     void RunGlobalSearch(const wxString& findText);
     void AppendNoteTagAndCopyMenuItems(wxMenu& menu, const wxTreeItemId& clickedItem, int itemID);
     int GetIconIndex(int stateicon, bool refreshImages = true);
-    wxTreeItemId TreeSwapSiblings(wxTreeItemId& currentItem, int direction);
+    wxTreeItemId TreeSwapSiblings(const wxTreeItemId& currentItem, int direction);
 
-    wxTreeItemId FindOrCreateWebCollectionNote(const wxTreeItemId& parentItem, wxString& targetText);
+    wxTreeItemId FindOrCreateWebCollectionNote(const wxTreeItemId& parentItem, const wxString& targetText);
     wxTreeItemId InsertTreeNodeWithSiblingOrder(
         const wxTreeItemId& clickedItem,
         const wxString& name,

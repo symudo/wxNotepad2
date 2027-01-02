@@ -216,7 +216,7 @@ protected:
             return dc.GetTextExtent(wxString::FromUTF8(sv.data(), sv.size())).GetWidth();
         };
 
-        dc.SetBackgroundMode(wxTRANSPARENT);
+        dc.SetBackgroundMode(wxBRUSHSTYLE_TRANSPARENT);
 
         // 3. 标题栏内容（图标、加粗标题、信息、日期）
         {

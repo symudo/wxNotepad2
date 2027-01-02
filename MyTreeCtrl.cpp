@@ -1030,7 +1030,7 @@ bool MyTreeCtrl::RemoveTagForNote(wxTreeItemId item, int tagID){
     return ok;
 }
 
-int MyTreeCtrl::AddNewTag(sqlite3* db, wxString& name){
+int MyTreeCtrl::AddNewTag(sqlite3* db, const wxString& name){
     const char* sql = "INSERT INTO TAGS (TAG_NAME) VALUES (?);";
     SqliteStmt stmt(db, sql);
     if (!stmt.ok()){
@@ -1115,7 +1115,7 @@ std::vector<std::string> MyTreeCtrl::GetNoteTagNames(sqlite3* db, int pathID){
     return tags;
 }
 
-int MyTreeCtrl::CheckTagExits(wxString& name){
+int MyTreeCtrl::CheckTagExits(const wxString& name){
     for (const auto& [id, tagName] : m_TagsList){
         if (tagName == name){
             return id;
@@ -2177,7 +2177,7 @@ void MyTreeCtrl::ExecuteGlobalSearch(const wxString& findText){
     }
 }
 
-void MyTreeCtrl::RenameCurrentItem(wxString& newName){
+void MyTreeCtrl::RenameCurrentItem(const wxString& newName){
     auto selectedItem = GetSelection();
     if (!selectedItem.IsOk()) return;
     int itemType = GetTreeItemType(selectedItem);
@@ -2624,7 +2624,7 @@ wxString MyTreeCtrl::GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<
     return content;
 }
 
-wxString MyTreeCtrl::GetWebNoteUrl(sqlite3* db, wxTreeItemId& item){
+wxString MyTreeCtrl::GetWebNoteUrl(sqlite3* db, const wxTreeItemId& item){
     wxString url = wxEmptyString;
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
     if (itemData == nullptr || itemData->GetNoteID() == -1){
@@ -3246,7 +3246,6 @@ void MyTreeCtrl::OnImportFolder(wxCommandEvent&){
     clickedItemData = static_cast<MyTreeItemData*>(GetItemData(clickedItem));
     if (!clickedItemData->IsFolder()){
         clickedItem = GetItemParent(clickedItem);
-        clickedItemData = static_cast<MyTreeItemData*>(GetItemData(clickedItem));
     }
     wxDirDialog dirDialog(
         this,
@@ -3986,7 +3985,7 @@ int MyTreeCtrl::GetIconIndex(int stateicon, bool refreshImages){
     return newIndex;
 }
 
-wxTreeItemId MyTreeCtrl::TreeSwapSiblings(wxTreeItemId& currentItem, int direction){
+wxTreeItemId MyTreeCtrl::TreeSwapSiblings(const wxTreeItemId& currentItem, int direction){
     wxTreeItemId targetItem;
     if (direction == -1){
         targetItem = GetPrevSibling(currentItem);
@@ -4095,7 +4094,7 @@ wxTreeItemId MyTreeCtrl::TreeSwapSiblings(wxTreeItemId& currentItem, int directi
     return newUp;
 }
 
-wxTreeItemId MyTreeCtrl::FindOrCreateWebCollectionNote(const wxTreeItemId& parentItem, wxString& targetText){
+wxTreeItemId MyTreeCtrl::FindOrCreateWebCollectionNote(const wxTreeItemId& parentItem, const wxString& targetText){
     if (!parentItem.IsOk())return wxTreeItemId();
     wxTreeItemIdValue cookie;
     wxTreeItemId child = GetFirstChild(parentItem, cookie);

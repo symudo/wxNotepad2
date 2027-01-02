@@ -1,6 +1,6 @@
 #include "pch.h"
 #include "App.h"
-#include "MainFrame.h" 
+#include "mainFrame.h"
 #include "SQLdefs.h"
 #include "NoteLinkDb.h"
 #include "SqliteGuard.h"
