@@ -652,17 +652,7 @@ inline wxString ValidateAndExtractColor(const wxString& full_color_str, const wx
 }
 
 inline bool IsValidNetToken(const wxString& token) {
-    if (token.IsEmpty() || token.length() > 128) {
-        return false;
-    }
-    for (size_t i = 0; i < token.length(); ++i) {
-        wxUniChar ch = token[i];
-        if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
-              (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) {
-            return false;
-        }
-    }
-    return true;
+    return HelperCore::IsValidNetToken(std::wstring_view(token.wc_str(), token.length()));
 }
 
 inline wxString GenerateRandomToken(size_t len = 24) {

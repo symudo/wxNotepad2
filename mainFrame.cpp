@@ -19,6 +19,7 @@
 #include "NoteLinkDb.h"
 #include "QuickSwitchMatcher.h"
 #include "ReplaceAllFastPath.h"
+#include "HttpActionContract.h"
 #include "HttpAppendGuard.h"
 #include "SqliteGuard.h"
 #include "SqliteTransactionGuard.h"
@@ -2454,62 +2455,54 @@ void MainFrame::ShowPreRendered() {
     }
     Raise();
 }
-static inline picojson::value GetNoteResponseByUrl(sqlite3* db, const wxString& url, int* outStatusCode = nullptr) {
-    picojson::object res_obj;
+static inline HttpActionContract::HttpActionResponse GetNoteResponseByUrl(sqlite3* db, const wxString& url) {
     const auto utf8Url = url.ToUTF8();
     const std::string urlStr(utf8Url.data() ? utf8Url.data() : "", utf8Url.length());
     const WebClipperNoteLookupResult lookup = QueryNoteByUrl(db, urlStr);
-    if (lookup.found) {
-        res_obj["status"] = picojson::value("ok");
-        res_obj["title"] = picojson::value(lookup.title);
-        res_obj["content"] = picojson::value(lookup.content);
-        if (outStatusCode) *outStatusCode = 200;
-    } else {
-        res_obj["status"] = picojson::value("error");
-        res_obj["content"] = picojson::value("");
-        res_obj["message"] = picojson::value(lookup.message);
-        if (outStatusCode) *outStatusCode = lookup.error ? 500 : 404;
-    }
-    return picojson::value(res_obj);
+    return HttpActionContract::FormatGetByUrlResponse(
+        lookup.found, lookup.error, lookup.title, lookup.content, lookup.message);
 }
 void MainFrame::OnHttpRequest(wxThreadEvent& event) {
     if (m_exiting || IsBeingDeleted()) return;
     NoteTask task = event.GetPayload<NoteTask>();
 
     sqlite3* db = GetMyAppInstance()->db;
+    const auto actionUtf8 = task.action.ToUTF8();
+    const std::string_view actionView(
+        actionUtf8.data() ? actionUtf8.data() : "",
+        actionUtf8.length());
+
     // 根据 action 分类处理业务逻辑
-    if (task.action == L"get_by_url") {
+    switch (HttpActionContract::ParseAction(actionView)) {
+    case HttpActionContract::HttpActionKind::GetByUrl: {
         // 从数据库读取逻辑,跳过treectrl的操作直接读取数据库
-        int statusCode = 200;
-        auto resultValue = GetNoteResponseByUrl(db, task.url, &statusCode);
-        std::string responseJson = resultValue.serialize();
+        const auto response = GetNoteResponseByUrl(db, task.url);
         if (m_server) {
-            m_server->SendResponse(task.requestId, responseJson, statusCode);
+            m_server->SendResponse(task.requestId, response.jsonBody, response.statusCode);
         }
-    } else if (task.action == L"save_by_url") {
+        break;
+    }
+    case HttpActionContract::HttpActionKind::SaveByUrl: {
         // 写入到treectrl，调用treectrl的方法
-        picojson::object res_obj;
-        int statusCode = 200;
+        HttpActionContract::SaveNoteOutcome outcome = HttpActionContract::SaveNoteOutcome::DatabaseError;
         if (!m_tree) {
-            res_obj["status"] = picojson::value("error");
-            res_obj["message"] = picojson::value("Tree control unavailable");
-            statusCode = 503;
+            outcome = HttpActionContract::SaveNoteOutcome::TreeUnavailable;
         } else if (m_tree->AddWebCollection(task.url, task.title, task.content)) {
-            res_obj["status"] = picojson::value("success");
-            statusCode = 200;
-        } else {
-            res_obj["status"] = picojson::value("error");
-            res_obj["message"] = picojson::value("Failed to save note to database");
-            statusCode = 500;
+            outcome = HttpActionContract::SaveNoteOutcome::Saved;
         }
+        const auto response = HttpActionContract::FormatSaveByUrlResponse(outcome);
         if (m_server) {
-            m_server->SendResponse(task.requestId, picojson::value(res_obj).serialize(), statusCode);
+            m_server->SendResponse(task.requestId, response.jsonBody, response.statusCode);
         }
-    } else if (task.action == L"append_to_note") {
+        break;
+    }
+    case HttpActionContract::HttpActionKind::AppendToNote: {
         const int targetNoteID = m_tree ? m_tree->SwitchToWebCollectionNote() : -1;
         if (!HttpAppendGuard::CanScheduleAppend(m_tree != nullptr, targetNoteID)) {
             if (m_server) {
-                m_server->SendResponse(task.requestId, "{\"status\":\"error\",\"message\":\"target note unavailable\"}", 503);
+                const auto response = HttpActionContract::FormatAppendToNoteResponse(
+                    HttpActionContract::AppendNoteOutcome::TargetNoteUnavailable);
+                m_server->SendResponse(task.requestId, response.jsonBody, response.statusCode);
             }
             return;
         }
@@ -2529,20 +2522,28 @@ void MainFrame::OnHttpRequest(wxThreadEvent& event) {
                     + task.title + "\n" + task.content
                 );
                 if (m_server) {
-                    m_server->SendResponse(task.requestId, "{\"status\":\"success\"}", 200);
+                    const auto response = HttpActionContract::FormatAppendToNoteResponse(
+                        HttpActionContract::AppendNoteOutcome::Appended);
+                    m_server->SendResponse(task.requestId, response.jsonBody, response.statusCode);
                 }
             } else if (m_server) {
-                const bool noteMismatch = (m_currentNoteID != targetNoteID);
-                const char* errorMsg = noteMismatch
-                    ? "{\"status\":\"error\",\"message\":\"target note mismatch\"}"
-                    : "{\"status\":\"error\",\"message\":\"editor unavailable\"}";
-                m_server->SendResponse(task.requestId, errorMsg, noteMismatch ? 409 : 503);
+                const auto outcome = (m_currentNoteID != targetNoteID)
+                    ? HttpActionContract::AppendNoteOutcome::TargetNoteMismatch
+                    : HttpActionContract::AppendNoteOutcome::EditorUnavailable;
+                const auto response = HttpActionContract::FormatAppendToNoteResponse(outcome);
+                m_server->SendResponse(task.requestId, response.jsonBody, response.statusCode);
             }
-            });
-    } else {
+        });
+        break;
+    }
+    case HttpActionContract::HttpActionKind::Unknown:
+    default: {
         if (m_server) {
-            m_server->SendResponse(task.requestId, "{\"status\":\"error\",\"message\":\"unknown action\"}", 400);
+            const auto response = HttpActionContract::FormatUnknownActionResponse();
+            m_server->SendResponse(task.requestId, response.jsonBody, response.statusCode);
         }
+        break;
+    }
     }
 }
 

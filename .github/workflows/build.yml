@@ -48,6 +48,9 @@ jobs:
       - name: Run WCAG 2.2 contrast checks
         run: node scripts/check-contrast.mjs
 
+      - name: Run index.html HTTP contract tests
+        run: node tests/test_index_http_contract.mjs
+
   build:
     runs-on: windows-latest
 
@@ -145,6 +148,10 @@ jobs:
       - name: Run WCAG 2.2 contrast checks
         shell: pwsh
         run: node scripts/check-contrast.mjs
+
+      - name: Run index.html HTTP contract tests
+        shell: pwsh
+        run: node tests/test_index_http_contract.mjs
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4

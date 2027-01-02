@@ -241,4 +241,29 @@ inline constexpr ResolvedEditorColors ResolveEditorColors(const EditorColorInput
     return result;
 }
 
+template <typename CharT>
+constexpr bool IsValidNetTokenView(std::basic_string_view<CharT> token) noexcept {
+    if (token.empty() || token.size() > 128) {
+        return false;
+    }
+    for (CharT ch : token) {
+        if (!((ch >= static_cast<CharT>('A') && ch <= static_cast<CharT>('Z')) ||
+              (ch >= static_cast<CharT>('a') && ch <= static_cast<CharT>('z')) ||
+              (ch >= static_cast<CharT>('0') && ch <= static_cast<CharT>('9')) ||
+              ch == static_cast<CharT>('_') || ch == static_cast<CharT>('-'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+constexpr bool IsValidNetToken(std::string_view token) noexcept {
+    return IsValidNetTokenView(token);
+}
+
+constexpr bool IsValidNetToken(std::wstring_view token) noexcept {
+    return IsValidNetTokenView(token);
+}
+}
+
 } // namespace HelperCore
