@@ -336,12 +336,160 @@ void TestConfigNormalization() {
     std::cout << "[PASS] TestConfigNormalization\n";
 }
 
+void TestThrottlePreCheckUsesCoveringIndexAndSkipsBlobReads() {
+    sqlite3* db = CreateTestDatabase();
+    ExecOrDie(db, SQLITE_CREATE_TABLE_NOTE_REVISIONS);
+    ExecOrDie(db, SQLITE_CREATE_CORE_INDEXES);
+
+    // 1. Verify EXPLAIN QUERY PLAN uses COVERING INDEX IDX_NOTE_REVISIONS_NOTE_TIME.
+    {
+        sqlite3_stmt* stmt = nullptr;
+        const char* explainSql =
+            "EXPLAIN QUERY PLAN "
+            "SELECT CREATE_TIME "
+            "FROM NOTE_REVISIONS "
+            "WHERE NOTE_ID = ? "
+            "ORDER BY CREATE_TIME DESC, ID DESC "
+            "LIMIT 1;";
+        assert(sqlite3_prepare_v2(db, explainSql, -1, &stmt, nullptr) == SQLITE_OK);
+        bool usesCoveringIndex = false;
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            const std::string detail = NoteRevision::ReadColumnText(stmt, 3);
+            if (detail.find("COVERING INDEX IDX_NOTE_REVISIONS_NOTE_TIME") != std::string::npos) {
+                usesCoveringIndex = true;
+            }
+        }
+        sqlite3_finalize(stmt);
+        assert(usesCoveringIndex);
+    }
+
+    const std::string contentV1(64 * 1024, 'A');
+    const std::string contentV2(64 * 1024, 'B');
+    const std::string contentV3(64 * 1024, 'C');
+    const std::string contentV4(64 * 1024, 'D');
+    const std::vector<unsigned char> styleV1(4096, 0x11);
+    const std::vector<unsigned char> styleV2(4096, 0x22);
+
+    const int noteId = InsertSampleNote(db, "ThrottleFastPathNote", contentV1, styleV1);
+    NoteRevision::RevisionConfig cfg;
+    cfg.snapshotIntervalMinutes = 5;
+
+    // Seed initial revision at 10:00:00.
+    assert(SimulateSaveNoteInTx(db, noteId, contentV2, styleV2, false, cfg, "2026-12-30 10:00:00"));
+    assert(NoteRevision::ListRevisions(db, noteId).size() == 1);
+
+    struct ReadAudit {
+        int selectStatements = 0;
+        int notesReads = 0;
+        int revisionBlobReads = 0;
+        int revisionCreateTimeReads = 0;
+    } audit;
+
+    auto authorizer = [](void* userData, int actionCode, const char* arg1, const char* arg2, const char*, const char*) -> int {
+        auto* stats = static_cast<ReadAudit*>(userData);
+        if (actionCode == SQLITE_SELECT) {
+            stats->selectStatements++;
+        } else if (actionCode == SQLITE_READ && arg1 && arg2) {
+            if (std::strcmp(arg1, "NOTES") == 0) {
+                stats->notesReads++;
+            } else if (std::strcmp(arg1, "NOTE_REVISIONS") == 0) {
+                if (std::strcmp(arg2, "CONTENT") == 0 || std::strcmp(arg2, "STYLEDATA") == 0) {
+                    stats->revisionBlobReads++;
+                } else if (std::strcmp(arg2, "CREATE_TIME") == 0) {
+                    stats->revisionCreateTimeReads++;
+                }
+            }
+        }
+        return SQLITE_OK;
+    };
+    assert(sqlite3_set_authorizer(db, authorizer, &audit) == SQLITE_OK);
+
+    // 2. Throttled save inside window must query only CREATE_TIME and skip NOTES/blob reads.
+    // Note: Newer SQLite (e.g. 3.55.0) may internally reprepare the ORDER BY ... LIMIT 1 query
+    // once the bound parameter is known, triggering SQLITE_SELECT a second time for the same query.
+    {
+        bool ok = true;
+        bool captured = NoteRevision::MaybeCaptureRevisionInTx(
+            db, noteId, contentV3, styleV1, false, cfg, "2026-12-30 10:01:00", &ok);
+        assert(ok);
+        assert(!captured);
+        assert(audit.selectStatements >= 1 && audit.selectStatements <= 2);
+        assert(audit.revisionCreateTimeReads > 0);
+        assert(audit.notesReads == 0);
+        assert(audit.revisionBlobReads == 0);
+    }
+
+    // 3. Forced capture skips pre-check: idle forced save touches NOTES only and never queries NOTE_REVISIONS.
+    audit = {};
+    {
+        bool ok = true;
+        bool captured = NoteRevision::MaybeCaptureRevisionInTx(
+            db, noteId, contentV2, styleV2, true, cfg, "2026-12-30 10:01:15", &ok);
+        assert(ok);
+        assert(!captured);
+        assert(audit.selectStatements >= 1 && audit.selectStatements <= 2);
+        assert(audit.notesReads > 0);
+        assert(audit.revisionCreateTimeReads == 0);
+        assert(audit.revisionBlobReads == 0);
+    }
+
+    // 4. Forced capture with modified content captures immediately even within throttle window.
+    audit = {};
+    {
+        bool ok = true;
+        bool captured = NoteRevision::MaybeCaptureRevisionInTx(
+            db, noteId, contentV3, styleV1, true, cfg, "2026-12-30 10:01:30", &ok);
+        assert(ok);
+        assert(captured);
+        assert(audit.notesReads > 0);
+        assert(audit.revisionBlobReads > 0);
+    }
+
+    // 5. Missing NOTES row returns false with ok == true.
+    {
+        bool ok = true;
+        bool captured = NoteRevision::MaybeCaptureRevisionInTx(
+            db, 99999, contentV3, styleV1, false, cfg, "2026-12-30 10:02:00", &ok);
+        assert(ok);
+        assert(!captured);
+    }
+
+    assert(sqlite3_set_authorizer(db, nullptr, nullptr) == SQLITE_OK);
+
+    // 6. Malformed CREATE_TIME in latest revision falls through and captures normally.
+    assert(NoteRevision::InsertRevisionRowInTx(db, noteId, contentV1, styleV1, "not-a-timestamp"));
+    {
+        bool ok = true;
+        bool captured = NoteRevision::MaybeCaptureRevisionInTx(
+            db, noteId, contentV4, styleV1, false, cfg, "2026-12-30 10:02:00", &ok);
+        assert(ok);
+        assert(captured);
+    }
+
+    sqlite3_close(db);
+
+    // 7. SQLite prepare error during pre-check sets *okOut = false and returns false.
+    sqlite3* noRevDb = CreateTestDatabase();
+    const int noRevNoteId = InsertSampleNote(noRevDb, "NoRevTableNote", "v1", {});
+    {
+        bool ok = true;
+        bool captured = NoteRevision::MaybeCaptureRevisionInTx(
+            noRevDb, noRevNoteId, "v2", {}, false, cfg, "2026-12-30 10:00:00", &ok);
+        assert(!ok);
+        assert(!captured);
+    }
+    sqlite3_close(noRevDb);
+
+    std::cout << "[PASS] TestThrottlePreCheckUsesCoveringIndexAndSkipsBlobReads\n";
+}
+
 } // namespace
 
 int main() {
     TestConfigNormalization();
     TestIdempotentMigrationOnExistingDb();
     TestThrottlingDuplicateSuppressionAndForceCapture();
+    TestThrottlePreCheckUsesCoveringIndexAndSkipsBlobReads();
     TestStylePreservationRestoreAndFtsSync();
     TestCascadeDeleteFromPaths();
     TestRetentionPruningByCountAndAge();
