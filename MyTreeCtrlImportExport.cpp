@@ -17,6 +17,7 @@
 #include <string>
 #include <unordered_set>
 #include <vector>
+#include <wx/filefn.h>
 
 void MyTreeCtrl::ExportNode(
     const wxString& currentBaseDir,
@@ -54,6 +55,11 @@ void MyTreeCtrl::ExportNode(
     // 构建完整的文件路径
     wxFileName fileName(currentBaseDir, safeName, ext);
     wxString fullFilePath = fileName.GetFullPath();
+    auto removePartialFile = [&fullFilePath](){
+        if (wxFileName::FileExists(fullFilePath) && !wxRemoveFile(fullFilePath)){
+            _wxLogError("无法清理未写完的导出文件：%s", fullFilePath);
+        }
+    };
 
     // 纯文本且不含元数据：直接写入原始 UTF-8 字节，避免额外分配与编码往返
     if (options.format == ExportFormat::PlainText && !options.includeMetadata){
@@ -75,6 +81,7 @@ void MyTreeCtrl::ExportNode(
             writeOk = false;
         }
         if (!writeOk){
+            removePartialFile();
             summary.RecordFailure(fullFilePath.ToStdWstring(), L"写入文件内容失败");
             return;
         }
@@ -147,6 +154,7 @@ void MyTreeCtrl::ExportNode(
         writeOk = false;
     }
     if (!writeOk){
+        removePartialFile();
         summary.RecordFailure(fullFilePath.ToStdWstring(), L"写入文件内容失败");
         return;
     }

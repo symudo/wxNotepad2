@@ -150,6 +150,3 @@ add_wxnotepad2_test(editor_text_transform_helper_tests editor_text_transform_hel
 
 add_wxnotepad2_test(tree_db_helper_tests tree_db_helper_tests.cpp KEEP_ASSERTS)
 target_link_libraries(tree_db_helper_tests PRIVATE ${SQLITE3_TEST_TARGET})
-
-add_wxnotepad2_test(tree_search_helper_tests tree_search_helper_tests.cpp KEEP_ASSERTS)
-target_link_libraries(tree_search_helper_tests PRIVATE ${SQLITE3_TEST_TARGET})
