@@ -121,7 +121,7 @@ public:
     void ApplyNoteTagChanges(const wxTreeItemId& targetItem, const wxString& newTagsText, const std::vector<int>& deletedTagIds);
     wxTreeItemId GetMenuActionTarget() const;
     bool IsTreeItemAlive(const wxTreeItemId& target) const;
-    wxString GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<uint32_t>& styleData);
+    wxString GetNoteContentTextOnly(sqlite3* db, wxTreeItemId item);
     inline int GetTreeItemType(wxTreeItemId item);
     void RestoreNoteContent();//通过重新发送事件来还原笔记内容
     bool SelectPrevItem();
@@ -212,6 +212,9 @@ private:
     inline bool IsTreeItemDescendant(wxTreeItemId parent, wxTreeItemId child);
     wxTreeItemId ResolveCardTargetItem(int nodeId);
     void ShowItemContextMenu(const wxTreeItemId& clickedItem, const wxPoint& popupPos, bool selectItem = true);
+    void PostTagsRootToCardViewPanel(const wxTreeItemId& currentItem);
+    void PostTagItemToCardViewPanel(const wxTreeItemId& currentItem);
+    void PostRecentToCardViewPanel(const wxTreeItemId& currentItem, int itemType);
     void RefreshCardViewForSelection(const wxTreeItemId& selection);
     //事件辅助，数据库操作
     bool SaveEditableNoteBeforeMutation(const wxTreeItemId& item, const wxString& failureStatusMessage = L"保存笔记失败，已取消操作", bool forceRevision = false);
@@ -240,6 +243,7 @@ private:
     wxString MakePath(const wxTreeItemId& item, const wxTreeItemId& root);
     //获取笔记内容
     bool LoadNoteForSelection(sqlite3* db, wxTreeItemId item, NoteSelectionData& outData, std::vector<uint32_t>& styleData);
+    wxString GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<uint32_t>& styleData);
     wxString GetWebNoteUrl(sqlite3* db, wxTreeItemId& item);
 
     void ExportNode(

@@ -1,4 +1,5 @@
 #include "CardMenuActionHelper.h"
+#include "NoteReadHelper.h"
 #include "SQLdefs.h"
 
 #include <sqlite3.h>
@@ -83,24 +84,36 @@ enum TestMenuIDs {
 };
 
 void TestEditableNoteTargetClassification() {
-    EXPECT_TRUE(CardMenuActionHelper::IsEditableNoteTarget(
-        FolderItemID, false, 42, FolderItemID, WebCollectionItemID));
-    EXPECT_TRUE(CardMenuActionHelper::IsEditableNoteTarget(
-        WebCollectionItemID, false, 99, FolderItemID, WebCollectionItemID));
+    // Locked state icon detection
+    EXPECT_FALSE(CardMenuActionHelper::IsLockedNoteStateIcon(0));
+    EXPECT_FALSE(CardMenuActionHelper::IsLockedNoteStateIcon(1));
+    EXPECT_FALSE(CardMenuActionHelper::IsLockedNoteStateIcon(0x80 | (6 << 4) | 0));
+    EXPECT_TRUE(CardMenuActionHelper::IsLockedNoteStateIcon(CardMenuActionHelper::kLockedStateIconStyle));
+    EXPECT_TRUE(CardMenuActionHelper::IsLockedNoteStateIcon(0x80 | (6 << 4) | CardMenuActionHelper::kLockedStateIconStyle));
+
+    // Note action targets (copy as file, copy link)
+    EXPECT_TRUE(CardMenuActionHelper::IsNoteActionTarget(
+        FolderItemID, false, 42, 101, FolderItemID, WebCollectionItemID));
+    EXPECT_TRUE(CardMenuActionHelper::IsNoteActionTarget(
+        WebCollectionItemID, false, 99, 202, FolderItemID, WebCollectionItemID));
 
     // Folders are not note targets
-    EXPECT_FALSE(CardMenuActionHelper::IsEditableNoteTarget(
-        FolderItemID, true, 42, FolderItemID, WebCollectionItemID));
-    EXPECT_FALSE(CardMenuActionHelper::IsEditableNoteTarget(
-        WebCollectionItemID, true, 99, FolderItemID, WebCollectionItemID));
+    EXPECT_FALSE(CardMenuActionHelper::IsNoteActionTarget(
+        FolderItemID, true, 42, 101, FolderItemID, WebCollectionItemID));
+    EXPECT_FALSE(CardMenuActionHelper::IsNoteActionTarget(
+        WebCollectionItemID, true, 99, 202, FolderItemID, WebCollectionItemID));
 
-    // Invalid pathId
-    EXPECT_FALSE(CardMenuActionHelper::IsEditableNoteTarget(
-        FolderItemID, false, 0, FolderItemID, WebCollectionItemID));
-    EXPECT_FALSE(CardMenuActionHelper::IsEditableNoteTarget(
-        FolderItemID, false, -2, FolderItemID, WebCollectionItemID));
+    // Invalid pathId or noteId
+    EXPECT_FALSE(CardMenuActionHelper::IsNoteActionTarget(
+        FolderItemID, false, 0, 101, FolderItemID, WebCollectionItemID));
+    EXPECT_FALSE(CardMenuActionHelper::IsNoteActionTarget(
+        FolderItemID, false, -2, 101, FolderItemID, WebCollectionItemID));
+    EXPECT_FALSE(CardMenuActionHelper::IsNoteActionTarget(
+        FolderItemID, false, 42, 0, FolderItemID, WebCollectionItemID));
+    EXPECT_FALSE(CardMenuActionHelper::IsNoteActionTarget(
+        FolderItemID, false, 42, -1, FolderItemID, WebCollectionItemID));
 
-    // Trash, Tag, Roots, Search, Recent are not editable note targets
+    // Trash, Tag, Roots, Search, Recent are not note action targets
     const int nonNoteTypes[] = {
         TrashItemID, TagItemID, FolderRootID, WebCollectionRootID,
         TrashRootID, TagsRootID, SearchRootID, RecentRootID,
@@ -108,12 +121,32 @@ void TestEditableNoteTargetClassification() {
         HiddenRootID, ErrorTypeID
     };
     for (int t : nonNoteTypes) {
+        EXPECT_FALSE(CardMenuActionHelper::IsNoteActionTarget(
+            t, false, 10, 101, FolderItemID, WebCollectionItemID));
         EXPECT_FALSE(CardMenuActionHelper::IsEditableNoteTarget(
-            t, false, 10, FolderItemID, WebCollectionItemID));
+            t, false, 10, 101, 0, FolderItemID, WebCollectionItemID));
     }
+
+    // Editable note targets: unlocked notes allowed, locked notes blocked
+    EXPECT_TRUE(CardMenuActionHelper::IsEditableNoteTarget(
+        FolderItemID, false, 42, 101, 0, FolderItemID, WebCollectionItemID));
+    EXPECT_TRUE(CardMenuActionHelper::IsEditableNoteTarget(
+        WebCollectionItemID, false, 99, 202, 0x80 | (3 << 4) | 2, FolderItemID, WebCollectionItemID));
+    EXPECT_FALSE(CardMenuActionHelper::IsEditableNoteTarget(
+        FolderItemID, false, 42, 101, CardMenuActionHelper::kLockedStateIconStyle, FolderItemID, WebCollectionItemID));
+    EXPECT_FALSE(CardMenuActionHelper::IsEditableNoteTarget(
+        FolderItemID, false, 42, 101, 0x80 | (6 << 4) | CardMenuActionHelper::kLockedStateIconStyle, FolderItemID, WebCollectionItemID));
+    EXPECT_FALSE(CardMenuActionHelper::IsEditableNoteTarget(
+        WebCollectionItemID, false, 99, 202, 0x80 | (6 << 4) | CardMenuActionHelper::kLockedStateIconStyle, FolderItemID, WebCollectionItemID));
 }
 
 void TestEditorMenuOffScintillaRules() {
+    const int copyOnlyIds[] = {
+        MENU_COPY_AS_TXT,
+        MENU_COPY_AS_MD,
+        MENU_COPY_WIKILINK,
+        MENU_COPY_NOTE_URI,
+    };
     const int noteScopedIds[] = {
         MENU_COPY_AS_TXT,
         MENU_COPY_AS_MD,
@@ -132,7 +165,7 @@ void TestEditorMenuOffScintillaRules() {
         MENU_SET_STYLE_LEVEL2,
     };
 
-    // Valid note card target in Card View: note-scoped actions enabled, pure editor actions disabled.
+    // Valid unlocked note card target in Card View: all 5 note-scoped actions enabled, pure editor actions disabled.
     for (int id : noteScopedIds) {
         EXPECT_TRUE(CardMenuActionHelper::ShouldEnableEditorMenuOffScintilla(
             id,
@@ -141,7 +174,8 @@ void TestEditorMenuOffScintillaRules() {
             MENU_COPY_WIKILINK,
             MENU_COPY_NOTE_URI,
             MENU_EDIT_TAGS,
-            true));
+            true,
+            false));
     }
     for (int id : pureEditorIds) {
         EXPECT_FALSE(CardMenuActionHelper::ShouldEnableEditorMenuOffScintilla(
@@ -151,6 +185,40 @@ void TestEditorMenuOffScintillaRules() {
             MENU_COPY_WIKILINK,
             MENU_COPY_NOTE_URI,
             MENU_EDIT_TAGS,
+            true,
+            false));
+    }
+
+    // Valid LOCKED note card target in Card View: copy actions enabled, MENU_EDIT_TAGS disabled, pure editor disabled.
+    for (int id : copyOnlyIds) {
+        EXPECT_TRUE(CardMenuActionHelper::ShouldEnableEditorMenuOffScintilla(
+            id,
+            MENU_COPY_AS_TXT,
+            MENU_COPY_AS_MD,
+            MENU_COPY_WIKILINK,
+            MENU_COPY_NOTE_URI,
+            MENU_EDIT_TAGS,
+            true,
+            true));
+    }
+    EXPECT_FALSE(CardMenuActionHelper::ShouldEnableEditorMenuOffScintilla(
+        MENU_EDIT_TAGS,
+        MENU_COPY_AS_TXT,
+        MENU_COPY_AS_MD,
+        MENU_COPY_WIKILINK,
+        MENU_COPY_NOTE_URI,
+        MENU_EDIT_TAGS,
+        true,
+        true));
+    for (int id : pureEditorIds) {
+        EXPECT_FALSE(CardMenuActionHelper::ShouldEnableEditorMenuOffScintilla(
+            id,
+            MENU_COPY_AS_TXT,
+            MENU_COPY_AS_MD,
+            MENU_COPY_WIKILINK,
+            MENU_COPY_NOTE_URI,
+            MENU_EDIT_TAGS,
+            true,
             true));
     }
 
@@ -163,6 +231,7 @@ void TestEditorMenuOffScintillaRules() {
             MENU_COPY_WIKILINK,
             MENU_COPY_NOTE_URI,
             MENU_EDIT_TAGS,
+            false,
             false));
     }
     for (int id : pureEditorIds) {
@@ -173,6 +242,7 @@ void TestEditorMenuOffScintillaRules() {
             MENU_COPY_WIKILINK,
             MENU_COPY_NOTE_URI,
             MENU_EDIT_TAGS,
+            false,
             false));
     }
 }
@@ -277,17 +347,30 @@ void TestHeadlessSqliteReadAndTagMutation() {
         "VALUES (11, 10, 'TargetNote', 0, 0, 0, 101, 0);"
         "INSERT INTO NOTES (ID, PATH_ID, CONTENT) VALUES (101, 11, 'Headless SQLite body');"));
 
-    // Simulate headless content query used by MyTreeCtrl::GetNoteContent
-    sqlite3_stmt* stmt = nullptr;
-    EXPECT_EQ(sqlite3_prepare_v2(db, "SELECT CONTENT, STYLEDATA FROM NOTES WHERE ID = ?;", -1, &stmt, nullptr), SQLITE_OK);
-    EXPECT_EQ(sqlite3_bind_int(stmt, 1, 101), SQLITE_OK);
-    EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
-    const unsigned char* text = sqlite3_column_text(stmt, 0);
-    EXPECT_TRUE(text != nullptr);
-    if (text) {
-        EXPECT_EQ(std::string(reinterpret_cast<const char*>(text)), std::string("Headless SQLite body"));
+    // Test headless content-only helper used by OnCopyAsFile (preserving embedded NUL bytes without touching STYLEDATA)
+    std::string contentUtf8;
+    std::string errMsg;
+    EXPECT_TRUE(NoteReadHelper::LoadNoteContentOnly(db, 101, contentUtf8, &errMsg));
+    EXPECT_EQ(contentUtf8, std::string("Headless SQLite body"));
+
+    // Insert a note containing an embedded NUL byte and verify LoadNoteContentOnly does not truncate at NUL
+    {
+        const std::string nulContent("BeforeNul\0AfterNul", 18);
+        sqlite3_stmt* insStmt = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(db, "INSERT INTO NOTES (ID, PATH_ID, CONTENT) VALUES (102, 11, ?);", -1, &insStmt, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_bind_text(insStmt, 1, nulContent.data(), static_cast<int>(nulContent.size()), SQLITE_TRANSIENT), SQLITE_OK);
+        EXPECT_EQ(sqlite3_step(insStmt), SQLITE_DONE);
+        sqlite3_finalize(insStmt);
+
+        std::string loadedNul;
+        EXPECT_TRUE(NoteReadHelper::LoadNoteContentOnly(db, 102, loadedNul, &errMsg));
+        EXPECT_EQ(loadedNul.size(), nulContent.size());
+        EXPECT_EQ(loadedNul, nulContent);
     }
-    sqlite3_finalize(stmt);
+
+    // Invalid noteId fails cleanly
+    EXPECT_FALSE(NoteReadHelper::LoadNoteContentOnly(db, -1, contentUtf8, &errMsg));
+    EXPECT_FALSE(NoteReadHelper::LoadNoteContentOnly(db, 9999, contentUtf8, &errMsg));
 
     // Simulate tag update targeting note ID 11 (not parent folder ID 10)
     EXPECT_TRUE(ExecSql(db,
@@ -354,10 +437,12 @@ void TestSourceWiringRegressions() {
     EXPECT_TRUE(onUpdateItemMenu.find("m_tree->GetMenuActionTarget()") != std::string::npos);
     EXPECT_TRUE(onUpdateItemMenu.find("m_tree->GetSelection()") == std::string::npos);
 
-    // Requirement 2 & 6: OnUpdateEditorMenu checks GetMenuActionTarget() off Scintilla for the 5 note-scoped actions
+    // Requirement 2 & 6: OnUpdateEditorMenu checks GetMenuActionTarget() and lock state off Scintilla
     const std::string onUpdateEditorMenu = ExtractFunctionBody(mainFrameSrc, "void MainFrame::OnUpdateEditorMenu(");
     EXPECT_FALSE(onUpdateEditorMenu.empty());
     EXPECT_TRUE(onUpdateEditorMenu.find("m_tree->GetMenuActionTarget()") != std::string::npos);
+    EXPECT_TRUE(onUpdateEditorMenu.find("IsNoteActionTarget(") != std::string::npos);
+    EXPECT_TRUE(onUpdateEditorMenu.find("IsLockedNoteStateIcon(") != std::string::npos);
     EXPECT_TRUE(onUpdateEditorMenu.find("ShouldEnableEditorMenuOffScintilla") != std::string::npos);
     EXPECT_TRUE(onUpdateEditorMenu.find("MENU_COPY_AS_TXT") != std::string::npos);
     EXPECT_TRUE(onUpdateEditorMenu.find("MENU_COPY_AS_MD") != std::string::npos);
@@ -365,7 +450,7 @@ void TestSourceWiringRegressions() {
     EXPECT_TRUE(onUpdateEditorMenu.find("MENU_COPY_NOTE_URI") != std::string::npos);
     EXPECT_TRUE(onUpdateEditorMenu.find("MENU_EDIT_TAGS") != std::string::npos);
 
-    // Requirement 3: OnRestoreFromTrash and OnCopyNoteLink use GetMenuActionTarget()
+    // Requirement 3: OnRestoreFromTrash and OnCopyNoteLink use GetMenuActionTarget() and guard target types
     const std::string onRestore = ExtractFunctionBody(treeCtrlSrc, "void MyTreeCtrl::OnRestoreFromTrash(");
     EXPECT_FALSE(onRestore.empty());
     EXPECT_TRUE(onRestore.find("GetMenuActionTarget()") != std::string::npos);
@@ -374,25 +459,53 @@ void TestSourceWiringRegressions() {
     EXPECT_FALSE(onCopyNoteLink.empty());
     EXPECT_TRUE(onCopyNoteLink.find("m_tree->GetMenuActionTarget()") != std::string::npos);
     EXPECT_TRUE(onCopyNoteLink.find("m_tree->GetSelection()") == std::string::npos);
+    EXPECT_TRUE(onCopyNoteLink.find("GetTreeItemType(targetItem)") != std::string::npos);
+    EXPECT_TRUE(onCopyNoteLink.find("IsNoteActionTarget(") != std::string::npos);
+    EXPECT_TRUE(onCopyNoteLink.find("GetNoteID()") != std::string::npos);
 
-    // Requirement 4: OnEditTags captures target before ShowModal, checks IsTreeItemAlive, and passes it to ApplyNoteTagChanges
+    // Requirement 4: OnEditTags captures target before ShowModal, checks IsEditableNoteTarget (including lock flag) & IsTreeItemAlive
     const std::string onEditTags = ExtractFunctionBody(mainFrameSrc, "void MainFrame::OnEditTags(");
     EXPECT_FALSE(onEditTags.empty());
     EXPECT_TRUE(onEditTags.find("m_tree->GetMenuActionTarget()") != std::string::npos);
     EXPECT_TRUE(onEditTags.find("m_tree->IsTreeItemAlive(targetItem)") != std::string::npos);
+    EXPECT_TRUE(onEditTags.find("IsEditableNoteTarget(") != std::string::npos);
+    EXPECT_TRUE(onEditTags.find("GetStateIcon()") != std::string::npos);
     EXPECT_TRUE(onEditTags.find("ApplyNoteTagChanges(targetItem,") != std::string::npos);
 
     const std::string applyTags = ExtractFunctionBody(treeCtrlSrc, "void MyTreeCtrl::ApplyNoteTagChanges(");
     EXPECT_FALSE(applyTags.empty());
     EXPECT_TRUE(applyTags.find("IsTreeItemAlive(itemId)") != std::string::npos);
-    EXPECT_TRUE(applyTags.find("GetSelection()") == std::string::npos);
+    EXPECT_TRUE(applyTags.find("IsEditableNoteTarget(") != std::string::npos);
+    EXPECT_TRUE(applyTags.find("RefreshCardViewForSelection(") != std::string::npos);
 
-    // Requirement 5: OnCopyAsFile resolves GetMenuActionTarget and falls back to GetNoteContent headlessly
+    // Requirement 5: OnCopyAsFile resolves GetMenuActionTarget, guards type/noteId, and reads content-only headlessly
     const std::string onCopyAsFile = ExtractFunctionBody(mainFrameSrc, "void MainFrame::OnCopyAsFile(");
     EXPECT_FALSE(onCopyAsFile.empty());
     EXPECT_TRUE(onCopyAsFile.find("m_tree->GetMenuActionTarget()") != std::string::npos);
-    EXPECT_TRUE(onCopyAsFile.find("m_tree->GetNoteContent(db, targetItem, styleData)") != std::string::npos);
+    EXPECT_TRUE(onCopyAsFile.find("GetTreeItemType(targetItem)") != std::string::npos);
+    EXPECT_TRUE(onCopyAsFile.find("IsNoteActionTarget(") != std::string::npos);
+    EXPECT_TRUE(onCopyAsFile.find("GetNoteID()") != std::string::npos);
+    EXPECT_TRUE(onCopyAsFile.find("m_tree->GetNoteContentTextOnly(db, targetItem)") != std::string::npos);
     EXPECT_TRUE(onCopyAsFile.find("ShouldReadNoteFromActiveEditor") != std::string::npos);
+
+    // GetNoteContent passes sqlite3_column_bytes(stmt.get(), 0) to avoid NUL truncation
+    const std::string getNoteContent = ExtractFunctionBody(treeCtrlSrc, "wxString MyTreeCtrl::GetNoteContent(");
+    EXPECT_FALSE(getNoteContent.empty());
+    EXPECT_TRUE(getNoteContent.find("sqlite3_column_bytes(stmt.get(), 0)") != std::string::npos);
+
+    // DeleteTrashedItemWithConfirm refreshes active Card View when a trashed card is deleted
+    const std::string deleteTrashed = ExtractFunctionBody(treeCtrlSrc, "void MyTreeCtrl::DeleteTrashedItemWithConfirm(");
+    EXPECT_FALSE(deleteTrashed.empty());
+    EXPECT_TRUE(deleteTrashed.find("RefreshCardViewForSelection(") != std::string::npos);
+
+    // RefreshCardViewForSelection uses dedicated helpers rather than synthesizing wxTreeEvent / calling OnSelChanged
+    const std::string refreshCardView = ExtractFunctionBody(treeCtrlSrc, "void MyTreeCtrl::RefreshCardViewForSelection(");
+    EXPECT_FALSE(refreshCardView.empty());
+    EXPECT_TRUE(refreshCardView.find("OnSelChanged") == std::string::npos);
+    EXPECT_TRUE(refreshCardView.find("wxTreeEvent") == std::string::npos);
+    EXPECT_TRUE(refreshCardView.find("PostTagsRootToCardViewPanel(") != std::string::npos);
+    EXPECT_TRUE(refreshCardView.find("PostTagItemToCardViewPanel(") != std::string::npos);
+    EXPECT_TRUE(refreshCardView.find("PostRecentToCardViewPanel(") != std::string::npos);
 
     // Guardrail: OnMyCardViewPanelContextMenu keeps selectItem=false
     const std::string onCardContextMenu = ExtractFunctionBody(treeCtrlSrc, "void MyTreeCtrl::OnMyCardViewPanelContextMenu(");

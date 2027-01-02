@@ -4,15 +4,42 @@
 
 namespace CardMenuActionHelper {
 
-inline bool IsEditableNoteTarget(
+// Matches TREE_ICON_STYLE_LOCKED in SVG_ICON.h without pulling in wxWidgets/Win32 headers.
+constexpr int kLockedStateIconStyle = 11;
+
+inline bool IsLockedNoteStateIcon(int stateIcon) {
+    return (stateIcon & 0xF) == kLockedStateIconStyle;
+}
+
+inline bool IsNoteActionTarget(
     int itemType,
     bool isFolder,
     int pathId,
+    int noteId,
     int folderItemType,
     int webCollectionItemType) {
     return !isFolder &&
            pathId > 0 &&
+           noteId > 0 &&
            (itemType == folderItemType || itemType == webCollectionItemType);
+}
+
+inline bool IsEditableNoteTarget(
+    int itemType,
+    bool isFolder,
+    int pathId,
+    int noteId,
+    int stateIcon,
+    int folderItemType,
+    int webCollectionItemType) {
+    return IsNoteActionTarget(
+               itemType,
+               isFolder,
+               pathId,
+               noteId,
+               folderItemType,
+               webCollectionItemType) &&
+           !IsLockedNoteStateIcon(stateIcon);
 }
 
 inline bool IsNoteScopedEditorMenuId(
@@ -36,17 +63,18 @@ inline bool ShouldEnableEditorMenuOffScintilla(
     int copyWikilinkId,
     int copyNoteUriId,
     int editTagsId,
-    bool targetIsEditableNote) {
-    if (!targetIsEditableNote) {
+    bool targetIsNote,
+    bool targetIsLocked = false) {
+    if (!targetIsNote) {
         return false;
     }
-    return IsNoteScopedEditorMenuId(
-        menuId,
-        copyAsTxtId,
-        copyAsMdId,
-        copyWikilinkId,
-        copyNoteUriId,
-        editTagsId);
+    if (menuId == editTagsId) {
+        return !targetIsLocked;
+    }
+    return menuId == copyAsTxtId ||
+           menuId == copyAsMdId ||
+           menuId == copyWikilinkId ||
+           menuId == copyNoteUriId;
 }
 
 inline bool ShouldEnableItemMenuAction(

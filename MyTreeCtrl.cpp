@@ -784,11 +784,15 @@ void MyTreeCtrl::ApplyNoteTagChanges(const wxTreeItemId& targetItem, const wxStr
         return;
     }
     int type = GetTreeItemType(itemId);
-    if (type != FolderItemID && type != WebCollectionItemID){
-        return;
-    }
     auto* itemData = static_cast<MyTreeItemData*>(GetItemData(itemId));
-    if (!itemData || itemData->IsFolder()){
+    if (!itemData || !CardMenuActionHelper::IsEditableNoteTarget(
+            type,
+            itemData->IsFolder(),
+            itemData->GetID(),
+            itemData->GetNoteID(),
+            itemData->GetStateIcon(),
+            FolderItemID,
+            WebCollectionItemID)){
         return;
     }
     sqlite3* db = GetMyAppInstance()->db;
@@ -870,6 +874,13 @@ void MyTreeCtrl::ApplyNoteTagChanges(const wxTreeItemId& targetItem, const wxStr
             auto order = GetChildrenCount(m_idToItem[TagsRootID], false);
             MyTreeItemData* newTagData = new MyTreeItemData(newTagID, TagsRootID, tagName, order, TreeIcon::ICON_TAG, -1, false, false, false);
             AppendItem(m_idToItem[TagsRootID], tagName, TreeIcon::ICON_TAG, -1, newTagData);
+        }
+    }
+
+    if (m_mainFrame && m_mainFrame->GetCurrentSimplebookPageID() == MainFrame::ID_CardViewPage){
+        wxTreeItemId activeSelection = GetSelection();
+        if (activeSelection.IsOk() && IsTreeItemAlive(activeSelection)){
+            RefreshCardViewForSelection(activeSelection);
         }
     }
 }
@@ -1384,8 +1395,14 @@ void MyTreeCtrl::DeleteTrashedItemWithConfirm(wxTreeItemId item){
     for (auto& [sibData, newOrder] : updatedSiblingOrders){
         sibData->SetNodeOrder(newOrder);
     }
+    wxTreeItemId activeSelection = GetSelection();
+    const bool wasCardView = m_mainFrame && m_mainFrame->GetCurrentSimplebookPageID() == MainFrame::ID_CardViewPage;
+    const bool deletedWasActiveSelection = (activeSelection == item);
     AdvanceSelectionGeneration();
     Delete(item);
+    if (wasCardView && !deletedWasActiveSelection && activeSelection.IsOk() && IsTreeItemAlive(activeSelection)){
+        RefreshCardViewForSelection(activeSelection);
+    }
 }
 
 void MyTreeCtrl::RemoveTagWithConfirm(wxTreeItemId item){
@@ -1560,59 +1577,7 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
     {
         info = MakePath(currentItem) + GetItemText(currentItem);
         m_mainFrame->SetStatusText(info, 0);
-
-        m_mainFrame->switchToCardViewPanel();
-        auto cardList = std::make_shared<std::vector<CardData>>();
-        std::unordered_map<int, wxString> tagNotesMap;
-
-        if (db){
-            const char* sql =
-                "SELECT pt.TAG_ID, p.NAME "
-                "FROM PATHS_TAGS pt "
-                "JOIN PATHS p ON pt.PATH_ID = p.ID "
-                "WHERE p.TRASHED = 0 "
-                "ORDER BY pt.TAG_ID, pt.rowid;";
-            SqliteStmt stmt(db, sql);
-            if (!stmt.ok()){
-                _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
-                return;
-            }
-            int rc = SQLITE_OK;
-            while ((rc = stmt.step()) == SQLITE_ROW){
-                int tagID = sqlite3_column_int(stmt.get(), 0);
-                const unsigned char* nameCol = sqlite3_column_text(stmt.get(), 1);
-                if (nameCol){
-                    auto& notesText = tagNotesMap[tagID];
-                    if (!notesText.IsEmpty()){
-                        notesText += "\n";
-                    }
-                    notesText += wxString::FromUTF8(reinterpret_cast<const char*>(nameCol));
-                }
-            }
-            if (rc != SQLITE_DONE){
-                _wxLogError("SQL step failed: %s", sqlite3_errmsg(db));
-                return;
-            }
-        }
-
-        wxTreeItemIdValue childcookie;
-        for (auto&& it = GetFirstChild(currentItem, childcookie); it.IsOk(); it = GetNextChild(currentItem, childcookie)){
-            auto childData = static_cast<MyTreeItemData*>(GetItemData(it));
-            if (!childData) continue;
-            wxString content;
-            auto tagIt = tagNotesMap.find(childData->GetID());
-            if (tagIt != tagNotesMap.end()){
-                content = tagIt->second;
-            }
-            CardData cardData{ 0, childData->GetName(), "", "", CutStringForPreview(content), childData->GetID(), it, -1 };
-            cardList->push_back(std::move(cardData));
-        }
-        CardViewContext context;
-        context.kind = CardViewKind::TagsRoot;
-        context.title = GetItemText(currentItem);
-        context.canCreateTag = true;
-        ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList), std::move(context));
-        wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
+        PostTagsRootToCardViewPanel(currentItem);
         break;
     }
     case TagItemID:
@@ -1620,157 +1585,17 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
         if (!itemData) return;
         info = MakePath(currentItem);
         m_mainFrame->SetStatusText(info, 0);
-
-        m_mainFrame->switchToCardViewPanel();
-        auto cardList = std::make_shared<std::vector<CardData>>();
-        auto tagItemID = itemData->GetID();
-
-        if (db && tagItemID >= 1){
-            const char* sql =
-                "SELECT pt.PATH_ID, "
-                "       substr(n.CONTENT, 1, " MAX_PREVIEW_FETCH_LEN_STR "), "
-                "       n.MODIFY_TIME, "
-                "       (SELECT GROUP_CONCAT(t.TAG_NAME, ', ') "
-                "          FROM PATHS_TAGS pt2 "
-                "          JOIN TAGS t ON pt2.TAG_ID = t.ID "
-                "         WHERE pt2.PATH_ID = p.ID) AS TAGS "
-                "FROM PATHS_TAGS pt "
-                "JOIN PATHS p ON pt.PATH_ID = p.ID "
-                "JOIN NOTES n ON n.ID = p.NOTE_ID "
-                "WHERE pt.TAG_ID = ? AND p.TRASHED = 0;";
-            SqliteStmt stmt(db, sql);
-            if (!stmt.ok()){
-                _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
-                return;
-            }
-            if (stmt.bindInt(1, tagItemID) != SQLITE_OK){
-                _wxLogError("SQL bind failed: %s", sqlite3_errmsg(db));
-                return;
-            }
-
-            int rc = SQLITE_OK;
-            while ((rc = stmt.step()) == SQLITE_ROW){
-                int id = sqlite3_column_int(stmt.get(), 0);
-                if (m_idToItem.count(id) == 0 || m_idToData.count(id) == 0) continue;
-                auto childItem = m_idToItem[id];
-                auto childData = m_idToData[id];
-
-                const unsigned char* cCol = sqlite3_column_text(stmt.get(), 1);
-                wxString noteContent = cCol ? wxString::FromUTF8(reinterpret_cast<const char*>(cCol)) : wxString();
-                wxString noteTimestamp = CovertToLocalTime(reinterpret_cast<const char*>(sqlite3_column_text(stmt.get(), 2)));
-                const unsigned char* tagsCol = sqlite3_column_text(stmt.get(), 3);
-                wxString noteTags = (tagsCol && tagsCol[0] != '\0') ? wxString::FromUTF8(reinterpret_cast<const char*>(tagsCol)) : wxString(L"无标签");
-
-                CardData cardData{ 1, childData->GetName(), L"标签：" + noteTags, L"修改时间：" + noteTimestamp, CutStringForPreview(noteContent), childData->GetID(), childItem, childData->GetNoteID() };
-                cardList->push_back(std::move(cardData));
-            }
-            if (rc != SQLITE_DONE){
-                _wxLogError("SQL step failed: %s", sqlite3_errmsg(db));
-                return;
-            }
-        }
-
-        CardViewContext context;
-        context.kind = CardViewKind::TagItem;
-        context.title = itemData->GetName();
-        ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList), std::move(context));
-        wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
+        PostTagItemToCardViewPanel(currentItem);
         break;
     }
     case RecentRootID:
-    {
-        info = MakePath(currentItem) + GetItemText(currentItem);
-        m_mainFrame->SetStatusText(info, 0);
-        m_mainFrame->switchToCardViewPanel();
-
-        auto cardList = std::make_shared<std::vector<CardData>>();
-        CardViewContext context;
-        context.kind = CardViewKind::Recent;
-        context.title = GetItemText(currentItem);
-        ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList), std::move(context));
-        wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
-        break;
-    }
     case RecentAccessedID:
     case RecentCreatedID:
     case RecentModifiedID:
     {
         info = MakePath(currentItem) + GetItemText(currentItem);
         m_mainFrame->SetStatusText(info, 0);
-        m_mainFrame->switchToCardViewPanel();
-        auto cardList = std::make_shared<std::vector<CardData>>();
-        const char* timeField = nullptr;
-        const wchar_t* timePrefix = nullptr;
-
-        if (itemType == RecentCreatedID){
-            timeField = "NOTES.CREATE_TIME";
-            timePrefix = L"创建时间：";
-        } else if (itemType == RecentModifiedID){
-            timeField = "NOTES.MODIFY_TIME";
-            timePrefix = L"修改时间：";
-        } else if (itemType == RecentAccessedID){
-            if (m_mainFrame){
-                m_mainFrame->FlushPendingAccessTime();
-            }
-            timeField = "NOTES.ACCESS_TIME";
-            timePrefix = L"访问时间：";
-        } else{
-            break;
-        }
-
-        int maxCount = m_mainFrame->m_recentMaxCount;
-        if (maxCount < 5) maxCount = 5;
-        cardList->reserve(maxCount);
-
-        if (db){
-            wxString sql = wxString::Format(
-                "SELECT r.PATH_ID, substr(n.CONTENT, 1, " MAX_PREVIEW_FETCH_LEN_STR "), r.TS "
-                "FROM ("
-                "    SELECT NOTES.ID, NOTES.PATH_ID, %s AS TS "
-                "    FROM NOTES "
-                "    JOIN PATHS ON NOTES.PATH_ID = PATHS.ID "
-                "    WHERE PATHS.TRASHED = 0 "
-                "    ORDER BY %s DESC LIMIT ?"
-                ") r "
-                "JOIN NOTES n ON n.ID = r.ID;",
-                timeField, timeField
-            );
-            SqliteStmt stmt(db, sql.mb_str(wxConvUTF8));
-            if (!stmt.ok()){
-                _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
-                return;
-            }
-            if (stmt.bindInt(1, maxCount) != SQLITE_OK){
-                _wxLogError("SQL bind failed: %s", sqlite3_errmsg(db));
-                return;
-            }
-
-            int rc = SQLITE_OK;
-            while ((rc = stmt.step()) == SQLITE_ROW){
-                int id = sqlite3_column_int(stmt.get(), 0);
-                if (m_idToItem.count(id) == 0 || m_idToData.count(id) == 0) continue;
-                auto childItem = m_idToItem[id];
-                auto childData = m_idToData[id];
-
-                wxString notePath = MakePath(childItem);
-                const unsigned char* cCol = sqlite3_column_text(stmt.get(), 1);
-                wxString noteContent = cCol ? wxString::FromUTF8(reinterpret_cast<const char*>(cCol)) : wxString();
-                wxString datetime = wxString(timePrefix) + CovertToLocalTime(reinterpret_cast<const char*>(sqlite3_column_text(stmt.get(), 2)));
-
-                CardData cardData{ 1, childData->GetName(), L"位置：" + notePath, datetime, CutStringForPreview(noteContent), childData->GetID(), childItem, childData->GetNoteID() };
-                cardList->push_back(std::move(cardData));
-            }
-            if (rc != SQLITE_DONE){
-                _wxLogError("SQL step failed: %s", sqlite3_errmsg(db));
-                return;
-            }
-        }
-
-        CardViewContext context;
-        context.kind = CardViewKind::Recent;
-        context.title = GetItemText(currentItem);
-        ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList), std::move(context));
-        wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
+        PostRecentToCardViewPanel(currentItem, itemType);
         break;
     }
     case SearchRootID:
@@ -2605,7 +2430,7 @@ wxString MyTreeCtrl::GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(item));
 
     // 检查itemData和noteID是否有效
-    if (itemData == nullptr || itemData->GetNoteID() == -1){
+    if (!db || itemData == nullptr || itemData->GetNoteID() <= 0){
         return content;
     }
 
@@ -2622,7 +2447,10 @@ wxString MyTreeCtrl::GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<
     if (stmt.step() == SQLITE_ROW){
         const unsigned char* columnText = sqlite3_column_text(stmt.get(), 0);
         if (columnText){
-            content = wxString::FromUTF8(reinterpret_cast<const char*>(columnText));
+            const int contentBytes = sqlite3_column_bytes(stmt.get(), 0);
+            if (contentBytes > 0){
+                content = wxString::FromUTF8(reinterpret_cast<const char*>(columnText), static_cast<size_t>(contentBytes));
+            }
         }
         const void* blobData = sqlite3_column_blob(stmt.get(), 1);
         int totalBytes = sqlite3_column_bytes(stmt.get(), 1);
@@ -2631,6 +2459,24 @@ wxString MyTreeCtrl::GetNoteContent(sqlite3* db, wxTreeItemId item, std::vector<
         _wxLogError("No note content found or query failed: %s", sqlite3_errmsg(db));
     }
     return content;
+}
+
+wxString MyTreeCtrl::GetNoteContentTextOnly(sqlite3* db, wxTreeItemId item){
+    if (!db || !item.IsOk() || !IsTreeItemAlive(item)){
+        return wxEmptyString;
+    }
+    auto* itemData = static_cast<MyTreeItemData*>(GetItemData(item));
+    if (itemData == nullptr || itemData->GetNoteID() <= 0){
+        return wxEmptyString;
+    }
+
+    std::string contentUtf8;
+    std::string errMsg;
+    if (!NoteReadHelper::LoadNoteContentOnly(db, itemData->GetNoteID(), contentUtf8, &errMsg)){
+        _wxLogError("No note content found or query failed: %s", errMsg.c_str());
+        return wxEmptyString;
+    }
+    return wxString::FromUTF8(contentUtf8.data(), contentUtf8.size());
 }
 
 wxString MyTreeCtrl::GetWebNoteUrl(sqlite3* db, wxTreeItemId& item){
@@ -3967,6 +3813,216 @@ void MyTreeCtrl::PostEventToCardViewPanel(const wxTreeItemId& currentItem){
     wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
 }
 
+void MyTreeCtrl::PostTagsRootToCardViewPanel(const wxTreeItemId& currentItem){
+    if (!m_mainFrame || !m_mainFrame->m_cardViewPanel || !currentItem.IsOk() || !IsTreeItemAlive(currentItem)) return;
+    sqlite3* db = GetMyAppInstance()->db;
+
+    m_mainFrame->switchToCardViewPanel();
+    auto cardList = std::make_shared<std::vector<CardData>>();
+    std::unordered_map<int, wxString> tagNotesMap;
+
+    if (db){
+        const char* sql =
+            "SELECT pt.TAG_ID, p.NAME "
+            "FROM PATHS_TAGS pt "
+            "JOIN PATHS p ON pt.PATH_ID = p.ID "
+            "WHERE p.TRASHED = 0 "
+            "ORDER BY pt.TAG_ID, pt.rowid;";
+        SqliteStmt stmt(db, sql);
+        if (!stmt.ok()){
+            _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
+            return;
+        }
+        int rc = SQLITE_OK;
+        while ((rc = stmt.step()) == SQLITE_ROW){
+            int tagID = sqlite3_column_int(stmt.get(), 0);
+            const unsigned char* nameCol = sqlite3_column_text(stmt.get(), 1);
+            if (nameCol){
+                auto& notesText = tagNotesMap[tagID];
+                if (!notesText.IsEmpty()){
+                    notesText += "\n";
+                }
+                notesText += wxString::FromUTF8(reinterpret_cast<const char*>(nameCol));
+            }
+        }
+        if (rc != SQLITE_DONE){
+            _wxLogError("SQL step failed: %s", sqlite3_errmsg(db));
+            return;
+        }
+    }
+
+    wxTreeItemIdValue childcookie;
+    for (auto&& it = GetFirstChild(currentItem, childcookie); it.IsOk(); it = GetNextChild(currentItem, childcookie)){
+        auto childData = static_cast<MyTreeItemData*>(GetItemData(it));
+        if (!childData) continue;
+        wxString content;
+        auto tagIt = tagNotesMap.find(childData->GetID());
+        if (tagIt != tagNotesMap.end()){
+            content = tagIt->second;
+        }
+        CardData cardData{ 0, childData->GetName(), "", "", CutStringForPreview(content), childData->GetID(), it, -1 };
+        cardList->push_back(std::move(cardData));
+    }
+    CardViewContext context;
+    context.kind = CardViewKind::TagsRoot;
+    context.title = GetItemText(currentItem);
+    context.canCreateTag = true;
+    const uint64_t generation = GetSelectionGeneration();
+    ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList), std::move(context));
+    wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
+}
+
+void MyTreeCtrl::PostTagItemToCardViewPanel(const wxTreeItemId& currentItem){
+    if (!m_mainFrame || !m_mainFrame->m_cardViewPanel || !currentItem.IsOk() || !IsTreeItemAlive(currentItem)) return;
+    auto* itemData = static_cast<MyTreeItemData*>(GetItemData(currentItem));
+    if (!itemData) return;
+    sqlite3* db = GetMyAppInstance()->db;
+
+    m_mainFrame->switchToCardViewPanel();
+    auto cardList = std::make_shared<std::vector<CardData>>();
+    auto tagItemID = itemData->GetID();
+
+    if (db && tagItemID >= 1){
+        const char* sql =
+            "SELECT pt.PATH_ID, "
+            "       substr(n.CONTENT, 1, " MAX_PREVIEW_FETCH_LEN_STR "), "
+            "       n.MODIFY_TIME, "
+            "       (SELECT GROUP_CONCAT(t.TAG_NAME, ', ') "
+            "          FROM PATHS_TAGS pt2 "
+            "          JOIN TAGS t ON pt2.TAG_ID = t.ID "
+            "         WHERE pt2.PATH_ID = p.ID) AS TAGS "
+            "FROM PATHS_TAGS pt "
+            "JOIN PATHS p ON pt.PATH_ID = p.ID "
+            "JOIN NOTES n ON n.ID = p.NOTE_ID "
+            "WHERE pt.TAG_ID = ? AND p.TRASHED = 0;";
+        SqliteStmt stmt(db, sql);
+        if (!stmt.ok()){
+            _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
+            return;
+        }
+        if (stmt.bindInt(1, tagItemID) != SQLITE_OK){
+            _wxLogError("SQL bind failed: %s", sqlite3_errmsg(db));
+            return;
+        }
+
+        int rc = SQLITE_OK;
+        while ((rc = stmt.step()) == SQLITE_ROW){
+            int id = sqlite3_column_int(stmt.get(), 0);
+            if (m_idToItem.count(id) == 0 || m_idToData.count(id) == 0) continue;
+            auto childItem = m_idToItem[id];
+            auto childData = m_idToData[id];
+
+            const unsigned char* cCol = sqlite3_column_text(stmt.get(), 1);
+            wxString noteContent = cCol ? wxString::FromUTF8(reinterpret_cast<const char*>(cCol)) : wxString();
+            wxString noteTimestamp = CovertToLocalTime(reinterpret_cast<const char*>(sqlite3_column_text(stmt.get(), 2)));
+            const unsigned char* tagsCol = sqlite3_column_text(stmt.get(), 3);
+            wxString noteTags = (tagsCol && tagsCol[0] != '\0') ? wxString::FromUTF8(reinterpret_cast<const char*>(tagsCol)) : wxString(L"无标签");
+
+            CardData cardData{ 1, childData->GetName(), L"标签：" + noteTags, L"修改时间：" + noteTimestamp, CutStringForPreview(noteContent), childData->GetID(), childItem, childData->GetNoteID() };
+            cardList->push_back(std::move(cardData));
+        }
+        if (rc != SQLITE_DONE){
+            _wxLogError("SQL step failed: %s", sqlite3_errmsg(db));
+            return;
+        }
+    }
+
+    CardViewContext context;
+    context.kind = CardViewKind::TagItem;
+    context.title = itemData->GetName();
+    const uint64_t generation = GetSelectionGeneration();
+    ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList), std::move(context));
+    wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
+}
+
+void MyTreeCtrl::PostRecentToCardViewPanel(const wxTreeItemId& currentItem, int itemType){
+    if (!m_mainFrame || !m_mainFrame->m_cardViewPanel || !currentItem.IsOk() || !IsTreeItemAlive(currentItem)) return;
+    sqlite3* db = GetMyAppInstance()->db;
+
+    m_mainFrame->switchToCardViewPanel();
+    auto cardList = std::make_shared<std::vector<CardData>>();
+    const uint64_t generation = GetSelectionGeneration();
+
+    if (itemType == RecentRootID){
+        CardViewContext context;
+        context.kind = CardViewKind::Recent;
+        context.title = GetItemText(currentItem);
+        ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList), std::move(context));
+        wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
+        return;
+    }
+
+    const char* timeField = nullptr;
+    const wchar_t* timePrefix = nullptr;
+    if (itemType == RecentCreatedID){
+        timeField = "NOTES.CREATE_TIME";
+        timePrefix = L"创建时间：";
+    } else if (itemType == RecentModifiedID){
+        timeField = "NOTES.MODIFY_TIME";
+        timePrefix = L"修改时间：";
+    } else if (itemType == RecentAccessedID){
+        m_mainFrame->FlushPendingAccessTime();
+        timeField = "NOTES.ACCESS_TIME";
+        timePrefix = L"访问时间：";
+    } else{
+        return;
+    }
+
+    int maxCount = m_mainFrame->m_recentMaxCount;
+    if (maxCount < 5) maxCount = 5;
+    cardList->reserve(maxCount);
+
+    if (db){
+        wxString sql = wxString::Format(
+            "SELECT r.PATH_ID, substr(n.CONTENT, 1, " MAX_PREVIEW_FETCH_LEN_STR "), r.TS "
+            "FROM ("
+            "    SELECT NOTES.ID, NOTES.PATH_ID, %s AS TS "
+            "    FROM NOTES "
+            "    JOIN PATHS ON NOTES.PATH_ID = PATHS.ID "
+            "    WHERE PATHS.TRASHED = 0 "
+            "    ORDER BY %s DESC LIMIT ?"
+            ") r "
+            "JOIN NOTES n ON n.ID = r.ID;",
+            timeField, timeField
+        );
+        SqliteStmt stmt(db, sql.mb_str(wxConvUTF8));
+        if (!stmt.ok()){
+            _wxLogError("SQL prepare failed: %s", sqlite3_errmsg(db));
+            return;
+        }
+        if (stmt.bindInt(1, maxCount) != SQLITE_OK){
+            _wxLogError("SQL bind failed: %s", sqlite3_errmsg(db));
+            return;
+        }
+
+        int rc = SQLITE_OK;
+        while ((rc = stmt.step()) == SQLITE_ROW){
+            int id = sqlite3_column_int(stmt.get(), 0);
+            if (m_idToItem.count(id) == 0 || m_idToData.count(id) == 0) continue;
+            auto childItem = m_idToItem[id];
+            auto childData = m_idToData[id];
+
+            wxString notePath = MakePath(childItem);
+            const unsigned char* cCol = sqlite3_column_text(stmt.get(), 1);
+            wxString noteContent = cCol ? wxString::FromUTF8(reinterpret_cast<const char*>(cCol)) : wxString();
+            wxString datetime = wxString(timePrefix) + CovertToLocalTime(reinterpret_cast<const char*>(sqlite3_column_text(stmt.get(), 2)));
+
+            CardData cardData{ 1, childData->GetName(), L"位置：" + notePath, datetime, CutStringForPreview(noteContent), childData->GetID(), childItem, childData->GetNoteID() };
+            cardList->push_back(std::move(cardData));
+        }
+        if (rc != SQLITE_DONE){
+            _wxLogError("SQL step failed: %s", sqlite3_errmsg(db));
+            return;
+        }
+    }
+
+    CardViewContext context;
+    context.kind = CardViewKind::Recent;
+    context.title = GetItemText(currentItem);
+    ShowFolderContentEvent evt(EVT_SHOW_FOLDER_CONTENT, GetId(), generation, std::move(cardList), std::move(context));
+    wxPostEvent(m_mainFrame->m_cardViewPanel, evt);
+}
+
 void MyTreeCtrl::RefreshCardViewForSelection(const wxTreeItemId& selection){
     if (!selection.IsOk() || !IsTreeItemAlive(selection)) return;
     int itemType = GetTreeItemType(selection);
@@ -3988,17 +4044,17 @@ void MyTreeCtrl::RefreshCardViewForSelection(const wxTreeItemId& selection){
         break;
     }
     case TagsRootID:
+        PostTagsRootToCardViewPanel(selection);
+        break;
     case TagItemID:
+        PostTagItemToCardViewPanel(selection);
+        break;
     case RecentRootID:
     case RecentAccessedID:
     case RecentCreatedID:
     case RecentModifiedID:
-    {
-        wxTreeEvent refreshEvt(wxEVT_TREE_SEL_CHANGED, this, selection);
-        refreshEvt.SetOldItem(m_prev);
-        OnSelChanged(refreshEvt);
+        PostRecentToCardViewPanel(selection, itemType);
         break;
-    }
     default:
         break;
     }
