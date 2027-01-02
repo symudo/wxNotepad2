@@ -134,3 +134,5 @@ add_wxnotepad2_test(http_append_guard_tests test_http_append_guard.cpp KEEP_ASSE
 add_wxnotepad2_test(http_server_contract_tests http_server_contract_tests.cpp KEEP_ASSERTS)
 target_link_libraries(http_server_contract_tests PRIVATE ${SQLITE3_TEST_TARGET})
 target_compile_definitions(http_server_contract_tests PRIVATE WXNOTEPAD2_TESTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_wxnotepad2_test(operation_feedback_tests operation_feedback_tests.cpp KEEP_ASSERTS)

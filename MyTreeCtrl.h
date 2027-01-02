@@ -11,6 +11,7 @@
 #include <vector>
 #include "wx/fdrepdlg.h"
 #include "ExportSerializer.h"
+#include "OperationFeedback.h"
 
 struct sqlite3;
 struct CardData;
@@ -246,16 +247,22 @@ private:
         const wxTreeItemId& item,
         const ExportOptions& options,
         NoteExportSession& session,
-        std::unordered_set<std::wstring>& usedNames);
-    void RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, const ExportOptions& options);
+        std::unordered_set<std::wstring>& usedNames,
+        OperationFeedback::ExportSummary& summary);
+    OperationFeedback::ExportSummary RecursiveExportNode(const wxString& currentBaseDir, const wxTreeItemId& item, const ExportOptions& options);
     void RecursiveExportNode(
         const wxString& currentBaseDir,
         const wxTreeItemId& item,
         const ExportOptions& options,
         NoteExportSession& session,
-        std::unordered_set<std::wstring>& usedNames);
-    bool ImportSingleNote(const wxTreeItemId& root, const wxString& filepath, std::vector<int>* createdIds = nullptr);
-    void RecursiveImportFolder(const wxTreeItemId& parentTreeItem, const wxString& currentFolderPath);
+        std::unordered_set<std::wstring>& usedNames,
+        OperationFeedback::ExportSummary& summary);
+    bool ImportSingleNote(
+        const wxTreeItemId& root,
+        const wxString& filepath,
+        std::vector<int>* createdIds = nullptr,
+        wxString* outErrorReason = nullptr);
+    OperationFeedback::ImportSummary RecursiveImportFolder(const wxTreeItemId& parentTreeItem, const wxString& currentFolderPath);
     //递归复制节点，并处理data，不涉及数据库
     wxTreeItemId CopyItemRecursivelyAndMoveData(const wxTreeItemId& itemToCopy, const wxTreeItemId& targetParent, std::unordered_map<int, wxTreeItemId>& mapToUpdate);
     //需要更新来源与目标处的order

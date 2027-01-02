@@ -3,6 +3,7 @@
 #include "MySTC.h"
 #include "FileUrlValidator.h"
 #include "NoteLinkHelper.h"
+#include "OperationFeedback.h"
 #include "QuickSwitchMatcher.h"
 #include "MainFrame.h"
 #include "MyTreeCtrl.h"
@@ -2288,7 +2289,15 @@ void MySTC::OnStcIndicatorReleased(wxStyledTextEvent& event) {
                 _wxLogMessage("打开本地文件: %s", finalPath);
                 wxLaunchDefaultApplication(finalPath);
             } else {
+                const auto reason = candidates.empty()
+                    ? OperationFeedback::LinkFeedbackReason::FileBlocked
+                    : OperationFeedback::LinkFeedbackReason::FileMissing;
                 _wxLogMessage("已阻止或未找到本地文件链接: %s", url);
+                if (m_mainFrame) {
+                    m_mainFrame->SetStatusText(
+                        wxString(OperationFeedback::FormatLinkFeedbackMessage(reason, urlWide)),
+                        0);
+                }
             }
             return;
         }
@@ -2298,6 +2307,12 @@ void MySTC::OnStcIndicatorReleased(wxStyledTextEvent& event) {
             wxLaunchDefaultBrowser(url);
         } else {
             _wxLogMessage("已阻止不安全的链接协议: %s", url);
+            if (m_mainFrame) {
+                m_mainFrame->SetStatusText(
+                    wxString(OperationFeedback::FormatLinkFeedbackMessage(
+                        OperationFeedback::LinkFeedbackReason::UnsafeScheme, urlWide)),
+                    0);
+            }
         }
         return;
     }
