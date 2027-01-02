@@ -461,8 +461,10 @@ void TestSourceRegressionGuards() {
     const std::filesystem::path root(WXNOTEPAD2_SOURCE_DIR);
     const std::string treeSrc = ReadWholeFile(root / "MyTreeCtrl.cpp");
     const std::string frameSrc = ReadWholeFile(root / "mainFrame.cpp");
+    const std::string persistenceSrc = ReadWholeFile(root / "MainFramePersistence.cpp");
     EXPECT_TRUE(!treeSrc.empty());
     EXPECT_TRUE(!frameSrc.empty());
+    EXPECT_TRUE(!persistenceSrc.empty());
 
     // Extract MyTreeCtrl::OnSelChanged body up to TagsRootID case.
     auto selPos = treeSrc.find("void MyTreeCtrl::OnSelChanged(");
@@ -492,11 +494,11 @@ void TestSourceRegressionGuards() {
     }
 
     // Extract MainFrame::OnShowNoteContent body and verify it schedules debounce instead of sync TouchNoteAccessTime.
-    auto showPos = frameSrc.find("void MainFrame::OnShowNoteContent(");
-    auto nextFnPos = frameSrc.find("void MainFrame::OnNoteHistory(", showPos);
+    auto showPos = persistenceSrc.find("void MainFrame::OnShowNoteContent(");
+    auto nextFnPos = persistenceSrc.find("void MainFrame::OnNoteHistory(", showPos);
     EXPECT_TRUE(showPos != std::string::npos && nextFnPos != std::string::npos);
     if (showPos != std::string::npos && nextFnPos != std::string::npos) {
-        std::string showBody = frameSrc.substr(showPos, nextFnPos - showPos);
+        std::string showBody = persistenceSrc.substr(showPos, nextFnPos - showPos);
         EXPECT_TRUE(showBody.find("ScheduleTouchNoteAccessTime(") != std::string::npos);
         EXPECT_TRUE(showBody.find("\n        TouchNoteAccessTime(") == std::string::npos);
     }
@@ -520,17 +522,17 @@ void TestSourceRegressionGuards() {
         std::string iconizeLine = frameSrc.substr(iconizePos, 250);
         EXPECT_TRUE(iconizeLine.find("FlushPendingAccessTime()") != std::string::npos);
     }
-    auto savePos = frameSrc.find("bool MainFrame::SaveNoteContent(");
-    auto schedPos = frameSrc.find("void MainFrame::ScheduleAutoSave(", savePos);
+    auto savePos = persistenceSrc.find("bool MainFrame::SaveNoteContent(");
+    auto schedPos = persistenceSrc.find("void MainFrame::ScheduleAutoSave(", savePos);
     EXPECT_TRUE(savePos != std::string::npos && schedPos != std::string::npos);
     if (savePos != std::string::npos && schedPos != std::string::npos) {
-        std::string saveBody = frameSrc.substr(savePos, schedPos - savePos);
+        std::string saveBody = persistenceSrc.substr(savePos, schedPos - savePos);
         EXPECT_TRUE(saveBody.find("CancelPendingAccessTime(noteID)") != std::string::npos);
     }
-    auto cancelPos = frameSrc.find("void MainFrame::CancelPendingAccessTime(");
+    auto cancelPos = persistenceSrc.find("void MainFrame::CancelPendingAccessTime(");
     EXPECT_TRUE(cancelPos != std::string::npos);
     if (cancelPos != std::string::npos) {
-        std::string cancelBody = frameSrc.substr(cancelPos, 200);
+        std::string cancelBody = persistenceSrc.substr(cancelPos, 200);
         EXPECT_TRUE(cancelBody.find("m_accessTimeDebouncer.ClearIfMatches(noteID)") != std::string::npos);
     }
 

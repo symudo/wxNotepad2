@@ -423,7 +423,9 @@ std::string ExtractFunctionBody(const std::string& source, const std::string& si
 void TestSourceWiringRegressions() {
 #ifdef WXNOTEPAD2_SOURCE_DIR
     const std::filesystem::path root(WXNOTEPAD2_SOURCE_DIR);
-    const std::string mainFrameSrc = ReadFileText(root / "mainFrame.cpp");
+    const std::string mainFrameSrc =
+        ReadFileText(root / "mainFrame.cpp") + "\n" +
+        ReadFileText(root / "MainFramePersistence.cpp");
     const std::string treeCtrlSrc = ReadFileText(root / "MyTreeCtrl.cpp");
     const std::string treeCtrlHdr = ReadFileText(root / "MyTreeCtrl.h");
 

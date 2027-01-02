@@ -324,18 +324,6 @@ private:
     void OnHttpRequest(wxThreadEvent& event);
     void OnRepairEncoding(wxCommandEvent& event);
 };
+#endif
 
-class FontStylePanel : public wxPopupTransientWindow {
-public:
-    FontStylePanel(MainFrame* parent, wxSize size);
-    void ApplyTheme(bool isDark, bool updateBitmaps = true);
-private:
-    wxBitmapBundle BuildStyleBundle(int index, bool isDark) const;
-    wxSize iconSize;
-    wxSize m_svgSize;
-    MainFrame* m_parent;
-    wxPanel* m_mainPanel = nullptr;
-    wxBitmapButton* m_buttons[11] = { nullptr };
-};
-#endif 
 
