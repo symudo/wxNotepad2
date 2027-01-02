@@ -102,7 +102,7 @@ void FontStylePanel::ApplyTheme(bool isDark, bool updateBitmaps) {
 }
 
 FontStylePanel::FontStylePanel(MainFrame* parent, wxSize size)
-    : wxPopupTransientWindow((wxWindow*)parent), m_parent(parent), iconSize(size) {
+    : wxPopupTransientWindow((wxWindow*)parent), iconSize(size), m_parent(parent) {
     bool isDark = GetMyAppInstance()->GetDarkMode();
     m_mainPanel = new wxPanel(this);
     wxGridSizer* sizer = new wxGridSizer(3, 4, 2, 2);

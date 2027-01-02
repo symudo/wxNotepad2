@@ -4,7 +4,7 @@
 #include "mainFrame.h"
 #include "Tray.h"
 
-MyTrayIcon::MyTrayIcon(MainFrame* frame): m_frame(frame), wxTaskBarIcon(){
+MyTrayIcon::MyTrayIcon(MainFrame* frame): wxTaskBarIcon(), m_frame(frame){
     int smW = ::GetSystemMetrics(SM_CXSMICON);
     int smH = ::GetSystemMetrics(SM_CYSMICON);
     if (smW <= 0) smW = 16;

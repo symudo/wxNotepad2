@@ -34,7 +34,7 @@ void MySTC::InitHotLinks() {
     }
 }
 
-void MySTC::ShowImagePreview(int x, int y, wxString& url) {
+void MySTC::ShowImagePreview(int x, int y, const wxString& url) {
     const std::wstring urlWide = url.ToStdWstring();
     if (!FileUrlValidator::IsFileUrl(urlWide)) return;
 

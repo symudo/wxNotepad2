@@ -16,7 +16,6 @@
 #include <uxtheme.h>
 
 MySTC::MySTC(wxWindow* parent, MainFrame* mainFrame, wxWindowID id) : wxStyledTextCtrl(parent, id), m_mainFrame(mainFrame) {
-    wxConfigBase* config = wxConfigBase::Get();
     SetCodePage(wxSTC_CP_UTF8);
     SetTechnology(wxSTC_TECHNOLOGY_DIRECTWRITE);
     StyleClearAll();
@@ -177,7 +176,7 @@ void MySTC::InitStyles() {
     StyleSetBold(STYLE_LEVEL2, true);
 }
 
-void MySTC::OnUpdatingTimer(wxTimerEvent& event) {
+void MySTC::OnUpdatingTimer(wxTimerEvent&) {
     m_updatingIndicators = true;
     m_updatingCustomFolding = true;
     UpdateRegionIndicators();
@@ -260,13 +259,13 @@ void MySTC::ChangeAllStyleFont(int pointSize, const wxString& faceName) {
     }
 }
 
-void MySTC::ChangeAllStyleForeground(wxColour& color) {
+void MySTC::ChangeAllStyleForeground(const wxColour& color) {
     for (int i : {STYLE_BOLD, STYLE_TITLE, STYLE_LEVEL1, STYLE_LEVEL2}) {
         StyleSetForeground(i, color);
     }
 }
 
-void MySTC::ChangeAllStyleBackground(wxColour& color) {
+void MySTC::ChangeAllStyleBackground(const wxColour& color) {
     for (int i : { STYLE_BOLD, STYLE_ITALICGREY, STYLE_RED, STYLE_BLUE, STYLE_TITLE, STYLE_LEVEL1, STYLE_LEVEL2}) {
         StyleSetBackground(i, color);
     }
@@ -555,7 +554,7 @@ void MySTC::OnStcModified(wxStyledTextEvent& event) {
     event.Skip();
 }
 
-void MySTC::OnStcPainted(wxStyledTextEvent& event) {
+void MySTC::OnStcPainted(wxStyledTextEvent&) {
     if (m_updatingIndicators) {
         UpdateRegionIndicators();
     }
@@ -574,7 +573,7 @@ void MySTC::OnStcZoom(wxStyledTextEvent& event) {
     event.Skip();
 }
 
-void MySTC::OnContextMenu(wxCommandEvent& event) {
+void MySTC::OnContextMenu(wxCommandEvent&) {
     wxMenu Menu;
 
     wxMenu* lineMenu = new wxMenu();

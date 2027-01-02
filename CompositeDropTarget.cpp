@@ -11,7 +11,7 @@ CompositeDropTarget::CompositeDropTarget(MySTC* stc) : wxDropTarget(), m_stc(stc
     SetDataObject(data);
 }
 
-bool CompositeDropTarget::OnDrop(wxCoord x, wxCoord y) {
+bool CompositeDropTarget::OnDrop(wxCoord, wxCoord) {
     if (m_stc && m_stc->GetReadOnly()) {
         return false;
     }
@@ -21,7 +21,7 @@ bool CompositeDropTarget::OnDrop(wxCoord x, wxCoord y) {
     return false;
 }
 
-wxDragResult CompositeDropTarget::OnData(wxCoord x, wxCoord y, wxDragResult defResult) {
+wxDragResult CompositeDropTarget::OnData(wxCoord x, wxCoord y, wxDragResult) {
     if (!GetData()) return wxDragNone;
 
     wxDataObjectComposite* dataobjComp = static_cast<wxDataObjectComposite*>(GetDataObject());
@@ -100,7 +100,7 @@ wxDragResult CompositeDropTarget::OnData(wxCoord x, wxCoord y, wxDragResult defR
         }
         m_stc->InsertText(position, textToInsert);
         std::string text_utf8{ textToInsert.ToUTF8() };
-        m_stc->GotoPos(position + text_utf8.length());
+        m_stc->GotoPos(position + static_cast<int>(text_utf8.length()));
 
         return wxDragCopy;
     }

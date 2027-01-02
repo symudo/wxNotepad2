@@ -197,7 +197,7 @@ void MainFrame::ApplyTheme(bool isDark, bool isStartup) {
     }
 }
 
-void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
+void MainFrame::OnGlobalSettings(wxCommandEvent&) {
     SettingDialog settingsDialog(this);
     UnregisterGlobalHotKey();
     int modalRes = settingsDialog.ShowModal();
@@ -264,7 +264,7 @@ void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
 
         if (settingsDialog.originData.dm_stcFont != settingsDialog.changedData.dm_stcFont) {
             m_scintilla->ChangeEditorFont(settingsDialog.changedData.dm_stcFont);
-        };
+        }
 
         m_scintilla->SetPreviewPicLength(settingsDialog.changedData.dm_ImagePreviewMaxSize);
 
@@ -293,7 +293,7 @@ void MainFrame::OnGlobalSettings(wxCommandEvent& event) {
     RegisterGlobalHotkey();
 }
 
-void MainFrame::OnCheckUpdate(wxCommandEvent& event) {
+void MainFrame::OnCheckUpdate(wxCommandEvent&) {
     if (m_updateRequest.IsOk() && m_updateRequest.GetState() == wxWebRequest::State_Active) {
         return;
     }

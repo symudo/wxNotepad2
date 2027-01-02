@@ -1,18 +1,18 @@
 #include "pch.h"
 #include "App.h"
-#include "MainFrame.h" 
+#include "mainFrame.h"
 #include "SQLdefs.h"
 #include "NoteLinkDb.h"
 #include "SqliteGuard.h"
 #include "SqliteTransactionGuard.h"
-#include "wx/cmdline.h"
+#include <wx/cmdline.h>
 #include "AppConfigHelper.h"
 #include "Win32ThemeHelper.h"
 #include "WxStringHelper.h"
 #include "Fts5CharTokenizer.h"
 #include "SVG_ICON.h"
 #include "ErrorLogCore.h"
-#include "wx/imagwebp.h"
+#include <wx/imagwebp.h>
 #include <wx/file.h>
 #include <mutex>
 

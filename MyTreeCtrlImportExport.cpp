@@ -347,7 +347,7 @@ bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& file
         return false;
     }
 
-    int order = GetChildrenCount(root, false);
+    int order = static_cast<int>(GetChildrenCount(root, false));
     int parentID = rootData->GetID();
     wxFileName file{ filepath };
     auto name = file.GetName();
@@ -394,7 +394,7 @@ bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& file
         return false;
     }
 
-    auto noteData = new MyTreeItemData(newItemID, parentID, name, order, TreeIcon::ICON_NOTE, noteID, false, false, false);
+    auto noteData = new MyTreeItemData(static_cast<int>(newItemID), parentID, name, order, TreeIcon::ICON_NOTE, static_cast<int>(noteID), false, false, false);
     auto noteItem = AppendItem(root, name, TreeIcon::ICON_NOTE, -1, noteData);
     if (!noteItem.IsOk()){
         _wxLogError(L"无法创建树节点。");
@@ -402,8 +402,8 @@ bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& file
         delete noteData;
         return false;
     }
-    m_idToItem[newItemID] = noteItem;
-    m_idToData[newItemID] = noteData;
+    m_idToItem[static_cast<int>(newItemID)] = noteItem;
+    m_idToData[static_cast<int>(newItemID)] = noteData;
     if (createdIds){
         createdIds->push_back(static_cast<int>(newItemID));
     }
@@ -470,7 +470,7 @@ OperationFeedback::ImportSummary MyTreeCtrl::RecursiveImportFolder(const wxTreeI
                 auto parentID = folderIndex[parentIndex];
                 auto parentItem = m_idToItem[parentID];
                 if (currentPath.isDir){
-                    auto order = GetChildrenCount(parentItem, false);
+                    int order = static_cast<int>(GetChildrenCount(parentItem, false));
                     auto name = currentPath.name;
 
                     auto newItemID = AppendNewRecordToPaths(db, name, parentID, TreeIcon::ICON_DEFAULT_FOLDER, order, TreeIcon::ICON_DEFAULT_FOLDER, -1);
@@ -480,7 +480,7 @@ OperationFeedback::ImportSummary MyTreeCtrl::RecursiveImportFolder(const wxTreeI
                         summary.RecordRollback(currentPath.fullpath.ToStdWstring(), L"无法在数据库中创建新文件夹");
                         break;
                     }
-                    auto folderData = new MyTreeItemData(newItemID, parentID, name, order, TreeIcon::ICON_DEFAULT_FOLDER, -1, true, false, false);
+                    auto folderData = new MyTreeItemData(static_cast<int>(newItemID), parentID, name, order, TreeIcon::ICON_DEFAULT_FOLDER, -1, true, false, false);
                     auto folderItem = AppendItem(parentItem, name, TreeIcon::ICON_DEFAULT_FOLDER, -1, folderData);
                     if (!folderItem.IsOk()){
                         _wxLogError(L"无法创建树节点。");
@@ -490,10 +490,10 @@ OperationFeedback::ImportSummary MyTreeCtrl::RecursiveImportFolder(const wxTreeI
                         break;
                     }
 
-                    m_idToItem[newItemID] = folderItem;
-                    m_idToData[newItemID] = folderData;
+                    m_idToItem[static_cast<int>(newItemID)] = folderItem;
+                    m_idToData[static_cast<int>(newItemID)] = folderData;
                     createdIds.push_back(static_cast<int>(newItemID));
-                    folderIndex[currentPath.depth] = newItemID;
+                    folderIndex[currentPath.depth] = static_cast<int>(newItemID);
                     summary.RecordCreatedFolder();
                 } else{
                     wxString pathAfterCorrection = currentPath.fullpath;
@@ -553,7 +553,7 @@ OperationFeedback::ImportSummary MyTreeCtrl::RecursiveImportFolder(const wxTreeI
     return summary;
 }
 
-void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
+void MyTreeCtrl::OnImportNote(wxCommandEvent&){
     auto clickedItem = GetMenuActionTarget();
     if (!clickedItem.IsOk()) return;
     int itemType = GetTreeItemType(clickedItem);
@@ -681,7 +681,7 @@ void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
     }
 }
 
-void MyTreeCtrl::OnExportItem(wxCommandEvent& event){
+void MyTreeCtrl::OnExportItem(wxCommandEvent&){
     auto item = GetMenuActionTarget();
     if (!item.IsOk()) return;
     auto type = GetTreeItemType(item);
@@ -740,7 +740,7 @@ void MyTreeCtrl::OnExportItem(wxCommandEvent& event){
     }
 }
 
-void MyTreeCtrl::OnImportFolder(wxCommandEvent& event){
+void MyTreeCtrl::OnImportFolder(wxCommandEvent&){
     auto clickedItem = GetMenuActionTarget();
     int itemType = GetTreeItemType(clickedItem);
     MyTreeItemData* clickedItemData = nullptr;
@@ -750,7 +750,6 @@ void MyTreeCtrl::OnImportFolder(wxCommandEvent& event){
     clickedItemData = static_cast<MyTreeItemData*>(GetItemData(clickedItem));
     if (!clickedItemData->IsFolder()){
         clickedItem = GetItemParent(clickedItem);
-        clickedItemData = static_cast<MyTreeItemData*>(GetItemData(clickedItem));
     }
     wxDirDialog dirDialog(
         this,

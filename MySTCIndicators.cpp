@@ -105,7 +105,7 @@ void MySTC::UpdateUrlIndicators() {
     int search_start = 0;
     OnigRegion* region = onig_region_new();
 
-    while (search_start < text_utf8.length()) {
+    while (search_start < static_cast<int>(text_utf8.length())) {
         int r = onig_search(s_urlRegex, search_target, search_target_end,
             search_target + search_start, search_target_end,
             region, ONIG_OPTION_NONE);
@@ -391,11 +391,9 @@ void MySTC::UpdateMatchesIndicator() {
     if (selectedText.IsEmpty() || selectedText.Find('\n') != wxNOT_FOUND || selectedText.Find('\r') != wxNOT_FOUND || selectedText.Find(' ') != wxNOT_FOUND) return;
     wxScopedCharBuffer utf8Buffer = selectedText.ToUTF8();
     const char* searchBytes = utf8Buffer.data();
-    int searchLen = utf8Buffer.length(); // 以字节计的长度
 
     int searchFlags = wxSTC_FIND_MATCHCASE | wxSTC_FIND_WHOLEWORD; //匹配大小写
     SetSearchFlags(searchFlags);
-    int matchEnd = -1;
 
     TextToFind ttf = { 0 };
     ttf.chrg.cpMax = endPos; // 终点保持不变
@@ -405,7 +403,7 @@ void MySTC::UpdateMatchesIndicator() {
         ttf.chrg.cpMin = startPos;
 
         // SCI_FINDTEXT(wParam=flags, lParam=TextToFind* 结构体指针)
-        int foundPos = SendMsg(SCI_FINDTEXT, searchFlags, (LPARAM)&ttf);
+        int foundPos = static_cast<int>(SendMsg(SCI_FINDTEXT, searchFlags, (LPARAM)&ttf));
 
         if (foundPos == -1) {
             break;
@@ -421,7 +419,7 @@ void MySTC::UpdateMatchesIndicator() {
         startPos = matchEnd;
 
         if (matchStart == matchEnd) {
-            startPos = SendMsg(SCI_POSITIONAFTER, matchEnd);
+            startPos = static_cast<int>(SendMsg(SCI_POSITIONAFTER, matchEnd));
         }
 
         if (startPos >= endPos) {
@@ -453,9 +451,6 @@ void MySTC::UpdateRegionIndicators() {
 
 void MySTC::OnStcDwellStart(wxStyledTextEvent& event) {
     int pos = event.GetPosition();
-
-    wxMouseState mouseState = wxGetMouseState();
-    wxPoint clientPt(event.GetX(), event.GetY());
 
     if (pos == -1) {
         if (m_imagePreview && m_imagePreview->IsShown()) {

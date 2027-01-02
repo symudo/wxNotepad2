@@ -115,7 +115,7 @@ wxTreeItemId MyTreeCtrl::CopyItemRecursivelyAndMoveData(const wxTreeItemId& item
     return newItem;
 }
 
-wxTreeItemId MyTreeCtrl::TreeSwapSiblings(wxTreeItemId& currentItem, int direction){
+wxTreeItemId MyTreeCtrl::TreeSwapSiblings(const wxTreeItemId& currentItem, int direction){
     wxTreeItemId targetItem;
     if (direction == -1){
         targetItem = GetPrevSibling(currentItem);

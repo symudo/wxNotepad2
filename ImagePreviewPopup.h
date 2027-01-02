@@ -23,7 +23,7 @@ private:
         int inFlight = 0;
     };
     std::shared_ptr<AliveGuard> m_aliveGuard = std::make_shared<AliveGuard>();
-    void OnTimer(wxTimerEvent& event) { CleanCache(); };
+    void OnTimer(wxTimerEvent&) { CleanCache(); }
     void OnImageLoaded(wxThreadEvent& event);
 
     wxStaticBitmap* m_bitmap;

@@ -237,10 +237,10 @@ void MySTC::OnStcCharAdded(wxStyledTextEvent& event) {
         int prevLineStartPos = PositionFromLine(prevLine);
         int prevLineEndPos = GetLineEndPosition(prevLine);
         int posBefore = prevLineEndPos;
-        char chBefore = GetCharAt(posBefore);
+        char chBefore = static_cast<char>(GetCharAt(posBefore));
         for (; IsBlankChar(chBefore) && (posBefore > prevLineStartPos);) {
             posBefore = PositionBefore(posBefore);
-            chBefore = GetCharAt(posBefore);
+            chBefore = static_cast<char>(GetCharAt(posBefore));
         }
         if (chBefore == '=') {
             wxCharBuffer line_utf8 = GetLineRaw(prevLine);

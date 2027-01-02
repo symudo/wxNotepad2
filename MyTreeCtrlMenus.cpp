@@ -238,7 +238,7 @@ void MyTreeCtrl::OnEndLabelEdit(wxTreeEvent& event){
     }
 }
 
-void MyTreeCtrl::RenameCurrentItem(wxString& newName){
+void MyTreeCtrl::RenameCurrentItem(const wxString& newName){
     auto selectedItem = GetSelection();
     if (!selectedItem.IsOk()) return;
     int itemType = GetTreeItemType(selectedItem);
@@ -740,7 +740,7 @@ void MyTreeCtrl::OnDeleteItem(wxCommandEvent& event){
     event.Skip();
 }
 
-void MyTreeCtrl::OnRemoveToTrash(wxCommandEvent& event){
+void MyTreeCtrl::OnRemoveToTrash(wxCommandEvent&){
     auto item = GetMenuActionTarget();
     if (!item.IsOk() || !IsTreeItemAlive(item)) return;
     if ((GetTreeItemType(item) != FolderItemID) && (GetTreeItemType(item) != WebCollectionItemID)) return;
@@ -759,7 +759,7 @@ void MyTreeCtrl::OnRemoveToTrash(wxCommandEvent& event){
     if (m_mainFrame) m_mainFrame->RefreshBacklinks();
 }
 
-void MyTreeCtrl::OnRestoreFromTrash(wxCommandEvent& event){
+void MyTreeCtrl::OnRestoreFromTrash(wxCommandEvent&){
     auto item = GetMenuActionTarget();
     if (!item.IsOk() || !IsTreeItemAlive(item) || GetTreeItemType(item) != TrashItemID) return;
     auto folderRootIt = m_idToItem.find(FolderRootID);
@@ -782,7 +782,7 @@ void MyTreeCtrl::OnRestoreFromTrash(wxCommandEvent& event){
     }
 }
 
-void MyTreeCtrl::OnRenameItem(wxCommandEvent& event){
+void MyTreeCtrl::OnRenameItem(wxCommandEvent&){
     wxTreeItemId selected = GetMenuActionTarget();
     if (selected.IsOk()){
         EnsureVisible(selected);
@@ -790,7 +790,7 @@ void MyTreeCtrl::OnRenameItem(wxCommandEvent& event){
     }
 }
 
-void MyTreeCtrl::OnNewFolder(wxCommandEvent& event){
+void MyTreeCtrl::OnNewFolder(wxCommandEvent&){
     auto clickedItem = GetMenuActionTarget();
     int itemType = GetTreeItemType(clickedItem);
 
@@ -805,6 +805,6 @@ void MyTreeCtrl::OnNewFolder(wxCommandEvent& event){
     ScheduleEditLabel(folderItem);
 }
 
-void MyTreeCtrl::OnNewNote(wxCommandEvent& event){
+void MyTreeCtrl::OnNewNote(wxCommandEvent&){
     CreateNoteWithContent(L"新笔记", wxEmptyString, true);
 }

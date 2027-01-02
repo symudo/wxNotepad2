@@ -4,6 +4,9 @@
 #include "ImagePreviewPopup.h"
 #include <cstdint>
 #include <vector>
+#include <memory>
+#include <mutex>
+#include <set>
 #define HYPLNK_REGEX_FULL  "(?:(?:https?|ftp|file)://|www\\.|ftp\\.)(?:\\./|[^\\s/$.?#]).[^\\s]*"
 inline constexpr const char* s_pUrlRegEx = HYPLNK_REGEX_FULL;
 inline constexpr const char* s_pColorRegEx = "#([0-9a-fA-F]){8}|#([0-9a-fA-F]){6}";
@@ -60,8 +63,8 @@ public:
     void SetStyleForSelected(wxCommandEvent& event);
     //使用这三个函数来设置所有样式的同步修改
     void ChangeAllStyleFont(int pointSize, const wxString& faceName);
-    void ChangeAllStyleBackground(wxColour& color);
-    void ChangeAllStyleForeground(wxColour& color);
+    void ChangeAllStyleBackground(const wxColour& color);
+    void ChangeAllStyleForeground(const wxColour& color);
     void ChangeEditorFont(const wxFont& rawFont);
     void UpdateLineNumberMarginWidth(bool force = false);
     void ApplyTheme(bool isDark);
@@ -165,7 +168,7 @@ private:
     void UpdateCustomFolding();
     //void SetLineFoldLevel(int line, int level);
     void UpdateMatchesIndicator();
-    void ShowImagePreview(int x, int y, wxString& url);
+    void ShowImagePreview(int x, int y, const wxString& url);
     void UpdateWikiLinkPopup(bool forceRefreshEntries = false);
     void ScheduleWikiLinkPopupUpdate();
     void AcceptWikiLinkSelection(const wxString& noteTitle);

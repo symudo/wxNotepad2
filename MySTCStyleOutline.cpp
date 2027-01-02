@@ -45,7 +45,7 @@ void MySTC::SetStyleData(std::vector<uint32_t>& styles) {
         if (position < 0 || position >= docLen) continue;
         int endPos = docLen;
         if (i + 1 < styles.size()) {
-            auto [nextStyle, nextPosition] = DecompressStyleInfo(styles[i + 1]);
+            const int nextPosition = DecompressStyleInfo(styles[i + 1]).second;
             if (nextPosition > position && nextPosition < docLen) {
                 endPos = nextPosition;
             } else if (nextPosition <= position) {
@@ -96,10 +96,10 @@ void MySTC::FindOutlineRanges(std::vector<OutlineRange>& ranges) {
 
 void MySTC::ExtractOutlineItems(const std::vector<OutlineRange>& ranges, std::vector<OutlineItem>& items) {
     items.clear();
-    const int MAX_OUTLINE_LENGTH = 80; // 大纲标题的最大长度
+    const size_t MAX_OUTLINE_LENGTH = 80; // 大纲标题的最大长度
     int docLength = GetTextLength();
     if (ranges.empty() || docLength == 0) return;
-    for (int i = 0; i < ranges.size(); i++) {
+    for (size_t i = 0; i < ranges.size(); i++) {
         const OutlineRange& currentRangeInfo = ranges[i];
         int currentStyle = currentRangeInfo.styleId;
         if (currentStyle != STYLE_TITLE && currentStyle != STYLE_LEVEL1 && currentStyle != STYLE_LEVEL2) { continue; }
@@ -121,7 +121,7 @@ void MySTC::ExtractOutlineItems(const std::vector<OutlineRange>& ranges, std::ve
         // 遍历每一行文本
         for (wxString& line : lines) {
             // 计算当前行文本（包含尾部空白）的字节长度（用于更新偏移量）
-            int lineByteLength = line.ToUTF8().length();
+            int lineByteLength = static_cast<int>(line.ToUTF8().length());
 
             // 提取有效内容并修剪
             wxString trimmedLine = line.Trim(true).Trim(false);

@@ -267,7 +267,7 @@ void MyTreeCtrl::ApplyNoteTagChanges(const wxTreeItemId& targetItem, const wxStr
     for (const auto& [newTagID, tagName] : pendingNewTags){
         m_TagsList[newTagID] = tagName;
         if (m_idToItem.count(TagsRootID) && m_idToItem[TagsRootID].IsOk()){
-            auto order = GetChildrenCount(m_idToItem[TagsRootID], false);
+            int order = static_cast<int>(GetChildrenCount(m_idToItem[TagsRootID], false));
             MyTreeItemData* newTagData = new MyTreeItemData(newTagID, TagsRootID, tagName, order, TreeIcon::ICON_TAG, -1, false, false, false);
             AppendItem(m_idToItem[TagsRootID], tagName, TreeIcon::ICON_TAG, -1, newTagData);
         }
@@ -281,7 +281,7 @@ void MyTreeCtrl::ApplyNoteTagChanges(const wxTreeItemId& targetItem, const wxStr
     }
 }
 
-int MyTreeCtrl::CheckTagExits(wxString& name){
+int MyTreeCtrl::CheckTagExits(const wxString& name){
     for (const auto& [id, tagName] : m_TagsList){
         if (tagName == name){
             return id;
@@ -290,7 +290,7 @@ int MyTreeCtrl::CheckTagExits(wxString& name){
     return -1;
 }
 
-void MyTreeCtrl::OnNewTag(wxCommandEvent& event){
+void MyTreeCtrl::OnNewTag(wxCommandEvent&){
     auto tagsRootIt = m_idToItem.find(TagsRootID);
     if (tagsRootIt == m_idToItem.end() || !tagsRootIt->second.IsOk()){
         return;
@@ -340,7 +340,7 @@ void MyTreeCtrl::OnNewTag(wxCommandEvent& event){
         return;
     }
 
-    auto order = GetChildrenCount(parentItem, false);
+    int order = static_cast<int>(GetChildrenCount(parentItem, false));
     MyTreeItemData* newTagData = new MyTreeItemData(newTagID, TagsRootID, tagName, order, TreeIcon::ICON_TAG, -1, false, false, false);
     auto newTagItem = AppendItem(parentItem, tagName, TreeIcon::ICON_TAG, -1, newTagData);
     if (!newTagItem.IsOk()){

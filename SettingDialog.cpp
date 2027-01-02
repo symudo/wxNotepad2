@@ -6,7 +6,7 @@
 #include "HelperCore.h"
 #include "Win32ThemeHelper.h"
 #include "NoteRevisionManager.h"
-#include "wx/spinctrl.h"
+#include <wx/spinctrl.h>
 #include "mainFrame.h"
 
 bool SettingDialog::Create(wxWindow* parent, wxWindowID id, const wxString& title,
@@ -451,8 +451,8 @@ void SettingDialog::SetControlState() {
     m_toolbarIconSize->SetValue(originData.dm_toolbarIconSize);
     m_treeIconSize->SetValue(originData.dm_treeIconSize);
     m_ClipboardBlackList->SetValue(originData.dm_ClipboardBlackList);
-    ImagePreviewMaxSize = originData.dm_ImagePreviewMaxSize;
-    RecentItemMaxValue = originData.dm_RecentItemMaxValue;
+    ImagePreviewMaxSize = static_cast<unsigned int>(originData.dm_ImagePreviewMaxSize);
+    RecentItemMaxValue = static_cast<unsigned int>(originData.dm_RecentItemMaxValue);
     m_AutoSaveDelaySpin->SetValue(originData.dm_autoSaveDelayMs);
     m_RevisionIntervalSpin->SetValue(originData.dm_revisionIntervalMinutes);
     m_RevisionMaxCountSpin->SetValue(originData.dm_revisionMaxCount);
@@ -488,8 +488,8 @@ void SettingDialog::GetControlState() {
     changedData.dm_treeIconSize = m_treeIconSize->GetValue();
     changedData.dm_ClipboardBlackList = m_ClipboardBlackList->GetValue();
 
-    changedData.dm_ImagePreviewMaxSize = ImagePreviewMaxSize;
-    changedData.dm_RecentItemMaxValue = RecentItemMaxValue;
+    changedData.dm_ImagePreviewMaxSize = static_cast<int>(ImagePreviewMaxSize);
+    changedData.dm_RecentItemMaxValue = static_cast<int>(RecentItemMaxValue);
     changedData.dm_autoSaveDelayMs = NormalizeAutoSaveDelayMs(m_AutoSaveDelaySpin->GetValue());
     changedData.dm_revisionIntervalMinutes = NoteRevision::NormalizeRevisionIntervalMinutes(m_RevisionIntervalSpin->GetValue());
     changedData.dm_revisionMaxCount = NoteRevision::NormalizeRevisionMaxCount(m_RevisionMaxCountSpin->GetValue());
@@ -506,7 +506,7 @@ void SettingDialog::GetControlState() {
     changedData.dm_token = m_token->GetValue();
 }
 
-void SettingDialog::OnOK(wxCommandEvent& event) {
+void SettingDialog::OnOK(wxCommandEvent&) {
     // 主动同步并校验数字输入框，任一非法即阻止关闭对话框
     for (wxTextCtrl* ctrl : { m_ImagePreviewMaxSize, m_RecentItemMaxValue }) {
         if (ctrl) {

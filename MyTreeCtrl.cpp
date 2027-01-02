@@ -190,22 +190,22 @@ void MyTreeCtrl::HideTags(){
     });
 }
 
-void MyTreeCtrl::OnShowTags(wxCommandEvent& event){
+void MyTreeCtrl::OnShowTags(wxCommandEvent&){
     ShowTags();
     m_mainFrame->m_showTags = true;
 }
 
-void MyTreeCtrl::OnHideTags(wxCommandEvent& event){
+void MyTreeCtrl::OnHideTags(wxCommandEvent&){
     HideTags();
     m_mainFrame->m_showTags = false;
 }
 
-void MyTreeCtrl::OnShowRecent(wxCommandEvent& event){
+void MyTreeCtrl::OnShowRecent(wxCommandEvent&){
     ShowRecent();
     m_mainFrame->m_showRecent = true;
 }
 
-void MyTreeCtrl::OnHideRecent(wxCommandEvent& event){
+void MyTreeCtrl::OnHideRecent(wxCommandEvent&){
     HideRecent();
     m_mainFrame->m_showRecent = false;
 }
@@ -271,7 +271,7 @@ void MyTreeCtrl::Initialization(){
                 record.stateIcon = sqlite3_column_int(stmt.get(), 5);
                 record.noteID = sqlite3_column_int(stmt.get(), 6);
                 record.isTrashed = (sqlite3_column_int(stmt.get(), 7) == 1);
-                if (record.isFolder && typeBit & 2){ stateExpanded.push_back(record.ID); };
+                if (record.isFolder && (typeBit & 2)){ stateExpanded.push_back(record.ID); }
                 if (typeBit & 4) focusItemId = record.ID;
                 pathRecords.push_back(std::move(record));
             }

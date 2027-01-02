@@ -110,9 +110,30 @@ inline int64_t DaysFromCivil(int64_t y, unsigned m, unsigned d) {
     return era * 146097 + static_cast<int64_t>(doe) - 719468;
 }
 
+// Parses a strict fixed-width 19-char UTC timestamp ("YYYY-MM-DD HH:MM:SS", matching
+// CurrentUtcTimestamp() and SQLite CURRENT_TIMESTAMP). Unlike std::sscanf, leading
+// whitespace and single-digit fields are rejected; any trailing suffix after index 18 is ignored.
 inline bool ParseUtcTimestampToEpochSeconds(const std::string& ts, int64_t& outSeconds) {
+    if (ts.size() < 19 || ts[4] != '-' || ts[7] != '-' || ts[10] != ' ' ||
+        ts[13] != ':' || ts[16] != ':') {
+        return false;
+    }
+    auto parseFixedDigits = [&](size_t pos, size_t len, int& outVal) -> bool {
+        int val = 0;
+        for (size_t i = 0; i < len; ++i) {
+            const char ch = ts[pos + i];
+            if (ch < '0' || ch > '9') {
+                return false;
+            }
+            val = val * 10 + (ch - '0');
+        }
+        outVal = val;
+        return true;
+    };
     int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
-    if (std::sscanf(ts.c_str(), "%4d-%2d-%2d %2d:%2d:%2d", &year, &month, &day, &hour, &minute, &second) != 6) {
+    if (!parseFixedDigits(0, 4, year) || !parseFixedDigits(5, 2, month) ||
+        !parseFixedDigits(8, 2, day) || !parseFixedDigits(11, 2, hour) ||
+        !parseFixedDigits(14, 2, minute) || !parseFixedDigits(17, 2, second)) {
         return false;
     }
     if (month < 1 || month > 12 || day < 1 || day > 31 ||

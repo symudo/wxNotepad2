@@ -694,7 +694,7 @@ void MainFrame::OnCopyNoteLink(bool asWikiLink) {
     }
 }
 
-void MainFrame::OnEditTags(wxCommandEvent& event) {
+void MainFrame::OnEditTags(wxCommandEvent&) {
     if (!m_tree) {
         return;
     }

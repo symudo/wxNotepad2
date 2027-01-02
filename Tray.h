@@ -1,5 +1,5 @@
 #pragma once
-#include "wx/taskbar.h"
+#include <wx/taskbar.h>
 #include "SVG_ICON.h"
 class MainFrame;
 class MyTrayIcon : public wxTaskBarIcon {
