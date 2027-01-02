@@ -143,3 +143,7 @@ add_wxnotepad2_test(navigation_history_tests navigation_history_tests.cpp KEEP_A
 add_wxnotepad2_test(card_menu_action_tests card_menu_action_tests.cpp KEEP_ASSERTS)
 target_link_libraries(card_menu_action_tests PRIVATE ${SQLITE3_TEST_TARGET})
 target_compile_definitions(card_menu_action_tests PRIVATE WXNOTEPAD2_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+add_wxnotepad2_test(editor_folding_helper_tests editor_folding_helper_tests.cpp KEEP_ASSERTS)
+
+add_wxnotepad2_test(editor_text_transform_helper_tests editor_text_transform_helper_tests.cpp KEEP_ASSERTS)

@@ -1,13 +1,12 @@
 #pragma once
 #include "pch.h"
-#include <condition_variable>
+#include "EditorFoldingHelper.h"
+#include "ImagePreviewPopup.h"
 #include <cstdint>
-#include <memory>
-#include <mutex>
-#include <set>
-#define HYPLNK_REGEX_FULL  "\(?:(?:https?|ftp|file)://|www\\.|ftp\\.)(?:\\./|[^\\s/$.?#]).[^\\s]*"
-static const char* s_pUrlRegEx = HYPLNK_REGEX_FULL;
-static const char* s_pColorRegEx = "#([0-9a-fA-F]){8}|#([0-9a-fA-F]){6}";
+#include <vector>
+#define HYPLNK_REGEX_FULL  "(?:(?:https?|ftp|file)://|www\\.|ftp\\.)(?:\\./|[^\\s/$.?#]).[^\\s]*"
+inline constexpr const char* s_pUrlRegEx = HYPLNK_REGEX_FULL;
+inline constexpr const char* s_pColorRegEx = "#([0-9a-fA-F]){8}|#([0-9a-fA-F]){6}";
 
 class MainFrame;
 class WikiLinkPopup;
@@ -16,45 +15,6 @@ struct OutlineItem;
 struct OutlineRange {
     int position;   // 样式变化的起始字节位置
     int styleId;    // 样式 ID
-};
-
-class ImagePreviewPopup : public wxPopupWindow {
-public:
-    ImagePreviewPopup(wxWindow* parent);
-    ~ImagePreviewPopup() override;
-    void RequestImage(const wxString& filePath);
-    void SetTarget(const wxString& filePath) { m_targetPath = filePath; }
-    void ClearTarget() { m_targetPath = wxEmptyString; }
-    int m_maxsize = 500;
-private:
-    struct AliveGuard {
-        std::mutex mtx;
-        std::condition_variable cv;
-        bool alive = true;
-        int inFlight = 0;
-    };
-    std::shared_ptr<AliveGuard> m_aliveGuard = std::make_shared<AliveGuard>();
-    void OnTimer(wxTimerEvent& event) { CleanCache(); };
-    void OnImageLoaded(wxThreadEvent& event);
-
-    wxStaticBitmap* m_bitmap;
-    wxTimer m_expiryTimer;
-    wxString m_targetPath;
-    struct CacheItem {
-        wxString path;
-        wxImage bitmap;
-    };
-    std::set<wxString> m_loadingPaths;
-    std::list<CacheItem> m_cacheList;
-    std::unordered_map<wxString, std::list<CacheItem>::iterator> m_cacheMap;
-    const size_t MAX_CACHE_SIZE = 20;
-    const int expiryTime = 30 * 60 * 1000; // 30分钟超时
-    void AddToCache(const wxString& path, const wxImage& img);
-    wxImage* GetFromCache(const wxString& path);
-    void CleanCache() {
-        m_cacheMap.clear();
-        m_cacheList.clear();
-    };
 };
 
 class MySTC : public wxStyledTextCtrl {
@@ -172,7 +132,7 @@ private:
     OnigRegex s_colorRegex;
     //OnigRegex s_ALARMRegex;
     //OnigRegex s_LINKRegex;
-    struct HeaderInfo { int line; int depth; };
+    using HeaderInfo = EditorFoldingHelper::FoldHeaderInfo;
     std::vector<HeaderInfo> m_headerStack;
     std::vector<int> m_pendingEmptyLines;
 
@@ -222,15 +182,6 @@ private:
     void UpdateStatusBarInfo();
     void FindOutlineRanges(std::vector<OutlineRange>& ranges);
     void ExtractOutlineItems(const std::vector<OutlineRange>& ranges, std::vector<OutlineItem>& items);
-};
-
-class CompositeDropTarget : public wxDropTarget {
-public:
-    CompositeDropTarget(MySTC* stc);
-    virtual bool OnDrop(wxCoord x, wxCoord y) override;
-    virtual wxDragResult OnData(wxCoord x, wxCoord y, wxDragResult defResult) override;
-private:
-    MySTC* m_stc;
 };
 
 
