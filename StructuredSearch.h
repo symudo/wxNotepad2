@@ -112,6 +112,16 @@ struct ParsedSearchQuery {
         }
         return joined;
     }
+
+    // Returns the text that should be passed to the editor's in-note search jump / highlight bar:
+    // preserves rawTrimmed for plain queries, strips operators to free terms for structured queries,
+    // and returns empty for filter-only queries (e.g. "tag:work").
+    std::string JumpHighlightQueryUtf8() const {
+        if (!hasOperators && !hasQuotedFreeTerms) {
+            return rawTrimmed;
+        }
+        return JoinedFreeTerms();
+    }
 };
 
 namespace detail {
@@ -165,34 +175,91 @@ inline char32_t LowerCodePoint(char32_t cp) {
 inline std::u32string DecodeUtf8Lower(std::string_view utf8) {
     std::u32string out;
     out.reserve(utf8.size());
+    const auto isCont = [](unsigned char b) {
+        return (b & 0xC0) == 0x80;
+    };
     size_t i = 0;
     while (i < utf8.size()) {
         unsigned char c = static_cast<unsigned char>(utf8[i]);
-        char32_t cp = 0;
+        char32_t cp = 0xFFFD;
         if (c < 0x80) {
             cp = c;
             ++i;
         } else if ((c & 0xE0) == 0xC0 && i + 1 < utf8.size()) {
-            cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(utf8[i + 1]) & 0x3F);
-            i += 2;
+            const unsigned char c1 = static_cast<unsigned char>(utf8[i + 1]);
+            if (isCont(c1)) {
+                const char32_t decoded = ((c & 0x1F) << 6) | (c1 & 0x3F);
+                if (decoded >= 0x80) {
+                    cp = decoded;
+                    i += 2;
+                } else {
+                    ++i;
+                }
+            } else {
+                ++i;
+            }
         } else if ((c & 0xF0) == 0xE0 && i + 2 < utf8.size()) {
-            cp = ((c & 0x0F) << 12)
-                | ((static_cast<unsigned char>(utf8[i + 1]) & 0x3F) << 6)
-                | (static_cast<unsigned char>(utf8[i + 2]) & 0x3F);
-            i += 3;
+            const unsigned char c1 = static_cast<unsigned char>(utf8[i + 1]);
+            const unsigned char c2 = static_cast<unsigned char>(utf8[i + 2]);
+            if (isCont(c1) && isCont(c2)) {
+                const char32_t decoded = ((c & 0x0F) << 12) | ((c1 & 0x3F) << 6) | (c2 & 0x3F);
+                if (decoded >= 0x800 && !(decoded >= 0xD800 && decoded <= 0xDFFF)) {
+                    cp = decoded;
+                    i += 3;
+                } else {
+                    ++i;
+                }
+            } else {
+                ++i;
+            }
         } else if ((c & 0xF8) == 0xF0 && i + 3 < utf8.size()) {
-            cp = ((c & 0x07) << 18)
-                | ((static_cast<unsigned char>(utf8[i + 1]) & 0x3F) << 12)
-                | ((static_cast<unsigned char>(utf8[i + 2]) & 0x3F) << 6)
-                | (static_cast<unsigned char>(utf8[i + 3]) & 0x3F);
-            i += 4;
+            const unsigned char c1 = static_cast<unsigned char>(utf8[i + 1]);
+            const unsigned char c2 = static_cast<unsigned char>(utf8[i + 2]);
+            const unsigned char c3 = static_cast<unsigned char>(utf8[i + 3]);
+            if (isCont(c1) && isCont(c2) && isCont(c3)) {
+                const char32_t decoded =
+                    ((c & 0x07) << 18) | ((c1 & 0x3F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F);
+                if (decoded >= 0x10000 && decoded <= 0x10FFFF) {
+                    cp = decoded;
+                    i += 4;
+                } else {
+                    ++i;
+                }
+            } else {
+                ++i;
+            }
         } else {
-            cp = c;
             ++i;
         }
         out.push_back(LowerCodePoint(cp));
     }
     return out;
+}
+
+inline bool HasNonAsciiBytes(std::string_view s) {
+    for (char ch : s) {
+        if (static_cast<unsigned char>(ch) >= 0x80) {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline std::string_view ColumnTextView(sqlite3_stmt* stmt, int col) {
+    const unsigned char* text = sqlite3_column_text(stmt, col);
+    if (!text) {
+        return {};
+    }
+    const int bytes = sqlite3_column_bytes(stmt, col);
+    if (bytes <= 0) {
+        return {};
+    }
+    return std::string_view(reinterpret_cast<const char*>(text), static_cast<size_t>(bytes));
+}
+
+inline std::string ColumnTextString(sqlite3_stmt* stmt, int col) {
+    const std::string_view view = ColumnTextView(stmt, col);
+    return std::string(view.data(), view.size());
 }
 
 inline bool ContainsIgnoreCaseUtf8(std::string_view haystack, std::string_view needle) {
@@ -269,28 +336,25 @@ inline CalendarDate NextCalendarDay(const CalendarDate& date) {
 }
 
 inline std::optional<std::string> FormatUtcEpochSeconds(std::int64_t epochSec) {
-    std::time_t t = static_cast<std::time_t>(epochSec);
-    std::tm utcTm{};
-#ifdef _WIN32
-    if (gmtime_s(&utcTm, &t) != 0) {
+    const std::chrono::sys_seconds tp{ std::chrono::seconds{ epochSec } };
+    const auto dp = std::chrono::floor<std::chrono::days>(tp);
+    const std::chrono::year_month_day ymd{ dp };
+    const std::chrono::hh_mm_ss hms{ tp - dp };
+    const int year = static_cast<int>(ymd.year());
+    if (year < 0 || year > 9999) {
         return std::nullopt;
     }
-#else
-    if (gmtime_r(&t, &utcTm) == nullptr) {
-        return std::nullopt;
-    }
-#endif
     char buf[32]{};
     const int n = std::snprintf(
         buf,
         sizeof(buf),
-        "%04d-%02d-%02d %02d:%02d:%02d",
-        utcTm.tm_year + 1900,
-        utcTm.tm_mon + 1,
-        utcTm.tm_mday,
-        utcTm.tm_hour,
-        utcTm.tm_min,
-        utcTm.tm_sec
+        "%04d-%02u-%02u %02d:%02d:%02d",
+        year,
+        static_cast<unsigned>(ymd.month()),
+        static_cast<unsigned>(ymd.day()),
+        static_cast<int>(hms.hours().count()),
+        static_cast<int>(hms.minutes().count()),
+        static_cast<int>(hms.seconds().count())
     );
     if (n <= 0 || static_cast<size_t>(n) >= sizeof(buf)) {
         return std::nullopt;
@@ -300,24 +364,43 @@ inline std::optional<std::string> FormatUtcEpochSeconds(std::int64_t epochSec) {
 
 // Converts local midnight (YYYY-MM-DD 00:00:00) to a UTC "YYYY-MM-DD HH:MM:SS" string.
 // When tzOffsetMinutes is provided (e.g. +480 for UTC+8, -480 for UTC-8), uses that fixed offset;
-// otherwise uses the host system's local timezone via std::mktime.
+// otherwise uses std::chrono::current_zone() (DST- and pre-epoch-safe) with a std::mktime fallback.
 inline std::optional<std::string> LocalDayStartToUtcString(
     const CalendarDate& date,
     std::optional<int> tzOffsetMinutes = std::nullopt
 ) {
+    const std::chrono::year_month_day ymd{
+        std::chrono::year{ date.year },
+        std::chrono::month{ static_cast<unsigned>(date.month) },
+        std::chrono::day{ static_cast<unsigned>(date.day) }
+    };
+    if (!ymd.ok()) {
+        return std::nullopt;
+    }
+
     if (tzOffsetMinutes.has_value()) {
-        const std::chrono::year_month_day ymd{
-            std::chrono::year{ date.year },
-            std::chrono::month{ static_cast<unsigned>(date.month) },
-            std::chrono::day{ static_cast<unsigned>(date.day) }
-        };
-        if (!ymd.ok()) {
-            return std::nullopt;
-        }
         const auto localMidnightAsUtc = std::chrono::sys_days{ ymd }.time_since_epoch();
         const std::int64_t localSec = std::chrono::duration_cast<std::chrono::seconds>(localMidnightAsUtc).count();
         const std::int64_t utcSec = localSec - static_cast<std::int64_t>(*tzOffsetMinutes) * 60;
         return FormatUtcEpochSeconds(utcSec);
+    }
+
+    try {
+        const std::chrono::time_zone* tz = std::chrono::current_zone();
+        if (tz) {
+            const std::chrono::local_seconds localMidnight{ std::chrono::local_days{ ymd } };
+            const std::chrono::local_info info = tz->get_info(localMidnight);
+            std::chrono::sys_seconds utcTp;
+            if (info.result == std::chrono::local_info::nonexistent) {
+                utcTp = info.first.end;
+            } else {
+                // For unique or ambiguous (fall-back) midnight, earliest occurrence starts the local day.
+                utcTp = std::chrono::sys_seconds{ localMidnight.time_since_epoch() - info.first.offset };
+            }
+            return FormatUtcEpochSeconds(utcTp.time_since_epoch().count());
+        }
+    } catch (...) {
+        // Fall back to C time API if the platform tzdb is unavailable.
     }
 
     std::tm localTm{};
@@ -329,10 +412,27 @@ inline std::optional<std::string> LocalDayStartToUtcString(
     localTm.tm_sec = 0;
     localTm.tm_isdst = -1;
     const std::time_t epoch = std::mktime(&localTm);
-    if (epoch == static_cast<std::time_t>(-1)) {
-        return std::nullopt;
+    if (epoch != static_cast<std::time_t>(-1)) {
+        return FormatUtcEpochSeconds(static_cast<std::int64_t>(epoch));
     }
-    return FormatUtcEpochSeconds(static_cast<std::int64_t>(epoch));
+
+    // Fallback for pre-epoch local midnight (e.g. 1970-01-01 in positive UTC offsets on Windows _mktime64):
+    // probe 1970-01-02 00:00:00 local (always >= 0 in every real timezone) to recover the offset.
+    if (date.year == 1970 && date.month == 1 && date.day == 1) {
+        std::tm nextDayTm{};
+        nextDayTm.tm_year = 70;
+        nextDayTm.tm_mon = 0;
+        nextDayTm.tm_mday = 2;
+        nextDayTm.tm_hour = 0;
+        nextDayTm.tm_min = 0;
+        nextDayTm.tm_sec = 0;
+        nextDayTm.tm_isdst = -1;
+        const std::time_t nextEpoch = std::mktime(&nextDayTm);
+        if (nextEpoch != static_cast<std::time_t>(-1)) {
+            return FormatUtcEpochSeconds(static_cast<std::int64_t>(nextEpoch) - 86400);
+        }
+    }
+    return std::nullopt;
 }
 
 inline std::optional<DateFilter> ParseDateFilterValue(
@@ -430,8 +530,31 @@ struct RawToken {
     bool hadQuotes = false;
 };
 
+inline std::optional<size_t> FindClosingQuote(std::string_view input, size_t openQuotePos) {
+    const size_t n = input.size();
+    size_t j = openQuotePos + 1;
+    while (j < n) {
+        if (input[j] == '\\' && j + 1 < n && input[j + 1] == '"') {
+            // A trailing \" immediately before end-of-input or whitespace (e.g. folder:"C:\Notes\" tag:work)
+            // closes the quoted segment while preserving the trailing backslash.
+            if (j + 2 == n || IsAsciiSpace(input[j + 2])) {
+                return j + 1;
+            }
+            j += 2;
+            continue;
+        }
+        if (input[j] == '"') {
+            return j;
+        }
+        ++j;
+    }
+    return std::nullopt;
+}
+
 // Tokenizes input on ASCII whitespace while keeping quoted segments together,
 // including operator values such as tag:"project alpha" or -"draft copy".
+// Unclosed quotes are treated as literal characters so subsequent operators are not swallowed,
+// and trailing Windows path backslashes (e.g. folder:"C:\Notes\") close the quote cleanly.
 inline std::vector<RawToken> TokenizeSearchInput(std::string_view input) {
     std::vector<RawToken> tokens;
     size_t i = 0;
@@ -452,6 +575,12 @@ inline std::vector<RawToken> TokenizeSearchInput(std::string_view input) {
             char ch = input[i];
             if (inQuotes) {
                 if (ch == '\\' && i + 1 < n && input[i + 1] == '"') {
+                    if (i + 2 == n || IsAsciiSpace(input[i + 2])) {
+                        unquoted.push_back('\\');
+                        inQuotes = false;
+                        i += 2;
+                        continue;
+                    }
                     unquoted.push_back('"');
                     i += 2;
                     continue;
@@ -467,7 +596,7 @@ inline std::vector<RawToken> TokenizeSearchInput(std::string_view input) {
                 if (IsAsciiSpace(ch)) {
                     break;
                 }
-                if (ch == '"') {
+                if (ch == '"' && FindClosingQuote(input, i).has_value()) {
                     inQuotes = true;
                     hadQuotes = true;
                     ++i;
@@ -649,6 +778,9 @@ inline std::optional<std::unordered_set<int>> ResolveMatchingFolderIds(
         return result;
     }
 
+    constexpr int kFolderRootId = -2;
+    constexpr int kWebCollectionRootId = -11;
+
     struct FolderNode {
         int id = 0;
         int parentId = 0;
@@ -656,6 +788,11 @@ inline std::optional<std::unordered_set<int>> ResolveMatchingFolderIds(
     };
     std::unordered_map<int, FolderNode> foldersById;
     std::unordered_map<int, std::vector<int>> childrenByParent;
+
+    // Seed virtual roots matching MyTreeCtrl (FolderRootID = -2 "全部", WebCollectionRootID = -11 "网络收集")
+    // so identically named top-level folders under different roots can be disambiguated.
+    foldersById.emplace(kFolderRootId, FolderNode{ kFolderRootId, 0, "全部" });
+    foldersById.emplace(kWebCollectionRootId, FolderNode{ kWebCollectionRootId, 0, "网络收集" });
 
     const char* sql =
         "SELECT ID, PARENT_ID, NAME FROM PATHS "
@@ -673,8 +810,7 @@ inline std::optional<std::unordered_set<int>> ResolveMatchingFolderIds(
         FolderNode node;
         node.id = sqlite3_column_int(stmt, 0);
         node.parentId = sqlite3_column_int(stmt, 1);
-        const unsigned char* nameCol = sqlite3_column_text(stmt, 2);
-        node.name = nameCol ? reinterpret_cast<const char*>(nameCol) : "";
+        node.name = detail::ColumnTextString(stmt, 2);
         childrenByParent[node.parentId].push_back(node.id);
         foldersById.emplace(node.id, std::move(node));
     }
@@ -683,7 +819,7 @@ inline std::optional<std::unordered_set<int>> ResolveMatchingFolderIds(
     }
     sqlite3_finalize(stmt);
 
-    // Compute normalized lowercase full path for each active folder (with cycle guard).
+    // Compute normalized lowercase full path for each active folder and virtual root (with cycle guard).
     std::unordered_map<int, std::u32string> fullPathById;
     fullPathById.reserve(foldersById.size());
     for (const auto& [id, node] : foldersById) {
@@ -691,7 +827,7 @@ inline std::optional<std::unordered_set<int>> ResolveMatchingFolderIds(
         std::unordered_set<int> visited;
         int cur = id;
         bool validChain = true;
-        while (cur > 0) {
+        while (cur != 0) {
             if (!visited.insert(cur).second) {
                 validChain = false;
                 break;
@@ -909,6 +1045,34 @@ inline bool BindFilterParams(sqlite3_stmt* stmt, int startIndex, const BoundSqlF
     return true;
 }
 
+inline bool HasNonAsciiExcludeTerm(const ParsedSearchQuery& parsed) {
+    for (const auto& excluded : parsed.excludeTerms) {
+        if (HasNonAsciiBytes(excluded)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline bool PassesBodyExcludeFilters(
+    const ParsedSearchQuery& parsed,
+    std::string_view contentUtf8
+) {
+    if (contentUtf8.empty() || !HasNonAsciiExcludeTerm(parsed)) {
+        return true;
+    }
+    const std::u32string contentLower = DecodeUtf8Lower(contentUtf8);
+    for (const auto& excluded : parsed.excludeTerms) {
+        if (HasNonAsciiBytes(excluded)) {
+            const std::u32string needleLower = DecodeUtf8Lower(excluded);
+            if (!needleLower.empty() && contentLower.find(needleLower) != std::u32string::npos) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 inline bool PassesTitleAndExcludeFilters(
     const ParsedSearchQuery& parsed,
     std::string_view titleUtf8
@@ -966,8 +1130,7 @@ inline std::vector<ActiveNoteCandidate> LoadActiveNotesFromDb(sqlite3* db, std::
         c.pathId = sqlite3_column_int(stmt, 0);
         c.parentId = sqlite3_column_int(stmt, 1);
         c.noteId = sqlite3_column_int(stmt, 2);
-        const unsigned char* nameCol = sqlite3_column_text(stmt, 3);
-        c.title = nameCol ? reinterpret_cast<const char*>(nameCol) : "";
+        c.title = ColumnTextString(stmt, 3);
         notes.push_back(std::move(c));
     }
     if (rc != SQLITE_DONE && outError) {
@@ -1015,13 +1178,144 @@ inline std::vector<CardViewHelpers::SearchResultEntry> ExecuteStructuredGlobalSe
     }
 
     const detail::BoundSqlFilter sqlFilter = detail::BuildSqlFilterClauses(parsed, allowedFolderIds);
+    const bool hasNonAsciiExclude = detail::HasNonAsciiExcludeTerm(parsed);
     const std::string previewLenStr = std::to_string(options.maxPreviewFetchLen);
 
     // Mode 1: Filter-only query (no free-text keywords) -> ordered by MODIFY_TIME DESC, p.ID ASC
     if (parsed.IsFilterOnly()) {
+        // Fast path when title: filters are present: pre-filter titles in-memory (or from PATHS)
+        // before touching NOTES so we avoid scanning all NOTES and reading previews for non-matching titles.
+        if (!parsed.titleTerms.empty()) {
+            std::string loadErr;
+            std::vector<ActiveNoteCandidate> candidates = options.loadActiveNotes
+                ? options.loadActiveNotes()
+                : detail::LoadActiveNotesFromDb(db, &loadErr);
+            if (!loadErr.empty()) {
+                reportError("Active notes load failed: " + loadErr);
+            }
+
+            std::vector<ActiveNoteCandidate> matchedCandidates;
+            for (auto& cand : candidates) {
+                if (cand.pathId <= 0 || cand.noteId <= 0) {
+                    continue;
+                }
+                if (options.isValidPathId && !options.isValidPathId(cand.pathId)) {
+                    continue;
+                }
+                if (allowedFolderIds.has_value() && allowedFolderIds->count(cand.parentId) == 0) {
+                    continue;
+                }
+                if (!detail::PassesTitleAndExcludeFilters(parsed, cand.title)) {
+                    continue;
+                }
+                matchedCandidates.push_back(std::move(cand));
+            }
+            if (matchedCandidates.empty()) {
+                return results;
+            }
+
+            std::sort(matchedCandidates.begin(), matchedCandidates.end(),
+                [](const ActiveNoteCandidate& a, const ActiveNoteCandidate& b) {
+                    return a.pathId < b.pathId;
+                });
+
+            struct FilterNoteRow {
+                std::string previewUtf8;
+                std::string modifyTimeUtf8;
+            };
+
+            const size_t filterParamCount = sqlFilter.paramIsText.size();
+            const size_t maxBatch = (filterParamCount < 400)
+                ? static_cast<size_t>(500)
+                : (std::max)(static_cast<size_t>(1), static_cast<size_t>(900) - (std::min)(filterParamCount, static_cast<size_t>(899)));
+
+            for (size_t batchStart = 0; batchStart < matchedCandidates.size(); batchStart += maxBatch) {
+                const size_t batchEnd = (std::min)(batchStart + maxBatch, matchedCandidates.size());
+                std::string sql =
+                    "SELECT n.PATH_ID, substr(COALESCE(n.CONTENT, ''), 1, " + previewLenStr + "), n.MODIFY_TIME"
+                    + std::string(hasNonAsciiExclude ? ", COALESCE(n.CONTENT, '')" : "") +
+                    " FROM NOTES n "
+                    "JOIN PATHS p ON n.PATH_ID = p.ID "
+                    "WHERE p.TRASHED = 0 AND p.NOTE_ID != -1 AND n.ID IN (";
+                for (size_t i = batchStart; i < batchEnd; ++i) {
+                    if (i > batchStart) {
+                        sql += ',';
+                    }
+                    sql += '?';
+                }
+                sql += ")" + sqlFilter.whereClause + ";";
+
+                sqlite3_stmt* stmt = nullptr;
+                int rc = sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr);
+                if (rc != SQLITE_OK) {
+                    reportError(std::string("Filter-only title search prepare failed: ") + sqlite3_errmsg(db));
+                    continue;
+                }
+
+                bool bindOk = true;
+                for (size_t i = batchStart; i < batchEnd; ++i) {
+                    if (sqlite3_bind_int(stmt, static_cast<int>(i - batchStart + 1), matchedCandidates[i].noteId) != SQLITE_OK) {
+                        reportError(std::string("Filter-only title search bind failed: ") + sqlite3_errmsg(db));
+                        bindOk = false;
+                        break;
+                    }
+                }
+                if (bindOk && !detail::BindFilterParams(stmt, static_cast<int>(batchEnd - batchStart + 1), sqlFilter)) {
+                    reportError(std::string("Filter-only title filter bind failed: ") + sqlite3_errmsg(db));
+                    bindOk = false;
+                }
+
+                std::unordered_map<int, FilterNoteRow> batchRows;
+                if (bindOk) {
+                    batchRows.reserve(batchEnd - batchStart);
+                    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+                        if (hasNonAsciiExclude && !detail::PassesBodyExcludeFilters(parsed, detail::ColumnTextView(stmt, 3))) {
+                            continue;
+                        }
+                        const int pathId = sqlite3_column_int(stmt, 0);
+                        const std::string_view contentView = detail::ColumnTextView(stmt, 1);
+                        batchRows.emplace(pathId, FilterNoteRow{
+                            formatPreviewText(contentView, true),
+                            detail::ColumnTextString(stmt, 2)
+                        });
+                    }
+                    if (rc != SQLITE_DONE) {
+                        reportError(std::string("Filter-only title search step failed: ") + sqlite3_errmsg(db));
+                    }
+                }
+                sqlite3_finalize(stmt);
+
+                for (size_t i = batchStart; i < batchEnd; ++i) {
+                    const auto& candidate = matchedCandidates[i];
+                    auto rowIt = batchRows.find(candidate.pathId);
+                    if (rowIt == batchRows.end()) {
+                        continue;
+                    }
+                    CardViewHelpers::SearchResultEntry entry;
+                    entry.pathId = candidate.pathId;
+                    entry.noteId = candidate.noteId;
+                    entry.title = candidate.title;
+                    entry.preview = std::move(rowIt->second.previewUtf8);
+                    entry.modifyTime = std::move(rowIt->second.modifyTimeUtf8);
+                    entry.fromFts = false;
+                    results.push_back(std::move(entry));
+                }
+            }
+
+            std::sort(results.begin(), results.end(),
+                [](const CardViewHelpers::SearchResultEntry& a, const CardViewHelpers::SearchResultEntry& b) {
+                    if (a.modifyTime != b.modifyTime) {
+                        return a.modifyTime > b.modifyTime;
+                    }
+                    return a.pathId < b.pathId;
+                });
+            return results;
+        }
+
         std::string sql =
-            "SELECT p.ID, p.PARENT_ID, n.ID, p.NAME, substr(COALESCE(n.CONTENT, ''), 1, " + previewLenStr + "), n.MODIFY_TIME "
-            "FROM NOTES n "
+            "SELECT p.ID, p.PARENT_ID, n.ID, p.NAME, substr(COALESCE(n.CONTENT, ''), 1, " + previewLenStr + "), n.MODIFY_TIME"
+            + std::string(hasNonAsciiExclude ? ", COALESCE(n.CONTENT, '')" : "") +
+            " FROM NOTES n "
             "JOIN PATHS p ON n.PATH_ID = p.ID "
             "WHERE p.TRASHED = 0 AND p.NOTE_ID != -1"
             + sqlFilter.whereClause +
@@ -1044,23 +1338,21 @@ inline std::vector<CardViewHelpers::SearchResultEntry> ExecuteStructuredGlobalSe
                 if (allowedFolderIds.has_value() && allowedFolderIds->count(parentId) == 0) {
                     continue;
                 }
-                const unsigned char* nameCol = sqlite3_column_text(stmt, 3);
-                std::string title = nameCol ? reinterpret_cast<const char*>(nameCol) : "";
+                std::string title = detail::ColumnTextString(stmt, 3);
                 if (!detail::PassesTitleAndExcludeFilters(parsed, title)) {
                     continue;
                 }
-                const unsigned char* contentCol = sqlite3_column_text(stmt, 4);
-                const std::string_view contentView = contentCol
-                    ? std::string_view(reinterpret_cast<const char*>(contentCol))
-                    : std::string_view();
-                const char* timeCol = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+                if (hasNonAsciiExclude && !detail::PassesBodyExcludeFilters(parsed, detail::ColumnTextView(stmt, 6))) {
+                    continue;
+                }
+                const std::string_view contentView = detail::ColumnTextView(stmt, 4);
 
                 CardViewHelpers::SearchResultEntry entry;
                 entry.pathId = pathId;
                 entry.noteId = noteId;
                 entry.title = std::move(title);
-                entry.preview = formatPreviewText(contentView, !parsed.titleTerms.empty());
-                entry.modifyTime = timeCol ? timeCol : "";
+                entry.preview = formatPreviewText(contentView, false);
+                entry.modifyTime = detail::ColumnTextString(stmt, 5);
                 entry.fromFts = false;
                 results.push_back(std::move(entry));
             }
@@ -1085,8 +1377,9 @@ inline std::vector<CardViewHelpers::SearchResultEntry> ExecuteStructuredGlobalSe
         std::string sql =
             "SELECT p.ID, p.PARENT_ID, n.ID, p.NAME, "
             "snippet(NOTES_FTS, 0, char(30), char(31), '...', 24) AS preview, "
-            "n.MODIFY_TIME, bm25(NOTES_FTS) AS rank "
-            "FROM NOTES_FTS "
+            "n.MODIFY_TIME, bm25(NOTES_FTS) AS rank"
+            + std::string(hasNonAsciiExclude ? ", COALESCE(n.CONTENT, '')" : "") +
+            " FROM NOTES_FTS "
             "JOIN NOTES n ON NOTES_FTS.rowid = n.ID "
             "JOIN PATHS p ON n.PATH_ID = p.ID "
             "WHERE p.TRASHED = 0 AND NOTES_FTS MATCH ?"
@@ -1109,21 +1402,21 @@ inline std::vector<CardViewHelpers::SearchResultEntry> ExecuteStructuredGlobalSe
                     if (allowedFolderIds.has_value() && allowedFolderIds->count(parentId) == 0) {
                         continue;
                     }
-                    const unsigned char* nameCol = sqlite3_column_text(stmt, 3);
-                    std::string title = nameCol ? reinterpret_cast<const char*>(nameCol) : "";
+                    std::string title = detail::ColumnTextString(stmt, 3);
                     if (!detail::PassesTitleAndExcludeFilters(parsed, title)) {
                         continue;
                     }
-                    const unsigned char* previewCol = sqlite3_column_text(stmt, 4);
-                    const char* timeCol = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+                    if (hasNonAsciiExclude && !detail::PassesBodyExcludeFilters(parsed, detail::ColumnTextView(stmt, 7))) {
+                        continue;
+                    }
                     const double bm25Rank = sqlite3_column_double(stmt, 6);
 
                     CardViewHelpers::SearchResultEntry entry;
                     entry.pathId = pathId;
                     entry.noteId = noteId;
                     entry.title = std::move(title);
-                    entry.preview = previewCol ? reinterpret_cast<const char*>(previewCol) : "";
-                    entry.modifyTime = timeCol ? timeCol : "";
+                    entry.preview = detail::ColumnTextString(stmt, 4);
+                    entry.modifyTime = detail::ColumnTextString(stmt, 5);
                     entry.fromFts = true;
                     entry.bm25Score = bm25Rank;
                     ftsPathIds.insert(pathId);
@@ -1198,8 +1491,9 @@ inline std::vector<CardViewHelpers::SearchResultEntry> ExecuteStructuredGlobalSe
         for (size_t batchStart = 0; batchStart < titleOnlyMatches.size(); batchStart += maxBatch) {
             const size_t batchEnd = (std::min)(batchStart + maxBatch, titleOnlyMatches.size());
             std::string sqlTitle =
-                "SELECT n.PATH_ID, substr(COALESCE(n.CONTENT, ''), 1, " + previewLenStr + "), n.MODIFY_TIME "
-                "FROM NOTES n "
+                "SELECT n.PATH_ID, substr(COALESCE(n.CONTENT, ''), 1, " + previewLenStr + "), n.MODIFY_TIME"
+                + std::string(hasNonAsciiExclude ? ", COALESCE(n.CONTENT, '')" : "") +
+                " FROM NOTES n "
                 "JOIN PATHS p ON n.PATH_ID = p.ID "
                 "WHERE p.TRASHED = 0 AND n.ID IN (";
             for (size_t i = batchStart; i < batchEnd; ++i) {
@@ -1234,15 +1528,14 @@ inline std::vector<CardViewHelpers::SearchResultEntry> ExecuteStructuredGlobalSe
             if (bindOk) {
                 batchPreviews.reserve(batchEnd - batchStart);
                 while ((rc = sqlite3_step(stmtTitle)) == SQLITE_ROW) {
+                    if (hasNonAsciiExclude && !detail::PassesBodyExcludeFilters(parsed, detail::ColumnTextView(stmtTitle, 3))) {
+                        continue;
+                    }
                     const int pathId = sqlite3_column_int(stmtTitle, 0);
-                    const unsigned char* contentCol = sqlite3_column_text(stmtTitle, 1);
-                    const std::string_view contentView = contentCol
-                        ? std::string_view(reinterpret_cast<const char*>(contentCol))
-                        : std::string_view();
-                    const char* timeCol = reinterpret_cast<const char*>(sqlite3_column_text(stmtTitle, 2));
+                    const std::string_view contentView = detail::ColumnTextView(stmtTitle, 1);
                     batchPreviews.emplace(pathId, TitlePreviewRow{
                         formatPreviewText(contentView, true),
-                        timeCol ? std::string(timeCol) : std::string()
+                        detail::ColumnTextString(stmtTitle, 2)
                     });
                 }
                 if (rc != SQLITE_DONE) {

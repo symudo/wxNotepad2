@@ -746,7 +746,11 @@ void MyTreeCtrl::OnMyCardViewPanelDClick(wxCommandEvent& event){
             if (auto* searchData = static_cast<MyTreeItemData*>(GetItemData(searchIt->second))){
                 const wxString activeQuery = searchData->GetName();
                 if (!activeQuery.IsEmpty()){
-                    m_mainFrame->SetPendingSearchJump(activeQuery, nodeId);
+                    const auto parsed = StructuredSearch::ParseStructuredSearchQuery(WxStringToUtf8StdString(activeQuery));
+                    const std::string jumpUtf8 = parsed.JumpHighlightQueryUtf8();
+                    if (!jumpUtf8.empty()){
+                        m_mainFrame->SetPendingSearchJump(wxString::FromUTF8(jumpUtf8.data(), jumpUtf8.size()), nodeId);
+                    }
                 }
             }
         }

@@ -224,6 +224,89 @@ void TestParserOperatorsAndQuotes() {
         assert(!q.hasOperators);
         assert(!q.hasQuotedFreeTerms);
         assert(q.BuildFts5QueryUtf8() == BuildFts5QueryUtf8(plain));
+        assert(q.JumpHighlightQueryUtf8() == "wxWidgets   FTS5 中文测试");
+    }
+
+    // 5. Unclosed quotes do not swallow subsequent operators or terms
+    {
+        auto q = ParseStructuredSearchQuery("\"hello tag:work -draft", 0);
+        assert(q.hasOperators);
+        assert((q.freeTerms == std::vector<std::string>{ "\"hello" }));
+        assert((q.includeTags == std::vector<std::string>{ "work" }));
+        assert((q.excludeTerms == std::vector<std::string>{ "draft" }));
+    }
+
+    // 6. Windows trailing backslash \" closes quotes cleanly without swallowing next tokens
+    {
+        auto q1 = ParseStructuredSearchQuery("folder:\"C:\\Notes\\\" tag:work", 0);
+        assert(q1.hasOperators);
+        assert((q1.folders == std::vector<std::string>{ "C:\\Notes\\" }));
+        assert((q1.includeTags == std::vector<std::string>{ "work" }));
+
+        auto q2 = ParseStructuredSearchQuery("folder:\"Work\\Projects\\\"", 0);
+        assert(q2.hasOperators);
+        assert((q2.folders == std::vector<std::string>{ "Work\\Projects\\" }));
+
+        auto q3 = ParseStructuredSearchQuery("folder:\"Work\\Projects\\\" tag:\"my tag\"", 0);
+        assert(q3.hasOperators);
+        assert((q3.folders == std::vector<std::string>{ "Work\\Projects\\" }));
+        assert((q3.includeTags == std::vector<std::string>{ "my tag" }));
+
+        // Interior escaped quotes still work
+        auto q4 = ParseStructuredSearchQuery("title:\"say \\\"hi\\\"\" tag:work", 0);
+        assert(q4.hasOperators);
+        assert((q4.titleTerms == std::vector<std::string>{ "say \"hi\"" }));
+        assert((q4.includeTags == std::vector<std::string>{ "work" }));
+    }
+
+    // 7. 1970-01-01 date parsing in positive/negative UTC offsets and system timezone
+    {
+        auto qPos = ParseStructuredSearchQuery("created:1970-01-01", 480);
+        assert(qPos.hasOperators);
+        assert(qPos.createdFilters.size() == 1);
+        assert(qPos.createdFilters[0].utcMinInclusive == "1969-12-31 16:00:00");
+        assert(qPos.createdFilters[0].utcMaxExclusive == "1970-01-01 16:00:00");
+
+        auto qNeg = ParseStructuredSearchQuery("created:1970-01-01", -480);
+        assert(qNeg.hasOperators);
+        assert(qNeg.createdFilters.size() == 1);
+        assert(qNeg.createdFilters[0].utcMinInclusive == "1970-01-01 08:00:00");
+        assert(qNeg.createdFilters[0].utcMaxExclusive == "1970-01-02 08:00:00");
+
+        auto qSys = ParseStructuredSearchQuery("created:1970-01-01");
+        assert(qSys.hasOperators);
+        assert(qSys.createdFilters.size() == 1);
+        assert(qSys.createdFilters[0].utcMinInclusive.has_value());
+        assert(qSys.createdFilters[0].utcMaxExclusive.has_value());
+    }
+
+    // 8. JumpHighlightQueryUtf8 strips operators and returns empty for filter-only queries
+    {
+        assert(ParseStructuredSearchQuery("release tag:work -draft", 0).JumpHighlightQueryUtf8() == "release");
+        assert(ParseStructuredSearchQuery("\"exact phrase\" folder:Work", 0).JumpHighlightQueryUtf8() == "exact phrase");
+        assert(ParseStructuredSearchQuery("tag:work updated:>=2026-12-01", 0).JumpHighlightQueryUtf8().empty());
+        assert(ParseStructuredSearchQuery("title:plan", 0).JumpHighlightQueryUtf8().empty());
+    }
+
+    // 9. UTF-8 continuation byte validation in DecodeUtf8Lower
+    {
+        // Invalid lead byte followed by valid ASCII must not swallow the ASCII byte
+        const std::u32string d2 = detail::DecodeUtf8Lower(std::string_view("\xC3" "A", 2));
+        assert(d2.size() == 2 && d2[0] == 0xFFFD && d2[1] == U'a');
+
+        const std::u32string d3 = detail::DecodeUtf8Lower(std::string_view("\xE2\x82" "B", 3));
+        assert(d3.size() == 3 && d3[0] == 0xFFFD && d3[1] == 0xFFFD && d3[2] == U'b');
+
+        const std::u32string d4 = detail::DecodeUtf8Lower(std::string_view("\xF0\x9F\x98" "C", 4));
+        assert(d4.size() == 4 && d4[3] == U'c');
+
+        // Overlong 2-byte encoding of '/' (0xC0 0xAF) rejected
+        const std::u32string dOver = detail::DecodeUtf8Lower(std::string_view("\xC0\xAF" "D", 3));
+        assert(dOver.size() == 3 && dOver[0] == 0xFFFD && dOver[1] == 0xFFFD && dOver[2] == U'd');
+
+        // UTF-16 surrogate U+D800 (0xED 0xA0 0x80) rejected
+        const std::u32string dSur = detail::DecodeUtf8Lower(std::string_view("\xED\xA0\x80" "E", 4));
+        assert(dSur.size() == 4 && dSur[0] == 0xFFFD && dSur[3] == U'e');
     }
 }
 
@@ -352,6 +435,40 @@ void TestFolderSubtreeScoping() {
         assert(res.empty());
     }
 
+    // FolderRootID (-2 "全部") vs WebCollectionRootID (-11 "网络收集") disambiguation
+    {
+        InsertFolder(db, 8, -11, "Projects");
+        InsertNote(db, 108, 8, 108, "Clipped Project", "Web clipped budget notes.");
+        InsertNote(db, 109, -11, 109, "Root Web Clip", "Direct web collection budget.");
+
+        // Unqualified folder:Projects matches both roots (102, 103, 104, 107 under -2 and 108 under -11)
+        auto qAll = StructuredSearch::ParseStructuredSearchQuery("folder:Projects budget", 0);
+        auto rAll = StructuredSearch::ExecuteStructuredGlobalSearch(db, qAll);
+        auto idsAll = ExtractPathIds(rAll);
+        assert(std::find(idsAll.begin(), idsAll.end(), 102) != idsAll.end());
+        assert(std::find(idsAll.begin(), idsAll.end(), 108) != idsAll.end());
+
+        // Qualified folder:"网络收集/Projects" matches ONLY WebCollectionRootID (-11)
+        auto qWeb = StructuredSearch::ParseStructuredSearchQuery("folder:\"网络收集/Projects\" budget", 0);
+        auto rWeb = StructuredSearch::ExecuteStructuredGlobalSearch(db, qWeb);
+        assert((ExtractPathIds(rWeb) == std::vector<int>{ 108 }));
+
+        // Qualified folder:"全部/Work/Projects" matches ONLY FolderRootID (-2)
+        auto qFolder = StructuredSearch::ParseStructuredSearchQuery("folder:\"全部/Work/Projects\" budget", 0);
+        auto rFolder = StructuredSearch::ExecuteStructuredGlobalSearch(db, qFolder);
+        auto idsFolder = ExtractPathIds(rFolder);
+        assert(idsFolder.size() == 3);
+        assert(std::find(idsFolder.begin(), idsFolder.end(), 108) == idsFolder.end());
+
+        // Root-level folder:网络收集 matches direct child (109) and subfolder child (108), not FolderRootID notes
+        auto qWebRoot = StructuredSearch::ParseStructuredSearchQuery("folder:网络收集 budget", 0);
+        auto rWebRoot = StructuredSearch::ExecuteStructuredGlobalSearch(db, qWebRoot);
+        auto idsWebRoot = ExtractPathIds(rWebRoot);
+        assert(idsWebRoot.size() == 2);
+        assert(std::find(idsWebRoot.begin(), idsWebRoot.end(), 108) != idsWebRoot.end());
+        assert(std::find(idsWebRoot.begin(), idsWebRoot.end(), 109) != idsWebRoot.end());
+    }
+
     sqlite3_close(db);
 }
 
@@ -448,6 +565,97 @@ void TestTitleFilterAndExclusionInBodyAndTitle() {
         auto parsed = StructuredSearch::ParseStructuredSearchQuery("title:plan details", 0);
         auto res = StructuredSearch::ExecuteStructuredGlobalSearch(db, parsed);
         assert((ExtractPathIds(res) == std::vector<int>{ 1 }));
+    }
+
+    // Non-ASCII case-insensitive body exclusion across FTS5, filter-only, title-only, and Mode 1 title: fast path
+    {
+        InsertTag(db, 10, "drinks");
+        InsertNote(db, 20, -2, 20, "Menu Release", "Fresh Café espresso release.", "2026-12-01 00:00:00", "2026-12-08 10:00:00");
+        InsertNote(db, 21, -2, 21, "Tea Release", "Green tea release.", "2026-12-01 00:00:00", "2026-12-09 10:00:00");
+        InsertNote(db, 22, -2, 22, "Latte Spec", "FRESH CAFÉ LATTE notes.", "2026-12-01 00:00:00", "2026-12-10 10:00:00");
+        AttachTag(db, 20, 10);
+        AttachTag(db, 21, 10);
+        AttachTag(db, 22, 10);
+
+        // Mode 2a (FTS5): body "Café" excluded by -CAFÉ
+        auto qFts = StructuredSearch::ParseStructuredSearchQuery("release -CAFÉ", 0);
+        auto rFts = StructuredSearch::ExecuteStructuredGlobalSearch(db, qFts);
+        auto idsFts = ExtractPathIds(rFts);
+        assert(std::find(idsFts.begin(), idsFts.end(), 20) == idsFts.end());
+        assert(std::find(idsFts.begin(), idsFts.end(), 21) != idsFts.end());
+
+        // Mode 1 (filter-only): tag:drinks -CAFÉ excludes both 20 ("Café") and 22 ("CAFÉ"), keeping 21
+        auto qFilter = StructuredSearch::ParseStructuredSearchQuery("tag:drinks -CAFÉ", 0);
+        auto rFilter = StructuredSearch::ExecuteStructuredGlobalSearch(db, qFilter);
+        assert((ExtractPathIds(rFilter) == std::vector<int>{ 21 }));
+
+        // Mode 1 (title: fast path): title:release -CAFÉ excludes 20 (body) and 5 (title)
+        auto qTitle = StructuredSearch::ParseStructuredSearchQuery("title:release -CAFÉ", 0);
+        auto rTitle = StructuredSearch::ExecuteStructuredGlobalSearch(db, qTitle);
+        auto idsTitle = ExtractPathIds(rTitle);
+        assert(std::find(idsTitle.begin(), idsTitle.end(), 20) == idsTitle.end());
+        assert(std::find(idsTitle.begin(), idsTitle.end(), 5) == idsTitle.end());
+        assert(std::find(idsTitle.begin(), idsTitle.end(), 21) != idsTitle.end());
+
+        // Mode 2b (title-only match): "spec" matches title of 22, body has "CAFÉ", -café excludes it
+        auto qTitleMatch = StructuredSearch::ParseStructuredSearchQuery("spec -café", 0);
+        auto rTitleMatch = StructuredSearch::ExecuteStructuredGlobalSearch(db, qTitleMatch);
+        assert(rTitleMatch.empty());
+    }
+
+    // NUL-byte safety: sqlite3_column_bytes preserves bytes past embedded '\0' in NAME and CONTENT
+    {
+        const std::string nulTitle("Nul\0Note", 8);
+        sqlite3_stmt* stmt = nullptr;
+        assert(sqlite3_prepare_v2(
+            db,
+            "INSERT INTO PATHS (ID, NAME, PARENT_ID, TYPE, NODE_ORDER, STATEICON, NOTE_ID, TRASHED) "
+            "VALUES (30, ?, -2, 0, 0, 0, 30, 0);",
+            -1, &stmt, nullptr) == SQLITE_OK);
+        assert(sqlite3_bind_text(stmt, 1, nulTitle.data(), static_cast<int>(nulTitle.size()), SQLITE_TRANSIENT) == SQLITE_OK);
+        assert(sqlite3_step(stmt) == SQLITE_DONE);
+        sqlite3_finalize(stmt);
+
+        const std::string nulContent("Prefix\0Secret Café", 19);
+        assert(sqlite3_prepare_v2(
+            db,
+            "INSERT INTO NOTES (ID, PATH_ID, CONTENT, CREATE_TIME, MODIFY_TIME) "
+            "VALUES (30, 30, ?, '2026-12-01 00:00:00', '2026-12-11 10:00:00');",
+            -1, &stmt, nullptr) == SQLITE_OK);
+        assert(sqlite3_bind_text(stmt, 1, nulContent.data(), static_cast<int>(nulContent.size()), SQLITE_TRANSIENT) == SQLITE_OK);
+        assert(sqlite3_step(stmt) == SQLITE_DONE);
+        sqlite3_finalize(stmt);
+
+        // Without exclusion: title retains full byte length past '\0' and matches "Note" after '\0'
+        auto qRaw = StructuredSearch::ParseStructuredSearchQuery("title:Note", 0);
+        auto rRaw = StructuredSearch::ExecuteStructuredGlobalSearch(db, qRaw);
+        assert(rRaw.size() == 1);
+        assert(rRaw[0].pathId == 30);
+        assert(rRaw[0].title.size() == nulTitle.size());
+
+        // With non-ASCII exclusion after NUL byte: -CAFÉ still sees "Café" after '\0' and excludes it
+        auto qExcl = StructuredSearch::ParseStructuredSearchQuery("title:Note -CAFÉ", 0);
+        auto rExcl = StructuredSearch::ExecuteStructuredGlobalSearch(db, qExcl);
+        assert(rExcl.empty());
+    }
+
+    // Mode 1 title: fast path avoids querying NOTES when no title matches
+    {
+        int notesReadCount = 0;
+        auto authorizer = [](void* ud, int action, const char* arg1, const char*, const char*, const char*) -> int {
+            if (action == SQLITE_READ && arg1 && std::string_view(arg1) == "NOTES") {
+                ++(*static_cast<int*>(ud));
+            }
+            return SQLITE_OK;
+        };
+        assert(sqlite3_set_authorizer(db, authorizer, &notesReadCount) == SQLITE_OK);
+
+        auto qNoTitle = StructuredSearch::ParseStructuredSearchQuery("title:NoSuchTitleAnywhere", 0);
+        auto rNoTitle = StructuredSearch::ExecuteStructuredGlobalSearch(db, qNoTitle);
+        assert(rNoTitle.empty());
+        assert(notesReadCount == 0);
+
+        sqlite3_set_authorizer(db, nullptr, nullptr);
     }
 
     sqlite3_close(db);
