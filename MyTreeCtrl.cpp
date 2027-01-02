@@ -1874,6 +1874,16 @@ bool MyTreeCtrl::AddWebCollection(const wxString& url, const wxString& title, co
                 return false;
             }
         }
+        if (!content.IsEmpty()){
+            if (!NoteLinkDb::SyncOutgoingLinksInTxn(db, static_cast<int>(newItemID), WxStringToUtf8StdString(content))){
+                _wxLogError("SQL error syncing links for web collection note: %s", sqlite3_errmsg(db));
+                return false;
+            }
+        }
+        if (!NoteLinkDb::RefreshTargetPathIdsForTitleInTxn(db, WxStringToUtf8StdString(newNoteName))){
+            _wxLogError("SQL error refreshing target links for web collection note: %s", sqlite3_errmsg(db));
+            return false;
+        }
         if (!tx.Commit()){
             _wxLogError("SQL commit error in AddWebCollection: %s", tx.LastErrorMessage().c_str());
             return false;
@@ -3539,6 +3549,16 @@ bool MyTreeCtrl::ImportSingleNote(const wxTreeItemId& root, const wxString& file
             return false;
         }
     }
+    if (!noteString.IsEmpty()){
+        if (!NoteLinkDb::SyncOutgoingLinksInTxn(db, static_cast<int>(newItemID), WxStringToUtf8StdString(noteString))){
+            _wxLogError("SQL error syncing links for imported note: %s", sqlite3_errmsg(db));
+            return false;
+        }
+    }
+    if (!NoteLinkDb::RefreshTargetPathIdsForTitleInTxn(db, WxStringToUtf8StdString(name))){
+        _wxLogError("SQL error refreshing target links for imported note: %s", sqlite3_errmsg(db));
+        return false;
+    }
 
     auto noteData = new MyTreeItemData(newItemID, parentID, name, order, TreeIcon::ICON_NOTE, noteID, false, false, false);
     auto noteItem = AppendItem(root, name, TreeIcon::ICON_NOTE, -1, noteData);
@@ -4147,6 +4167,10 @@ wxTreeItemId MyTreeCtrl::FindOrCreateWebCollectionNote(const wxTreeItemId& paren
                 _wxLogError("SQL error updating NOTE_ID: %s", sqlite3_errmsg(db));
                 return wxTreeItemId();
             }
+        }
+        if (!NoteLinkDb::RefreshTargetPathIdsForTitleInTxn(db, WxStringToUtf8StdString(targetText))){
+            _wxLogError("SQL error refreshing target links for web collection note: %s", sqlite3_errmsg(db));
+            return wxTreeItemId();
         }
         if (!tx.Commit()){
             _wxLogError("SQL commit error in FindOrCreateWebCollectionNote: %s", tx.LastErrorMessage().c_str());

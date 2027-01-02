@@ -767,6 +767,193 @@ void TestBatchCacheFunctionalEquivalence() {
     sqlite3_close(dbCached);
     sqlite3_close(dbUncached);
 }
+
+void TestBatchImportAndWebClipLinkSyncInTxn() {
+    sqlite3* db = nullptr;
+    EXPECT_EQ(sqlite3_open(":memory:", &db), SQLITE_OK);
+    EXPECT_TRUE(db != nullptr);
+
+    const char* initSql =
+        "PRAGMA foreign_keys = ON;"
+        SQLITE_CREATE_TABLE_PATHS
+        SQLITE_CREATE_TABLE_NOTES
+        SQLITE_CREATE_TABLE_TAGS
+        SQLITE_CREATE_TABLE_PATHS_TAGS;
+    EXPECT_EQ(sqlite3_exec(db, initSql, nullptr, nullptr, nullptr), SQLITE_OK);
+
+    // Seed an existing note linking to a not-yet-created web collection note [[WebClipTarget]]
+    const char* seedSql =
+        "INSERT INTO PATHS (ID, NAME, PARENT_ID, TYPE, NODE_ORDER, STATEICON, NOTE_ID, TRASHED) VALUES "
+        "(1, 'ExistingNote', -2, 0, 0, 0, 101, 0);"
+        "INSERT INTO NOTES (ID, PATH_ID, CONTENT) VALUES "
+        "(101, 1, 'Waiting for [[WebClipTarget]]');";
+    EXPECT_EQ(sqlite3_exec(db, seedSql, nullptr, nullptr, nullptr), SQLITE_OK);
+
+    // Create NOTE_LINKS table & initial backfill so subsequent inserts run after table already exists
+    EXPECT_TRUE(NoteLinkDb::EnsureNoteLinksSchemaAndBackfill(db));
+
+    // Verify [[WebClipTarget]] starts with NULL TARGET_PATH_ID
+    {
+        sqlite3_stmt* stmt = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(
+            db,
+            "SELECT TARGET_PATH_ID FROM NOTE_LINKS WHERE SOURCE_PATH_ID = 1 AND TARGET_TITLE = 'WebClipTarget';",
+            -1, &stmt, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+        EXPECT_EQ(sqlite3_column_type(stmt, 0), SQLITE_NULL);
+        sqlite3_finalize(stmt);
+    }
+
+    // 1. Batch-insert two mutually linked notes (ImportA <-> ImportB) inside a single transaction
+    //    matching MyTreeCtrl::ImportSingleNote + RecursiveImportFolder
+    EXPECT_EQ(sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr), SQLITE_OK);
+    {
+        const char* insertASql =
+            "INSERT INTO PATHS (ID, NAME, PARENT_ID, TYPE, NODE_ORDER, STATEICON, NOTE_ID, TRASHED) VALUES "
+            "(10, 'ImportA', -2, 0, 1, 0, -1, 0);"
+            "INSERT INTO NOTES (ID, PATH_ID, CONTENT) VALUES "
+            "(110, 10, 'See [[ImportB]] and [[DuplicateTitle]]');"
+            "UPDATE PATHS SET NOTE_ID = 110 WHERE ID = 10;";
+        EXPECT_EQ(sqlite3_exec(db, insertASql, nullptr, nullptr, nullptr), SQLITE_OK);
+        EXPECT_TRUE(NoteLinkDb::SyncOutgoingLinksInTxn(db, 10, "See [[ImportB]] and [[DuplicateTitle]]"));
+        EXPECT_TRUE(NoteLinkDb::RefreshTargetPathIdsForTitleInTxn(db, "ImportA"));
+
+        // Before ImportB is inserted, ImportA -> ImportB has TARGET_PATH_ID = NULL
+        sqlite3_stmt* stmt = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(
+            db,
+            "SELECT TARGET_PATH_ID FROM NOTE_LINKS WHERE SOURCE_PATH_ID = 10 AND TARGET_TITLE = 'ImportB';",
+            -1, &stmt, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+        EXPECT_EQ(sqlite3_column_type(stmt, 0), SQLITE_NULL);
+        sqlite3_finalize(stmt);
+    }
+    {
+        const char* insertBSql =
+            "INSERT INTO PATHS (ID, NAME, PARENT_ID, TYPE, NODE_ORDER, STATEICON, NOTE_ID, TRASHED) VALUES "
+            "(11, 'ImportB', -2, 0, 2, 0, -1, 0);"
+            "INSERT INTO NOTES (ID, PATH_ID, CONTENT) VALUES "
+            "(111, 11, 'Back to [[ImportA]]');"
+            "UPDATE PATHS SET NOTE_ID = 111 WHERE ID = 11;";
+        EXPECT_EQ(sqlite3_exec(db, insertBSql, nullptr, nullptr, nullptr), SQLITE_OK);
+        EXPECT_TRUE(NoteLinkDb::SyncOutgoingLinksInTxn(db, 11, "Back to [[ImportA]]"));
+        EXPECT_TRUE(NoteLinkDb::RefreshTargetPathIdsForTitleInTxn(db, "ImportB"));
+    }
+    EXPECT_EQ(sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr), SQLITE_OK);
+
+    // Both directions must now have resolved TARGET_PATH_IDs
+    {
+        sqlite3_stmt* stmt = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(
+            db,
+            "SELECT TARGET_PATH_ID FROM NOTE_LINKS WHERE SOURCE_PATH_ID = 10 AND TARGET_TITLE = 'ImportB';",
+            -1, &stmt, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+        EXPECT_EQ(sqlite3_column_int(stmt, 0), 11);
+        sqlite3_finalize(stmt);
+    }
+    {
+        sqlite3_stmt* stmt = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(
+            db,
+            "SELECT TARGET_PATH_ID FROM NOTE_LINKS WHERE SOURCE_PATH_ID = 11 AND TARGET_TITLE = 'ImportA';",
+            -1, &stmt, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+        EXPECT_EQ(sqlite3_column_int(stmt, 0), 10);
+        sqlite3_finalize(stmt);
+    }
+
+    // Backlinks must be immediately visible in both directions
+    auto backlinksToB = NoteLinkDb::QueryBacklinksForNote(db, 11, "ImportB");
+    EXPECT_EQ(backlinksToB.size(), 1u);
+    if (!backlinksToB.empty()) {
+        EXPECT_EQ(backlinksToB[0].sourcePathId, 10);
+    }
+    auto backlinksToA = NoteLinkDb::QueryBacklinksForNote(db, 10, "ImportA");
+    EXPECT_EQ(backlinksToA.size(), 1u);
+    if (!backlinksToA.empty()) {
+        EXPECT_EQ(backlinksToA[0].sourcePathId, 11);
+    }
+
+    // 2. Rename ImportB -> ImportBRenamed and verify ImportA is rewritten inside the rename transaction
+    EXPECT_EQ(sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr), SQLITE_OK);
+    EXPECT_EQ(sqlite3_exec(db, "UPDATE PATHS SET NAME = 'ImportBRenamed' WHERE ID = 11;", nullptr, nullptr, nullptr), SQLITE_OK);
+    std::vector<int> modifiedPaths;
+    EXPECT_TRUE(NoteLinkDb::SyncLinksOnNoteRenameInTxn(db, 11, "ImportB", "ImportBRenamed", &modifiedPaths));
+    EXPECT_EQ(sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr), SQLITE_OK);
+
+    EXPECT_EQ(modifiedPaths.size(), 1u);
+    if (!modifiedPaths.empty()) {
+        EXPECT_EQ(modifiedPaths[0], 10);
+    }
+    {
+        sqlite3_stmt* stmt = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(db, "SELECT CONTENT FROM NOTES WHERE ID = 110;", -1, &stmt, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+        EXPECT_EQ(std::string(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0))),
+                  "See [[ImportBRenamed]] and [[DuplicateTitle]]");
+        sqlite3_finalize(stmt);
+    }
+    auto backlinksAfterRename = NoteLinkDb::QueryBacklinksForNote(db, 11, "ImportBRenamed");
+    EXPECT_EQ(backlinksAfterRename.size(), 1u);
+    if (!backlinksAfterRename.empty()) {
+        EXPECT_EQ(backlinksAfterRename[0].sourcePathId, 10);
+    }
+
+    // 3. Duplicate titles keep TARGET_PATH_ID as NULL after RefreshTargetPathIdsForTitleInTxn
+    EXPECT_EQ(sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr), SQLITE_OK);
+    {
+        const char* insertDup1Sql =
+            "INSERT INTO PATHS (ID, NAME, PARENT_ID, TYPE, NODE_ORDER, STATEICON, NOTE_ID, TRASHED) VALUES "
+            "(12, 'DuplicateTitle', -2, 0, 3, 0, 112, 0);"
+            "INSERT INTO NOTES (ID, PATH_ID, CONTENT) VALUES (112, 12, 'First duplicate');";
+        EXPECT_EQ(sqlite3_exec(db, insertDup1Sql, nullptr, nullptr, nullptr), SQLITE_OK);
+        EXPECT_TRUE(NoteLinkDb::RefreshTargetPathIdsForTitleInTxn(db, "DuplicateTitle"));
+
+        const char* insertDup2Sql =
+            "INSERT INTO PATHS (ID, NAME, PARENT_ID, TYPE, NODE_ORDER, STATEICON, NOTE_ID, TRASHED) VALUES "
+            "(13, 'DuplicateTitle', -2, 0, 4, 0, 113, 0);"
+            "INSERT INTO NOTES (ID, PATH_ID, CONTENT) VALUES (113, 13, 'Second duplicate');";
+        EXPECT_EQ(sqlite3_exec(db, insertDup2Sql, nullptr, nullptr, nullptr), SQLITE_OK);
+        EXPECT_TRUE(NoteLinkDb::RefreshTargetPathIdsForTitleInTxn(db, "DuplicateTitle"));
+    }
+    EXPECT_EQ(sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr), SQLITE_OK);
+    {
+        sqlite3_stmt* stmt = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(
+            db,
+            "SELECT TARGET_PATH_ID FROM NOTE_LINKS WHERE SOURCE_PATH_ID = 10 AND TARGET_TITLE = 'DuplicateTitle';",
+            -1, &stmt, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+        EXPECT_EQ(sqlite3_column_type(stmt, 0), SQLITE_NULL);
+        sqlite3_finalize(stmt);
+    }
+
+    // 4. Empty web collection note creation (FindOrCreateWebCollectionNote pattern) resolves existing NULL link
+    EXPECT_EQ(sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr), SQLITE_OK);
+    {
+        const char* insertWebSql =
+            "INSERT INTO PATHS (ID, NAME, PARENT_ID, TYPE, NODE_ORDER, STATEICON, NOTE_ID, TRASHED) VALUES "
+            "(20, 'WebClipTarget', -2, 0, 5, 0, -1, 0);"
+            "INSERT INTO NOTES (ID, PATH_ID, CONTENT) VALUES (120, 20, '');"
+            "UPDATE PATHS SET NOTE_ID = 120 WHERE ID = 20;";
+        EXPECT_EQ(sqlite3_exec(db, insertWebSql, nullptr, nullptr, nullptr), SQLITE_OK);
+        EXPECT_TRUE(NoteLinkDb::RefreshTargetPathIdsForTitleInTxn(db, "WebClipTarget"));
+    }
+    EXPECT_EQ(sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr), SQLITE_OK);
+    {
+        sqlite3_stmt* stmt = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(
+            db,
+            "SELECT TARGET_PATH_ID FROM NOTE_LINKS WHERE SOURCE_PATH_ID = 1 AND TARGET_TITLE = 'WebClipTarget';",
+            -1, &stmt, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+        EXPECT_EQ(sqlite3_column_int(stmt, 0), 20);
+        sqlite3_finalize(stmt);
+    }
+
+    sqlite3_close(db);
+}
 #endif
 
 } // namespace
@@ -783,6 +970,7 @@ int main() {
     TestDeleteRecreateTargetAndRenameSafety();
     TestPathsCoveringIndexQueryPlan();
     TestBatchCacheFunctionalEquivalence();
+    TestBatchImportAndWebClipLinkSyncInTxn();
 #endif
 
     if (g_failures > 0) {
