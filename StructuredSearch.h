@@ -259,7 +259,7 @@ inline std::string_view ColumnTextView(sqlite3_stmt* stmt, int col) {
 
 inline std::string ColumnTextString(sqlite3_stmt* stmt, int col) {
     const std::string_view view = ColumnTextView(stmt, col);
-    return std::string(view.data(), view.size());
+    return std::string(view);
 }
 
 inline bool ContainsIgnoreCaseUtf8(std::string_view haystack, std::string_view needle) {
@@ -530,14 +530,28 @@ struct RawToken {
     bool hadQuotes = false;
 };
 
-inline std::optional<size_t> FindClosingQuote(std::string_view input, size_t openQuotePos) {
+inline bool IsFolderTokenPrefix(std::string_view prefix) {
+    if (!prefix.empty() && prefix.front() == '-') {
+        prefix.remove_prefix(1);
+    }
+    return AsciiLower(prefix) == "folder:";
+}
+
+inline std::optional<size_t> FindClosingQuote(
+    std::string_view input,
+    size_t openQuotePos,
+    bool treatTrailingBackslashAsLiteral) {
     const size_t n = input.size();
     size_t j = openQuotePos + 1;
     while (j < n) {
+        if (input[j] == '\\' && j + 1 < n && input[j + 1] == '\\') {
+            j += 2;
+            continue;
+        }
         if (input[j] == '\\' && j + 1 < n && input[j + 1] == '"') {
-            // A trailing \" immediately before end-of-input or whitespace (e.g. folder:"C:\Notes\" tag:work)
-            // closes the quoted segment while preserving the trailing backslash.
-            if (j + 2 == n || IsAsciiSpace(input[j + 2])) {
+            // For folder: tokens, a trailing \" immediately before end-of-input or whitespace
+            // (e.g. folder:"C:\Notes\" tag:work) closes the quote while preserving the backslash.
+            if (treatTrailingBackslashAsLiteral && (j + 2 == n || IsAsciiSpace(input[j + 2]))) {
                 return j + 1;
             }
             j += 2;
@@ -554,7 +568,7 @@ inline std::optional<size_t> FindClosingQuote(std::string_view input, size_t ope
 // Tokenizes input on ASCII whitespace while keeping quoted segments together,
 // including operator values such as tag:"project alpha" or -"draft copy".
 // Unclosed quotes are treated as literal characters so subsequent operators are not swallowed,
-// and trailing Windows path backslashes (e.g. folder:"C:\Notes\") close the quote cleanly.
+// and trailing Windows path backslashes in folder: tokens (e.g. folder:"C:\Notes\") close cleanly.
 inline std::vector<RawToken> TokenizeSearchInput(std::string_view input) {
     std::vector<RawToken> tokens;
     size_t i = 0;
@@ -571,11 +585,21 @@ inline std::vector<RawToken> TokenizeSearchInput(std::string_view input) {
         std::string unquoted;
         bool inQuotes = false;
         bool hadQuotes = false;
+        bool treatTrailingBackslashAsLiteral = false;
         while (i < n) {
             char ch = input[i];
             if (inQuotes) {
+                if (ch == '\\' && i + 1 < n && input[i + 1] == '\\') {
+                    if (treatTrailingBackslashAsLiteral) {
+                        unquoted.append("\\\\");
+                    } else {
+                        unquoted.push_back('\\');
+                    }
+                    i += 2;
+                    continue;
+                }
                 if (ch == '\\' && i + 1 < n && input[i + 1] == '"') {
-                    if (i + 2 == n || IsAsciiSpace(input[i + 2])) {
+                    if (treatTrailingBackslashAsLiteral && (i + 2 == n || IsAsciiSpace(input[i + 2]))) {
                         unquoted.push_back('\\');
                         inQuotes = false;
                         i += 2;
@@ -596,11 +620,15 @@ inline std::vector<RawToken> TokenizeSearchInput(std::string_view input) {
                 if (IsAsciiSpace(ch)) {
                     break;
                 }
-                if (ch == '"' && FindClosingQuote(input, i).has_value()) {
-                    inQuotes = true;
-                    hadQuotes = true;
-                    ++i;
-                    continue;
+                if (ch == '"') {
+                    const bool isFolderPrefix = IsFolderTokenPrefix(unquoted);
+                    if (FindClosingQuote(input, i, isFolderPrefix).has_value()) {
+                        inQuotes = true;
+                        hadQuotes = true;
+                        treatTrailingBackslashAsLiteral = isFolderPrefix;
+                        ++i;
+                        continue;
+                    }
                 }
                 unquoted.push_back(ch);
                 ++i;

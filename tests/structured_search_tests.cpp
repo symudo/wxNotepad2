@@ -257,6 +257,22 @@ void TestParserOperatorsAndQuotes() {
         assert(q4.hasOperators);
         assert((q4.titleTerms == std::vector<std::string>{ "say \"hi\"" }));
         assert((q4.includeTags == std::vector<std::string>{ "work" }));
+
+        // Non-folder \" followed by whitespace must not close the quote prematurely
+        auto q5 = ParseStructuredSearchQuery("title:\"foo\\\" bar\" tag:work", 0);
+        assert(q5.hasOperators);
+        assert((q5.titleTerms == std::vector<std::string>{ "foo\" bar" }));
+        assert((q5.includeTags == std::vector<std::string>{ "work" }));
+        assert(q5.freeTerms.empty());
+
+        auto q6 = ParseStructuredSearchQuery("\"say \\\" hi\"", 0);
+        assert((q6.freeTerms == std::vector<std::string>{ "say \" hi" }));
+
+        // Escaped double backslash before closing quote in folder: token closes cleanly
+        auto q7 = ParseStructuredSearchQuery("folder:\"C:\\Notes\\\\\" tag:work", 0);
+        assert(q7.hasOperators);
+        assert((q7.folders == std::vector<std::string>{ "C:\\Notes\\\\" }));
+        assert((q7.includeTags == std::vector<std::string>{ "work" }));
     }
 
     // 7. 1970-01-01 date parsing in positive/negative UTC offsets and system timezone
@@ -704,8 +720,19 @@ void TestPlainTextRankingParityAndSqlInjectionSafety() {
         assert(!res[3].fromFts);
     }
 
-    // SQL injection resilience
+    // SQL injection resilience and NULL content safety for ColumnTextString
     {
+        InsertNote(
+            db, 5, -2, 5, "空正文NULL算法",
+            std::nullopt,
+            "2026-12-01 00:00:00", "2026-12-05 00:00:00"
+        );
+        sqlite3_stmt* nullStmt = nullptr;
+        assert(sqlite3_prepare_v2(db, "SELECT CONTENT FROM NOTES WHERE ID = 5;", -1, &nullStmt, nullptr) == SQLITE_OK);
+        assert(sqlite3_step(nullStmt) == SQLITE_ROW);
+        assert(StructuredSearch::detail::ColumnTextString(nullStmt, 0).empty());
+        sqlite3_finalize(nullStmt);
+
         auto parsed = StructuredSearch::ParseStructuredSearchQuery(
             "tag:\"a' OR 1=1; DROP TABLE NOTES;--\" folder:\"' OR 1=1\" -\"'; DELETE FROM PATHS;--\"",
             0
@@ -713,10 +740,10 @@ void TestPlainTextRankingParityAndSqlInjectionSafety() {
         auto res = StructuredSearch::ExecuteStructuredGlobalSearch(db, parsed);
         assert(res.empty());
 
-        // Verify tables are completely intact
+        // Verify tables are completely intact (including NULL-content note)
         auto checkParsed = StructuredSearch::ParseStructuredSearchQuery("算法", 0);
         auto checkRes = StructuredSearch::ExecuteStructuredGlobalSearch(db, checkParsed);
-        assert(checkRes.size() == 4);
+        assert(checkRes.size() == 5);
     }
 
     sqlite3_close(db);
