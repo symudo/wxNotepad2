@@ -6,7 +6,9 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -547,6 +549,224 @@ void TestDeleteRecreateTargetAndRenameSafety() {
 
     sqlite3_close(db);
 }
+
+std::string ExplainQueryPlanDetail(sqlite3* db, const char* querySql) {
+    std::string plan;
+    std::string explainSql = std::string("EXPLAIN QUERY PLAN ") + querySql;
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db, explainSql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        return plan;
+    }
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        const unsigned char* detail = sqlite3_column_text(stmt, 3);
+        if (detail) {
+            if (!plan.empty()) {
+                plan.push_back('\n');
+            }
+            plan.append(reinterpret_cast<const char*>(detail));
+        }
+    }
+    sqlite3_finalize(stmt);
+    return plan;
+}
+
+void TestPathsCoveringIndexQueryPlan() {
+    const char* resolveSql =
+        "SELECT ID FROM PATHS "
+        "WHERE NAME = ? AND NOTE_ID != -1 AND TRASHED = 0 "
+        "LIMIT 2;";
+    const char* renameDupSql =
+        "SELECT 1 FROM PATHS "
+        "WHERE NAME = ? AND ID != ? AND NOTE_ID != -1 AND TRASHED = 0 "
+        "LIMIT 1;";
+    const std::string expectedCovering = "USING COVERING INDEX IDX_PATHS_NAME_TRASHED_NOTE";
+
+    // 1. Verify SQLITE_CREATE_CORE_INDEXES creates IDX_PATHS_NAME_TRASHED_NOTE
+    {
+        sqlite3* db = nullptr;
+        EXPECT_EQ(sqlite3_open(":memory:", &db), SQLITE_OK);
+        EXPECT_TRUE(db != nullptr);
+
+        const char* initSql =
+            "PRAGMA foreign_keys = ON;"
+            SQLITE_CREATE_TABLE_PATHS
+            SQLITE_CREATE_TABLE_NOTES
+            SQLITE_CREATE_TABLE_NOTE_REVISIONS
+            SQLITE_CREATE_TABLE_TAGS
+            SQLITE_CREATE_TABLE_PATHS_TAGS
+            SQLITE_CREATE_CORE_INDEXES;
+        EXPECT_EQ(sqlite3_exec(db, initSql, nullptr, nullptr, nullptr), SQLITE_OK);
+
+        const std::string resolvePlan = ExplainQueryPlanDetail(db, resolveSql);
+        const std::string renamePlan = ExplainQueryPlanDetail(db, renameDupSql);
+        EXPECT_TRUE(resolvePlan.find(expectedCovering) != std::string::npos);
+        EXPECT_TRUE(renamePlan.find(expectedCovering) != std::string::npos);
+
+        // Regression check: dropping IDX_PATHS_NAME_TRASHED_NOTE removes covering index usage
+        EXPECT_EQ(sqlite3_exec(db, "DROP INDEX IDX_PATHS_NAME_TRASHED_NOTE;", nullptr, nullptr, nullptr), SQLITE_OK);
+        const std::string resolvePlanDropped = ExplainQueryPlanDetail(db, resolveSql);
+        const std::string renamePlanDropped = ExplainQueryPlanDetail(db, renameDupSql);
+        EXPECT_TRUE(resolvePlanDropped.find(expectedCovering) == std::string::npos);
+        EXPECT_TRUE(renamePlanDropped.find(expectedCovering) == std::string::npos);
+
+        sqlite3_close(db);
+    }
+
+    // 2. Verify EnsureNoteLinksSchemaAndBackfill creates IDX_PATHS_NAME_TRASHED_NOTE idempotently
+    //    even on an existing database that already had NOTE_LINKS without the new index.
+    {
+        sqlite3* db = nullptr;
+        EXPECT_EQ(sqlite3_open(":memory:", &db), SQLITE_OK);
+        EXPECT_TRUE(db != nullptr);
+
+        const char* preUpgradeSql =
+            "PRAGMA foreign_keys = ON;"
+            SQLITE_CREATE_TABLE_PATHS
+            SQLITE_CREATE_TABLE_NOTES
+            SQLITE_CREATE_TABLE_NOTE_LINKS;
+        EXPECT_EQ(sqlite3_exec(db, preUpgradeSql, nullptr, nullptr, nullptr), SQLITE_OK);
+
+        // Before EnsureNoteLinksSchemaAndBackfill, index does not exist
+        EXPECT_TRUE(ExplainQueryPlanDetail(db, resolveSql).find(expectedCovering) == std::string::npos);
+
+        EXPECT_TRUE(NoteLinkDb::EnsureNoteLinksSchemaAndBackfill(db));
+        EXPECT_TRUE(ExplainQueryPlanDetail(db, resolveSql).find(expectedCovering) != std::string::npos);
+        EXPECT_TRUE(ExplainQueryPlanDetail(db, renameDupSql).find(expectedCovering) != std::string::npos);
+
+        // Calling again is idempotent
+        EXPECT_TRUE(NoteLinkDb::EnsureNoteLinksSchemaAndBackfill(db));
+        EXPECT_TRUE(ExplainQueryPlanDetail(db, resolveSql).find(expectedCovering) != std::string::npos);
+
+        sqlite3_close(db);
+    }
+}
+
+using NoteLinkRow = std::tuple<int, std::optional<int>, std::string, std::string>;
+
+std::vector<NoteLinkRow> DumpAllNoteLinks(sqlite3* db) {
+    std::vector<NoteLinkRow> rows;
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql =
+        "SELECT SOURCE_PATH_ID, TARGET_PATH_ID, TARGET_TITLE, RAW_TEXT "
+        "FROM NOTE_LINKS "
+        "ORDER BY SOURCE_PATH_ID ASC, TARGET_PATH_ID ASC, TARGET_TITLE ASC, RAW_TEXT ASC;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        return rows;
+    }
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        int sourceId = sqlite3_column_int(stmt, 0);
+        std::optional<int> targetId;
+        if (sqlite3_column_type(stmt, 1) != SQLITE_NULL) {
+            targetId = sqlite3_column_int(stmt, 1);
+        }
+        std::string targetTitle;
+        if (const unsigned char* t = sqlite3_column_text(stmt, 2)) {
+            targetTitle.assign(reinterpret_cast<const char*>(t), static_cast<size_t>(sqlite3_column_bytes(stmt, 2)));
+        }
+        std::string rawText;
+        if (const unsigned char* r = sqlite3_column_text(stmt, 3)) {
+            rawText.assign(reinterpret_cast<const char*>(r), static_cast<size_t>(sqlite3_column_bytes(stmt, 3)));
+        }
+        rows.emplace_back(sourceId, targetId, std::move(targetTitle), std::move(rawText));
+    }
+    sqlite3_finalize(stmt);
+    return rows;
+}
+
+void SeedEquivalenceDb(sqlite3* db) {
+    const char* initSql =
+        "PRAGMA foreign_keys = ON;"
+        SQLITE_CREATE_TABLE_PATHS
+        SQLITE_CREATE_TABLE_NOTES
+        SQLITE_CREATE_TABLE_TAGS
+        SQLITE_CREATE_TABLE_PATHS_TAGS;
+    EXPECT_EQ(sqlite3_exec(db, initSql, nullptr, nullptr, nullptr), SQLITE_OK);
+
+    const char* seedSql =
+        "INSERT INTO PATHS (ID, NAME, PARENT_ID, TYPE, NODE_ORDER, STATEICON, NOTE_ID, TRASHED) VALUES "
+        "(1, 'FolderOnly', -2, 1, 0, 0, -1, 0),"
+        "(2, 'UniqueTarget', -2, 0, 1, 0, 102, 0),"
+        "(3, 'DupTitle', -2, 0, 2, 0, 103, 0),"
+        "(4, 'DupTitle', -2, 0, 3, 0, 104, 0),"
+        "(5, 'TrashedTarget', -3, 0, 0, 0, 105, 1),"
+        "(6, 'SharedTarget', -2, 0, 4, 0, 106, 0),"
+        "(7, 'SrcA', -2, 0, 5, 0, 107, 0),"
+        "(8, 'SrcB', -2, 0, 6, 0, 108, 0),"
+        "(9, 'SrcC', -2, 0, 7, 0, 109, 0);"
+        "INSERT INTO NOTES (ID, PATH_ID, CONTENT) VALUES "
+        "(102, 2, 'Unique body'),"
+        "(103, 3, 'Dup 1'),"
+        "(104, 4, 'Dup 2'),"
+        "(105, 5, 'Trashed body'),"
+        "(106, 6, 'Shared body'),"
+        "(107, 7, 'Links: [[UniqueTarget]], [[DupTitle]], [[TrashedTarget]], [[Missing]], [[SharedTarget]], note://2, note://1, note://999'),"
+        "(108, 8, 'Links: [[SharedTarget|Alias]], [[UniqueTarget]], [[DupTitle]], note://2, note://6'),"
+        "(109, 9, 'Links: [[SharedTarget]], [[TrashedTarget]], note://5, note://6');";
+    EXPECT_EQ(sqlite3_exec(db, seedSql, nullptr, nullptr, nullptr), SQLITE_OK);
+}
+
+void TestBatchCacheFunctionalEquivalence() {
+    // Compare indexed + shared-cache execution against unindexed + uncached (cache = nullptr) execution
+    sqlite3* dbCached = nullptr;
+    sqlite3* dbUncached = nullptr;
+    EXPECT_EQ(sqlite3_open(":memory:", &dbCached), SQLITE_OK);
+    EXPECT_EQ(sqlite3_open(":memory:", &dbUncached), SQLITE_OK);
+    SeedEquivalenceDb(dbCached);
+    SeedEquivalenceDb(dbUncached);
+
+    // 1. Backfill on dbCached (uses IDX_PATHS_NAME_TRASHED_NOTE + shared LinkResolveCache)
+    EXPECT_TRUE(NoteLinkDb::EnsureNoteLinksSchemaAndBackfill(dbCached));
+
+    // Manual unindexed + uncached backfill on dbUncached
+    EXPECT_EQ(sqlite3_exec(dbUncached, SQLITE_CREATE_TABLE_NOTE_LINKS, nullptr, nullptr, nullptr), SQLITE_OK);
+    EXPECT_EQ(sqlite3_exec(dbUncached, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr), SQLITE_OK);
+    {
+        sqlite3_stmt* sel = nullptr;
+        EXPECT_EQ(sqlite3_prepare_v2(dbUncached, "SELECT PATH_ID, CONTENT FROM NOTES;", -1, &sel, nullptr), SQLITE_OK);
+        while (sqlite3_step(sel) == SQLITE_ROW) {
+            int pathId = sqlite3_column_int(sel, 0);
+            const unsigned char* txt = sqlite3_column_text(sel, 1);
+            int len = sqlite3_column_bytes(sel, 1);
+            if (txt && len > 0) {
+                std::string_view sv(reinterpret_cast<const char*>(txt), static_cast<size_t>(len));
+                EXPECT_TRUE(NoteLinkDb::SyncOutgoingLinksInTxn(dbUncached, pathId, sv, nullptr));
+            }
+        }
+        sqlite3_finalize(sel);
+    }
+    EXPECT_EQ(sqlite3_exec(dbUncached, "COMMIT;", nullptr, nullptr, nullptr), SQLITE_OK);
+
+    EXPECT_EQ(DumpAllNoteLinks(dbCached), DumpAllNoteLinks(dbUncached));
+
+    // 2. Single-note save with shared cache vs nullptr cache
+    const std::string editedContent =
+        "Edited [[UniqueTarget]] [[UniqueTarget|Again]] [[DupTitle]] [[TrashedTarget]] [[SharedTarget]] note://2 note://1 note://999";
+    EXPECT_EQ(sqlite3_exec(dbCached, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr), SQLITE_OK);
+    EXPECT_EQ(sqlite3_exec(dbUncached, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr), SQLITE_OK);
+    NoteLinkDb::LinkResolveCache sharedCache;
+    EXPECT_TRUE(NoteLinkDb::SyncOutgoingLinksInTxn(dbCached, 7, editedContent, &sharedCache));
+    EXPECT_TRUE(NoteLinkDb::SyncOutgoingLinksInTxn(dbCached, 8, editedContent, &sharedCache));
+    EXPECT_TRUE(NoteLinkDb::SyncOutgoingLinksInTxn(dbUncached, 7, editedContent, nullptr));
+    EXPECT_TRUE(NoteLinkDb::SyncOutgoingLinksInTxn(dbUncached, 8, editedContent, nullptr));
+    EXPECT_EQ(sqlite3_exec(dbCached, "COMMIT;", nullptr, nullptr, nullptr), SQLITE_OK);
+    EXPECT_EQ(sqlite3_exec(dbUncached, "COMMIT;", nullptr, nullptr, nullptr), SQLITE_OK);
+
+    EXPECT_EQ(DumpAllNoteLinks(dbCached), DumpAllNoteLinks(dbUncached));
+    EXPECT_FALSE(sharedCache.titleResolveCache.empty());
+    EXPECT_FALSE(sharedCache.idExistsCache.empty());
+
+    // 3. Rename SharedTarget (ID=6) -> SharedRenamed on both DBs (dbUncached has no covering index)
+    for (sqlite3* db : { dbCached, dbUncached }) {
+        EXPECT_EQ(sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_exec(db, "UPDATE PATHS SET NAME = 'SharedRenamed' WHERE ID = 6;", nullptr, nullptr, nullptr), SQLITE_OK);
+        EXPECT_TRUE(NoteLinkDb::SyncLinksOnNoteRenameInTxn(db, 6, "SharedTarget", "SharedRenamed"));
+        EXPECT_EQ(sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr), SQLITE_OK);
+    }
+    EXPECT_EQ(DumpAllNoteLinks(dbCached), DumpAllNoteLinks(dbUncached));
+
+    sqlite3_close(dbCached);
+    sqlite3_close(dbUncached);
+}
 #endif
 
 } // namespace
@@ -561,6 +781,8 @@ int main() {
 #ifdef NOTE_LINK_TESTS_WITH_SQLITE
     TestSqliteLinkGraphBackfillBacklinksAndRename();
     TestDeleteRecreateTargetAndRenameSafety();
+    TestPathsCoveringIndexQueryPlan();
+    TestBatchCacheFunctionalEquivalence();
 #endif
 
     if (g_failures > 0) {
