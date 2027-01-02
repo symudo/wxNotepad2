@@ -50,20 +50,197 @@ inline std::string TrimWhitespaceUtf8(std::string_view input) {
     return std::string(input.substr(start, end - start));
 }
 
+// Headless 1:1 Unicode simple-lowercasing fallback used when no caller-provided
+// lowercaser (e.g. wxString::Lower) is supplied. Covers ASCII, Latin-1 Supplement,
+// Latin Extended-A/B, Greek & Coptic, Cyrillic, Latin Extended Additional (including
+// U+1E9E 'ẞ' -> 'ß'), and Fullwidth Latin 'Ａ'-'Ｚ'. Locale-specific or multi-code-point
+// expansions (e.g. Turkish dotted/dotless I rules) are handled by injecting a caller
+// lowercasing callback into RunGlobalSearchQuery.
 inline char32_t LowerUnicodeCodePoint(char32_t cp) {
     if (cp >= U'A' && cp <= U'Z') {
         return cp + (U'a' - U'A');
     }
+    // Latin-1 Supplement
     if ((cp >= 0x00C0 && cp <= 0x00D6) || (cp >= 0x00D8 && cp <= 0x00DE)) {
         return cp + 0x20;
     }
-    if (cp >= 0x0391 && cp <= 0x03A9 && cp != 0x03A2) {
+    // Latin Extended-A
+    if (cp >= 0x0100 && cp <= 0x012E && (cp % 2 == 0)) {
+        return cp + 1;
+    }
+    if (cp == 0x0130) { // 'İ' -> 'i'
+        return U'i';
+    }
+    if (cp >= 0x0132 && cp <= 0x0136 && (cp % 2 == 0)) {
+        return cp + 1;
+    }
+    if (cp >= 0x0139 && cp <= 0x0147 && (cp % 2 == 1)) {
+        return cp + 1;
+    }
+    if (cp >= 0x014A && cp <= 0x0176 && (cp % 2 == 0)) {
+        return cp + 1;
+    }
+    if (cp == 0x0178) { // 'Ÿ' -> 'ÿ'
+        return 0x00FF;
+    }
+    if (cp >= 0x0179 && cp <= 0x017D && (cp % 2 == 1)) {
+        return cp + 1;
+    }
+    // Latin Extended-B
+    if (cp >= 0x01CD && cp <= 0x01DB && (cp % 2 == 1)) {
+        return cp + 1;
+    }
+    if (cp >= 0x01DE && cp <= 0x01EE && (cp % 2 == 0)) {
+        return cp + 1;
+    }
+    if (cp == 0x01F1 || cp == 0x01F2) {
+        return 0x01F3;
+    }
+    if (cp == 0x01F4) {
+        return 0x01F5;
+    }
+    if (cp >= 0x01F8 && cp <= 0x021E && (cp % 2 == 0)) {
+        return cp + 1;
+    }
+    if (cp >= 0x0222 && cp <= 0x0232 && (cp % 2 == 0)) {
+        return cp + 1;
+    }
+    if (cp >= 0x0246 && cp <= 0x024E && (cp % 2 == 0)) {
+        return cp + 1;
+    }
+    switch (cp) {
+    case 0x0182: case 0x0184: case 0x0187: case 0x018B: case 0x0191: case 0x0198:
+    case 0x01A0: case 0x01A2: case 0x01A4: case 0x01A7: case 0x01AC: case 0x01AF:
+    case 0x01B3: case 0x01B5: case 0x01B8: case 0x01BC: case 0x023B: case 0x0241:
+        return cp + 1;
+    case 0x01C4: case 0x01C5:
+        return 0x01C6;
+    case 0x01C7: case 0x01C8:
+        return 0x01C9;
+    case 0x01CA: case 0x01CB:
+        return 0x01CC;
+    default:
+        break;
+    }
+    // Greek and Coptic
+    if (cp == 0x0386) {
+        return 0x03AC;
+    }
+    if (cp >= 0x0388 && cp <= 0x038A) {
+        return cp + 0x25;
+    }
+    if (cp == 0x038C) {
+        return 0x03CC;
+    }
+    if (cp >= 0x038E && cp <= 0x038F) {
+        return cp + 0x3F;
+    }
+    if ((cp >= 0x0391 && cp <= 0x03A1) || (cp >= 0x03A3 && cp <= 0x03AB)) {
         return cp + 0x20;
+    }
+    // Cyrillic
+    if (cp >= 0x0400 && cp <= 0x040F) {
+        return cp + 0x50;
     }
     if (cp >= 0x0410 && cp <= 0x042F) {
         return cp + 0x20;
     }
+    if (cp >= 0x0460 && cp <= 0x0480 && (cp % 2 == 0)) {
+        return cp + 1;
+    }
+    if (cp >= 0x048A && cp <= 0x04BE && (cp % 2 == 0)) {
+        return cp + 1;
+    }
+    if (cp >= 0x04C1 && cp <= 0x04CD && (cp % 2 == 1)) {
+        return cp + 1;
+    }
+    if (cp >= 0x04D0 && cp <= 0x04FE && (cp % 2 == 0)) {
+        return cp + 1;
+    }
+    // Latin Extended Additional (including U+1E9E 'ẞ' -> U+00DF 'ß')
+    if (cp >= 0x1E00 && cp <= 0x1E94 && (cp % 2 == 0)) {
+        return cp + 1;
+    }
+    if (cp == 0x1E9E) {
+        return 0x00DF;
+    }
+    if (cp >= 0x1EA0 && cp <= 0x1EFE && (cp % 2 == 0)) {
+        return cp + 1;
+    }
+    // Fullwidth Latin 'Ａ'-'Ｚ' -> 'ａ'-'ｚ'
+    if (cp >= 0xFF21 && cp <= 0xFF3A) {
+        return cp + 0x20;
+    }
     return cp;
+}
+
+// Decodes one RFC 3629 UTF-8 code point starting at utf8[pos].
+// Validates continuation bytes ((b & 0xC0) == 0x80), rejects overlong encodings,
+// UTF-16 surrogates (U+D800..U+DFFF), and code points above U+10FFFF.
+// On malformed input, sets outValid = false, outCp = raw lead byte, and returns 1
+// so valid following bytes are never silently consumed.
+inline size_t DecodeNextUtf8CodePoint(
+    std::string_view utf8,
+    size_t pos,
+    char32_t& outCp,
+    bool& outValid) {
+    auto isContinuation = [](unsigned char b) noexcept {
+        return (b & 0xC0u) == 0x80u;
+    };
+
+    const unsigned char c = static_cast<unsigned char>(utf8[pos]);
+    if (c < 0x80u) {
+        outCp = c;
+        outValid = true;
+        return 1;
+    }
+    // 2-byte sequence: 0xC2..0xDF (0xC0 and 0xC1 are always overlong)
+    if (c >= 0xC2u && c <= 0xDFu && pos + 1 < utf8.size()) {
+        const unsigned char b1 = static_cast<unsigned char>(utf8[pos + 1]);
+        if (isContinuation(b1)) {
+            outCp = (static_cast<char32_t>(c & 0x1Fu) << 6) |
+                    static_cast<char32_t>(b1 & 0x3Fu);
+            outValid = true;
+            return 2;
+        }
+    }
+    // 3-byte sequence: 0xE0..0xEF (reject overlong E0 80..9F and surrogates ED A0..BF)
+    if (c >= 0xE0u && c <= 0xEFu && pos + 2 < utf8.size()) {
+        const unsigned char b1 = static_cast<unsigned char>(utf8[pos + 1]);
+        const unsigned char b2 = static_cast<unsigned char>(utf8[pos + 2]);
+        const bool validLead =
+            !(c == 0xE0u && b1 < 0xA0u) &&
+            !(c == 0xEDu && b1 > 0x9Fu);
+        if (isContinuation(b1) && isContinuation(b2) && validLead) {
+            outCp = (static_cast<char32_t>(c & 0x0Fu) << 12) |
+                    (static_cast<char32_t>(b1 & 0x3Fu) << 6) |
+                    static_cast<char32_t>(b2 & 0x3Fu);
+            outValid = true;
+            return 3;
+        }
+    }
+    // 4-byte sequence: 0xF0..0xF4 (reject overlong F0 80..8F and > U+10FFFF F4 90..BF)
+    if (c >= 0xF0u && c <= 0xF4u && pos + 3 < utf8.size()) {
+        const unsigned char b1 = static_cast<unsigned char>(utf8[pos + 1]);
+        const unsigned char b2 = static_cast<unsigned char>(utf8[pos + 2]);
+        const unsigned char b3 = static_cast<unsigned char>(utf8[pos + 3]);
+        const bool validLead =
+            !(c == 0xF0u && b1 < 0x90u) &&
+            !(c == 0xF4u && b1 > 0x8Fu);
+        if (isContinuation(b1) && isContinuation(b2) && isContinuation(b3) && validLead) {
+            outCp = (static_cast<char32_t>(c & 0x07u) << 18) |
+                    (static_cast<char32_t>(b1 & 0x3Fu) << 12) |
+                    (static_cast<char32_t>(b2 & 0x3Fu) << 6) |
+                    static_cast<char32_t>(b3 & 0x3Fu);
+            outValid = true;
+            return 4;
+        }
+    }
+
+    // Malformed UTF-8 byte: fall back byte-by-byte without case-folding raw high bytes.
+    outCp = c;
+    outValid = false;
+    return 1;
 }
 
 inline std::u32string DecodeUtf8Lower(std::string_view utf8) {
@@ -71,31 +248,11 @@ inline std::u32string DecodeUtf8Lower(std::string_view utf8) {
     out.reserve(utf8.size());
     size_t i = 0;
     while (i < utf8.size()) {
-        const unsigned char c = static_cast<unsigned char>(utf8[i]);
         char32_t cp = 0;
-        if (c < 0x80) {
-            cp = c;
-            ++i;
-        } else if ((c & 0xE0) == 0xC0 && i + 1 < utf8.size()) {
-            cp = (static_cast<char32_t>(c & 0x1F) << 6) |
-                 static_cast<char32_t>(static_cast<unsigned char>(utf8[i + 1]) & 0x3F);
-            i += 2;
-        } else if ((c & 0xF0) == 0xE0 && i + 2 < utf8.size()) {
-            cp = (static_cast<char32_t>(c & 0x0F) << 12) |
-                 (static_cast<char32_t>(static_cast<unsigned char>(utf8[i + 1]) & 0x3F) << 6) |
-                 static_cast<char32_t>(static_cast<unsigned char>(utf8[i + 2]) & 0x3F);
-            i += 3;
-        } else if ((c & 0xF8) == 0xF0 && i + 3 < utf8.size()) {
-            cp = (static_cast<char32_t>(c & 0x07) << 18) |
-                 (static_cast<char32_t>(static_cast<unsigned char>(utf8[i + 1]) & 0x3F) << 12) |
-                 (static_cast<char32_t>(static_cast<unsigned char>(utf8[i + 2]) & 0x3F) << 6) |
-                 static_cast<char32_t>(static_cast<unsigned char>(utf8[i + 3]) & 0x3F);
-            i += 4;
-        } else {
-            cp = c;
-            ++i;
-        }
-        out.push_back(LowerUnicodeCodePoint(cp));
+        bool valid = false;
+        const size_t step = DecodeNextUtf8CodePoint(utf8, i, cp, valid);
+        out.push_back(valid ? LowerUnicodeCodePoint(cp) : cp);
+        i += step;
     }
     return out;
 }
@@ -118,18 +275,9 @@ inline std::string TruncateUtf8Preview(std::string_view utf8) {
     size_t i = 0;
     while (i < utf8.size()) {
         cpOffsets.push_back(i);
-        const unsigned char c = static_cast<unsigned char>(utf8[i]);
-        if (c < 0x80) {
-            i += 1;
-        } else if ((c & 0xE0) == 0xC0 && i + 1 < utf8.size()) {
-            i += 2;
-        } else if ((c & 0xF0) == 0xE0 && i + 2 < utf8.size()) {
-            i += 3;
-        } else if ((c & 0xF8) == 0xF0 && i + 3 < utf8.size()) {
-            i += 4;
-        } else {
-            i += 1;
-        }
+        char32_t cp = 0;
+        bool valid = false;
+        i += DecodeNextUtf8CodePoint(utf8, i, cp, valid);
     }
     if (cpOffsets.size() <= MAX_PREVIEW_LEN) {
         return std::string(utf8);
@@ -354,7 +502,8 @@ inline std::vector<CardViewHelpers::SearchResultEntry> RunGlobalSearchQuery(
     std::string_view rawQueryUtf8,
     const std::unordered_map<int, ActiveNoteInfo>& activeNotes,
     const std::function<std::string(std::string_view)>& previewFormatter = {},
-    SearchDiagnostics* outDiagnostics = nullptr) {
+    SearchDiagnostics* outDiagnostics = nullptr,
+    const std::function<std::string(std::string_view)>& titleLowercaser = {}) {
     if (outDiagnostics) {
         outDiagnostics->ftsError.clear();
         outDiagnostics->titlePreviewError.clear();
@@ -375,14 +524,18 @@ inline std::vector<CardViewHelpers::SearchResultEntry> RunGlobalSearchQuery(
     // 2. Supplement with case-insensitive title matches and batched preview loading
     const std::string trimmedFind = TrimWhitespaceUtf8(rawQueryUtf8);
     if (!trimmedFind.empty()) {
-        const std::u32string lowerFind = DecodeUtf8Lower(trimmedFind);
+        const std::string customLowerFind = titleLowercaser ? titleLowercaser(trimmedFind) : std::string{};
+        const std::u32string fallbackLowerFind = titleLowercaser ? std::u32string{} : DecodeUtf8Lower(trimmedFind);
         std::vector<ActiveNoteInfo> titleOnlyMatches;
 
         for (const auto& [pathId, info] : activeNotes) {
             if (pathId <= 0 || info.noteId <= 0) {
                 continue;
             }
-            if (!ContainsCaseInsensitiveUtf8(info.titleUtf8, lowerFind)) {
+            const bool titleMatches = titleLowercaser
+                ? (!customLowerFind.empty() && titleLowercaser(info.titleUtf8).find(customLowerFind) != std::string::npos)
+                : ContainsCaseInsensitiveUtf8(info.titleUtf8, fallbackLowerFind);
+            if (!titleMatches) {
                 continue;
             }
             if (ftsPathIds.count(pathId) > 0) {

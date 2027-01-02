@@ -174,12 +174,117 @@ void TestEmptyAndNullEdgeCases() {
     assert(TreeSearchHelper::RunGlobalSearchQuery(nullptr, "   \t\n ", activeNotes).empty());
 }
 
+void TestUnicodeCaseFoldingAndCustomLowercaser() {
+    // Latin Extended-A: Ł/ł, Š/š, Č/č, Ő/ő, Ÿ/ÿ
+    assert(TreeSearchHelper::ContainsCaseInsensitiveUtf8("Łódź ŠČŐŸ", TreeSearchHelper::DecodeUtf8Lower("łódź ščőÿ")));
+    assert(TreeSearchHelper::ContainsCaseInsensitiveUtf8("łódź ščőÿ", TreeSearchHelper::DecodeUtf8Lower("ŁÓDŹ ŠČŐŸ")));
+
+    // Latin Extended-B: Pinyin caron letters Ǎ/ǎ, Ǒ/ǒ, Ǖ/ǖ and Ș/ș
+    assert(TreeSearchHelper::ContainsCaseInsensitiveUtf8("ǍǑǕ Știu", TreeSearchHelper::DecodeUtf8Lower("ǎǒǖ ș")));
+
+    // Capital Sharp S: U+1E9E 'ẞ' -> U+00DF 'ß'
+    assert(TreeSearchHelper::ContainsCaseInsensitiveUtf8("STRAẞE", TreeSearchHelper::DecodeUtf8Lower("straße")));
+    assert(TreeSearchHelper::ContainsCaseInsensitiveUtf8("straße", TreeSearchHelper::DecodeUtf8Lower("STRAẞE")));
+
+    // Fullwidth Latin: 'Ａ'-'Ｚ' -> 'ａ'-'ｚ'
+    assert(TreeSearchHelper::ContainsCaseInsensitiveUtf8("ＮＯＴＥＳ", TreeSearchHelper::DecodeUtf8Lower("ｎｏｔｅｓ")));
+    assert(TreeSearchHelper::ContainsCaseInsensitiveUtf8("ｎｏｔｅｓ", TreeSearchHelper::DecodeUtf8Lower("ＮＯＴＥＳ")));
+
+    // Greek accented & Cyrillic Ё
+    assert(TreeSearchHelper::ContainsCaseInsensitiveUtf8("ΆΛΦΑ ЁЖ", TreeSearchHelper::DecodeUtf8Lower("άλφα ёж")));
+
+    // Verify RunGlobalSearchQuery supports caller-provided lowercasing callback
+    ScopedDb holder;
+    InitFtsSchema(holder);
+    sqlite3* db = holder.db;
+
+    std::unordered_map<int, TreeSearchHelper::ActiveNoteInfo> activeNotes;
+    const auto note = InsertNote(db, "STRAẞE ＮＯＴＥ", "unrelated body");
+    activeNotes.emplace(note.pathId, note);
+
+    // 1. Default headless fallback matches broadened Unicode case folding
+    const auto fallbackHits = TreeSearchHelper::RunGlobalSearchQuery(db, "straße ｎｏｔｅ", activeNotes);
+    assert(fallbackHits.size() == 1);
+    assert(fallbackHits[0].pathId == note.pathId);
+
+    // 2. Caller-provided lowercaser callback overrides the fallback
+    int lowerCalls = 0;
+    auto customLower = [&](std::string_view input) -> std::string {
+        ++lowerCalls;
+        if (input == "CUSTOM_QUERY") {
+            return "matched_token";
+        }
+        if (input == note.titleUtf8) {
+            return "prefix matched_token suffix";
+        }
+        return std::string(input);
+    };
+    const auto callbackHits = TreeSearchHelper::RunGlobalSearchQuery(
+        db, "CUSTOM_QUERY", activeNotes, {}, nullptr, customLower);
+    assert(lowerCalls >= 2);
+    assert(callbackHits.size() == 1);
+    assert(callbackHits[0].pathId == note.pathId);
+}
+
+void TestMalformedUtf8Handling() {
+    // 1. Invalid continuation byte after 2-byte lead (0xC3 followed by ASCII 'A'):
+    //    must NOT consume 'A'; falls back byte-by-byte so "alpha" is still found.
+    const std::string bad2Byte = std::string("\xC3", 1) + "Alpha";
+    const std::u32string decoded2 = TreeSearchHelper::DecodeUtf8Lower(bad2Byte);
+    assert(decoded2.size() == 6);
+    assert(decoded2[0] == static_cast<char32_t>(0xC3));
+    assert(decoded2[1] == U'a');
+    assert(TreeSearchHelper::ContainsCaseInsensitiveUtf8(bad2Byte, TreeSearchHelper::DecodeUtf8Lower("alpha")));
+    // Raw invalid 0xC3 byte must not be case-folded into valid U+00E3 ('ã').
+    assert(!TreeSearchHelper::ContainsCaseInsensitiveUtf8(bad2Byte, TreeSearchHelper::DecodeUtf8Lower("ã")));
+
+    // 2. Invalid continuation byte inside 3-byte sequence (0xE2 0x82 followed by ASCII 'B'):
+    //    must fall back byte-by-byte so "beta" is preserved intact.
+    const std::string bad3Byte = std::string("\xE2\x82", 2) + "Beta";
+    assert(TreeSearchHelper::ContainsCaseInsensitiveUtf8(bad3Byte, TreeSearchHelper::DecodeUtf8Lower("beta")));
+
+    // 3. Overlong 2-byte encoding of '/' (0xC0 0xAF) and 'A' (0xC1 0x81):
+    //    must NOT decode to '/' or 'a'.
+    const std::string overlong2 = std::string("\xC0\xAF\xC1\x81", 4) + "Ok";
+    const std::u32string decodedOverlong2 = TreeSearchHelper::DecodeUtf8Lower(overlong2);
+    assert(decodedOverlong2.size() == 6);
+    assert(decodedOverlong2[0] == static_cast<char32_t>(0xC0));
+    assert(decodedOverlong2[1] == static_cast<char32_t>(0xAF));
+    assert(decodedOverlong2[2] == static_cast<char32_t>(0xC1));
+    assert(decodedOverlong2[3] == static_cast<char32_t>(0x81));
+    assert(decodedOverlong2[4] == U'o');
+    assert(decodedOverlong2[5] == U'k');
+    assert(!TreeSearchHelper::ContainsCaseInsensitiveUtf8(overlong2, TreeSearchHelper::DecodeUtf8Lower("/")));
+    assert(!TreeSearchHelper::ContainsCaseInsensitiveUtf8(overlong2, TreeSearchHelper::DecodeUtf8Lower("a")));
+    assert(TreeSearchHelper::ContainsCaseInsensitiveUtf8(overlong2, TreeSearchHelper::DecodeUtf8Lower("ok")));
+
+    // 4. Overlong 3-byte encoding (0xE0 0x80 0xAF) and UTF-16 surrogate (0xED 0xA0 0x80):
+    const std::string overlong3AndSurrogate = std::string("\xE0\x80\xAF\xED\xA0\x80", 6) + "Gamma";
+    const std::u32string decoded3 = TreeSearchHelper::DecodeUtf8Lower(overlong3AndSurrogate);
+    assert(decoded3.size() == 11);
+    assert(TreeSearchHelper::ContainsCaseInsensitiveUtf8(overlong3AndSurrogate, TreeSearchHelper::DecodeUtf8Lower("gamma")));
+
+    // 5. Overlong 4-byte encoding (0xF0 0x80 0x80 0xAF) and > U+10FFFF (0xF4 0x90 0x80 0x80):
+    const std::string invalid4Byte = std::string("\xF0\x80\x80\xAF\xF4\x90\x80\x80", 8) + "Delta";
+    const std::u32string decoded4 = TreeSearchHelper::DecodeUtf8Lower(invalid4Byte);
+    assert(decoded4.size() == 13);
+    assert(TreeSearchHelper::ContainsCaseInsensitiveUtf8(invalid4Byte, TreeSearchHelper::DecodeUtf8Lower("delta")));
+
+    // 6. Truncated multi-byte sequence at end of string
+    const std::string truncated = std::string("End") + std::string("\xE4\xB8", 2);
+    const std::u32string decodedTrunc = TreeSearchHelper::DecodeUtf8Lower(truncated);
+    assert(decodedTrunc.size() == 5);
+    assert(TreeSearchHelper::ContainsCaseInsensitiveUtf8(truncated, TreeSearchHelper::DecodeUtf8Lower("end")));
+}
+
 } // namespace
 
 int main() {
     TestFts5RankingAndTitleMerge();
     TestCjkSearchAndLargeTitleBatch();
     TestEmptyAndNullEdgeCases();
+    TestUnicodeCaseFoldingAndCustomLowercaser();
+    TestMalformedUtf8Handling();
     std::cout << "All TreeSearchHelper tests passed.\n";
     return 0;
 }

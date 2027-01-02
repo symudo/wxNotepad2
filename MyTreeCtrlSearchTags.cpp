@@ -61,13 +61,22 @@ void MyTreeCtrl::RunGlobalSearch(const wxString& findText){
         return WxStringToUtf8StdString(preview);
     };
 
+    auto lowerTitle = [](std::string_view titleUtf8) -> std::string {
+        if (titleUtf8.empty()) {
+            return {};
+        }
+        wxString titleStr = wxString::FromUTF8(titleUtf8.data(), titleUtf8.size());
+        return WxStringToUtf8StdString(titleStr.Lower());
+    };
+
     TreeSearchHelper::SearchDiagnostics diag;
     const auto merged = TreeSearchHelper::RunGlobalSearchQuery(
         db,
         WxStringToUtf8StdString(findText),
         activeNotes,
         formatPreview,
-        &diag);
+        &diag,
+        lowerTitle);
 
     if (!diag.ftsError.empty()) {
         _wxLogError("FTS search failed: %s", diag.ftsError.c_str());
