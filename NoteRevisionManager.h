@@ -1,5 +1,7 @@
 #pragma once
 
+#include "NoteLinkDb.h"
+
 #include <sqlite3.h>
 #include <algorithm>
 #include <chrono>
@@ -438,7 +440,7 @@ inline bool GetRevisionById(sqlite3* db, int64_t revisionId, NoteRevisionRecord&
 
 // Saves a pre-restore safety snapshot of currentContent/currentStyleData,
 // updates NOTES with the selected revision (triggering TRIGGER_NOTES_AU for FTS5 sync),
-// prunes according to retention limits, and commits atomically.
+// syncs NOTE_LINKS when present, prunes according to retention limits, and commits atomically.
 inline bool RestoreRevision(
     sqlite3* db,
     int noteId,
@@ -515,7 +517,17 @@ inline bool RestoreRevision(
         }
     }
 
-    // 4. Prune according to retention policy.
+    // 4. Sync outgoing NOTE_LINKS inside the same transaction when the table exists.
+    if (NoteLinkDb::TableExists(db, "NOTE_LINKS")) {
+        const int sourcePathId = NoteLinkDb::LookupPathIdForNoteId(db, noteId);
+        if (sourcePathId > 0) {
+            if (!NoteLinkDb::SyncOutgoingLinksInTxn(db, sourcePathId, target.content)) {
+                return rollbackAndFail();
+            }
+        }
+    }
+
+    // 5. Prune according to retention policy.
     if (!PruneRevisionsInTx(db, noteId, cfg, nowUtc)) {
         return rollbackAndFail();
     }

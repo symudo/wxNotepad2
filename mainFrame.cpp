@@ -2976,6 +2976,9 @@ void MainFrame::OnNoteHistory(wxCommandEvent& WXUNUSED(event)) {
         DecodeStyleBlob(restored.styleData.data(), restored.styleData.size(), restoredStyles);
     }
     m_scintilla->LoadContent(restoredText, noteState, restoredStyles);
+    if (m_findBar) {
+        m_findBar->OnDocumentChanged();
+    }
 
     if (m_tree && selItem.IsOk()) {
         auto selData = static_cast<MyTreeItemData*>(m_tree->GetItemData(selItem));
@@ -2988,6 +2991,7 @@ void MainFrame::OnNoteHistory(wxCommandEvent& WXUNUSED(event)) {
         }
     }
 
+    RefreshBacklinks();
     m_outlineNeedUpdate = true;
     RefreshOutlineChoice();
     m_scintilla->SetFocus();
