@@ -139,6 +139,10 @@ void MyTreeCtrl::HideRecent(){
     SetEvtHandlerEnabled(true);
     m_idToData.erase(RecentRootID);
     m_idToItem.erase(RecentRootID);
+    m_navHistory.RemoveIf([](const NavHistoryKey& key) {
+        return key.kind == NavHistoryKey::Kind::RecentSub ||
+            (key.kind == NavHistoryKey::Kind::PathOrRoot && key.id == RecentRootID);
+    });
 }
 
 void MyTreeCtrl::ShowTags(){
@@ -182,12 +186,17 @@ void MyTreeCtrl::HideTags(){
     SetEvtHandlerEnabled(true);
     m_idToData.erase(TagsRootID);
     m_idToItem.erase(TagsRootID);
+    m_navHistory.RemoveIf([](const NavHistoryKey& key) {
+        return key.kind == NavHistoryKey::Kind::Tag ||
+            (key.kind == NavHistoryKey::Kind::PathOrRoot && key.id == TagsRootID);
+    });
 }
 
 void MyTreeCtrl::Initialization(){
     sqlite3* db = GetMyAppInstance()->db;
     AdvanceSelectionGeneration();
     DeleteAllItems();
+    m_navHistory.Clear();
     //初始化文件夹和回收站
     MyTreeItemData* hiddenRootData = new MyTreeItemData(HiddenRootID, 0, "HiddenROOT", 0, TreeIcon::ICON_DEFAULT_FOLDER, -1, true, false, false);
     MyTreeItemData* folderRootData = new MyTreeItemData(FolderRootID, HiddenRootID, L"全部", 0, TreeIcon::ICON_DEFAULT_FOLDER, -1, true, false, false);
@@ -377,8 +386,8 @@ void MyTreeCtrl::Initialization(){
     } else{
         m_currentItem = m_idToItem[FolderRootID];
     }
-    if (m_currentItem.IsOk()){
-        m_navHistory.Record(m_currentItem);
+    if (auto key = MakeHistoryKey(m_currentItem); key.has_value()){
+        m_navHistory.Record(*key);
     }
 
 }
@@ -1379,6 +1388,12 @@ void MyTreeCtrl::DeleteTrashedItemWithConfirm(wxTreeItemId item){
         m_idToItem.erase(id);
         m_idToData.erase(id);
     }
+    if (!deletedIds.empty()){
+        std::unordered_set<int> deletedSet(deletedIds.begin(), deletedIds.end());
+        m_navHistory.RemoveIf([&deletedSet](const NavHistoryKey& key) {
+            return key.kind == NavHistoryKey::Kind::PathOrRoot && deletedSet.count(key.id) > 0;
+        });
+    }
     for (auto& [sibData, newOrder] : updatedSiblingOrders){
         sibData->SetNodeOrder(newOrder);
     }
@@ -1427,6 +1442,7 @@ void MyTreeCtrl::RemoveTagWithConfirm(wxTreeItemId item){
         return;
     }
     m_TagsList.erase(tagID);
+    m_navHistory.Remove(NavHistoryKey{ NavHistoryKey::Kind::Tag, tagID });
     AdvanceSelectionGeneration();
     Delete(item);
 }
@@ -1504,7 +1520,9 @@ void MyTreeCtrl::OnSelChanged(wxTreeEvent& event){
     auto itemData = static_cast<MyTreeItemData*>(GetItemData(currentItem));
     int itemType = GetTreeItemType(currentItem);
     if (!m_navigatingHistory && currentItem.IsOk() && itemType != ErrorTypeID && itemType != HiddenRootID){
-        m_navHistory.Record(currentItem);
+        if (auto key = MakeHistoryKey(currentItem, itemType); key.has_value()){
+            m_navHistory.Record(*key);
+        }
     }
     sqlite3* db = GetMyAppInstance()->db;
 
@@ -2285,6 +2303,7 @@ void MyTreeCtrl::CloseGlobalSearch(){
         m_idToData.erase(SearchRootID);
         m_idToItem.erase(SearchRootID);
     }
+    m_navHistory.Remove(NavHistoryKey{ NavHistoryKey::Kind::PathOrRoot, SearchRootID });
 }
 
 void MyTreeCtrl::SelectFolderRoot(){
@@ -2843,6 +2862,12 @@ void MyTreeCtrl::OnEmptyRecycleBin(wxCommandEvent& event){
         m_idToItem.erase(id);
         m_idToData.erase(id);
     }
+    if (!itemsToDelete.empty()){
+        std::unordered_set<int> deletedSet(itemsToDelete.begin(), itemsToDelete.end());
+        m_navHistory.RemoveIf([&deletedSet](const NavHistoryKey& key) {
+            return key.kind == NavHistoryKey::Kind::PathOrRoot && deletedSet.count(key.id) > 0;
+        });
+    }
     m_pendingTrashChildren.clear();
     m_trashLoaded = true;
     AdvanceSelectionGeneration();
@@ -3195,6 +3220,12 @@ void MyTreeCtrl::OnImportNote(wxCommandEvent& event){
             m_idToData.erase(*it);
         }
         SetEvtHandlerEnabled(true);
+        if (!createdIds.empty()){
+            std::unordered_set<int> deletedSet(createdIds.begin(), createdIds.end());
+            m_navHistory.RemoveIf([&deletedSet](const NavHistoryKey& key) {
+                return key.kind == NavHistoryKey::Kind::PathOrRoot && deletedSet.count(key.id) > 0;
+            });
+        }
         _wxLogMessage(L"导入中断，已回滚更改。");
     }
     Thaw();
@@ -3656,6 +3687,12 @@ void MyTreeCtrl::RecursiveImportFolder(const wxTreeItemId& root, const wxString&
             m_idToData.erase(*it);
         }
         SetEvtHandlerEnabled(true);
+        if (!createdIds.empty()){
+            std::unordered_set<int> deletedSet(createdIds.begin(), createdIds.end());
+            m_navHistory.RemoveIf([&deletedSet](const NavHistoryKey& key) {
+                return key.kind == NavHistoryKey::Kind::PathOrRoot && deletedSet.count(key.id) > 0;
+            });
+        }
         _wxLogMessage(L"导入文件夹中断，已回滚更改。");
     }
     Thaw();
@@ -3730,7 +3767,111 @@ bool MyTreeCtrl::IsTreeItemAlive(const wxTreeItemId& target) const{
     return false;
 }
 
-bool MyTreeCtrl::SelectHistoryTarget(const wxTreeItemId& target){
+std::optional<MyTreeCtrl::NavHistoryKey> MyTreeCtrl::MakeHistoryKey(const wxTreeItemId& item){
+    if (!item.IsOk()){
+        return std::nullopt;
+    }
+    return MakeHistoryKey(item, GetTreeItemType(item));
+}
+
+std::optional<MyTreeCtrl::NavHistoryKey> MyTreeCtrl::MakeHistoryKey(const wxTreeItemId& item, int itemType) const{
+    if (!item.IsOk() || itemType == ErrorTypeID || itemType == HiddenRootID){
+        return std::nullopt;
+    }
+    switch (itemType){
+    case FolderRootID:
+    case TrashRootID:
+    case TagsRootID:
+    case RecentRootID:
+    case SearchRootID:
+    case WebCollectionRootID:
+        return NavHistoryKey{ NavHistoryKey::Kind::PathOrRoot, itemType };
+    case RecentCreatedID:
+    case RecentModifiedID:
+    case RecentAccessedID:
+        return NavHistoryKey{ NavHistoryKey::Kind::RecentSub, itemType };
+    case TagItemID: {
+        auto* itemData = static_cast<MyTreeItemData*>(GetItemData(item));
+        if (!itemData || itemData->GetID() <= 0){
+            return std::nullopt;
+        }
+        return NavHistoryKey{ NavHistoryKey::Kind::Tag, itemData->GetID() };
+    }
+    case FolderItemID:
+    case TrashItemID:
+    case WebCollectionItemID: {
+        auto* itemData = static_cast<MyTreeItemData*>(GetItemData(item));
+        if (!itemData || itemData->GetID() <= 0){
+            return std::nullopt;
+        }
+        return NavHistoryKey{ NavHistoryKey::Kind::PathOrRoot, itemData->GetID() };
+    }
+    default:
+        return std::nullopt;
+    }
+}
+
+bool MyTreeCtrl::IsHistoryKeyAlive(const NavHistoryKey& key) const{
+    switch (key.kind){
+    case NavHistoryKey::Kind::PathOrRoot: {
+        auto it = m_idToItem.find(key.id);
+        return it != m_idToItem.end() && it->second.IsOk();
+    }
+    case NavHistoryKey::Kind::Tag: {
+        auto rootIt = m_idToItem.find(TagsRootID);
+        return rootIt != m_idToItem.end() && rootIt->second.IsOk() && m_TagsList.find(key.id) != m_TagsList.end();
+    }
+    case NavHistoryKey::Kind::RecentSub: {
+        auto rootIt = m_idToItem.find(RecentRootID);
+        return rootIt != m_idToItem.end() && rootIt->second.IsOk();
+    }
+    }
+    return false;
+}
+
+wxTreeItemId MyTreeCtrl::ResolveHistoryKeyToItem(const NavHistoryKey& key) const{
+    switch (key.kind){
+    case NavHistoryKey::Kind::PathOrRoot: {
+        auto it = m_idToItem.find(key.id);
+        if (it != m_idToItem.end() && it->second.IsOk()){
+            return it->second;
+        }
+        return wxTreeItemId();
+    }
+    case NavHistoryKey::Kind::Tag: {
+        auto rootIt = m_idToItem.find(TagsRootID);
+        if (rootIt == m_idToItem.end() || !rootIt->second.IsOk() || m_TagsList.find(key.id) == m_TagsList.end()){
+            return wxTreeItemId();
+        }
+        wxTreeItemIdValue cookie;
+        for (wxTreeItemId ch = GetFirstChild(rootIt->second, cookie); ch.IsOk(); ch = GetNextChild(rootIt->second, cookie)){
+            auto* data = static_cast<MyTreeItemData*>(GetItemData(ch));
+            if (data && data->GetID() == key.id){
+                return ch;
+            }
+        }
+        return wxTreeItemId();
+    }
+    case NavHistoryKey::Kind::RecentSub: {
+        auto rootIt = m_idToItem.find(RecentRootID);
+        if (rootIt == m_idToItem.end() || !rootIt->second.IsOk()){
+            return wxTreeItemId();
+        }
+        wxTreeItemIdValue cookie;
+        for (wxTreeItemId ch = GetFirstChild(rootIt->second, cookie); ch.IsOk(); ch = GetNextChild(rootIt->second, cookie)){
+            auto* data = static_cast<MyTreeItemData*>(GetItemData(ch));
+            if (data && data->GetID() == key.id){
+                return ch;
+            }
+        }
+        return wxTreeItemId();
+    }
+    }
+    return wxTreeItemId();
+}
+
+bool MyTreeCtrl::SelectHistoryTarget(const NavHistoryKey& key){
+    const wxTreeItemId target = ResolveHistoryKeyToItem(key);
     if (!target.IsOk()){
         return false;
     }
@@ -3748,32 +3889,32 @@ bool MyTreeCtrl::SelectHistoryTarget(const wxTreeItemId& target){
 }
 
 bool MyTreeCtrl::SelectPrevItem(){
-    auto isAlive = [this](const wxTreeItemId& item) {
-        return IsTreeItemAlive(item);
+    auto isAlive = [this](const NavHistoryKey& key) {
+        return IsHistoryKeyAlive(key);
     };
-    return m_navHistory.NavigateBack(isAlive, [this](const wxTreeItemId& target) {
+    return m_navHistory.NavigateBack(isAlive, [this](const NavHistoryKey& target) {
         return SelectHistoryTarget(target);
     });
 }
 
 bool MyTreeCtrl::SelectNextItem(){
-    auto isAlive = [this](const wxTreeItemId& item) {
-        return IsTreeItemAlive(item);
+    auto isAlive = [this](const NavHistoryKey& key) {
+        return IsHistoryKeyAlive(key);
     };
-    return m_navHistory.NavigateForward(isAlive, [this](const wxTreeItemId& target) {
+    return m_navHistory.NavigateForward(isAlive, [this](const NavHistoryKey& target) {
         return SelectHistoryTarget(target);
     });
 }
 
 bool MyTreeCtrl::CanSelectPrevItem(){
-    return m_navHistory.CanGoBack([this](const wxTreeItemId& item) {
-        return IsTreeItemAlive(item);
+    return m_navHistory.CanGoBack([this](const NavHistoryKey& key) {
+        return IsHistoryKeyAlive(key);
     });
 }
 
 bool MyTreeCtrl::CanSelectNextItem(){
-    return m_navHistory.CanGoForward([this](const wxTreeItemId& item) {
-        return IsTreeItemAlive(item);
+    return m_navHistory.CanGoForward([this](const NavHistoryKey& key) {
+        return IsHistoryKeyAlive(key);
     });
 }
 

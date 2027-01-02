@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <vector>
@@ -20,6 +21,7 @@ public:
     void Clear() {
         m_entries.clear();
         m_cursor = kNoCursor;
+        ++m_version;
     }
 
     bool Empty() const noexcept {
@@ -70,6 +72,61 @@ public:
                 m_entries.begin() + static_cast<std::ptrdiff_t>(overflow));
             m_cursor = (m_cursor >= overflow) ? (m_cursor - overflow) : 0;
         }
+        ++m_version;
+    }
+
+    // Removes all entries matching pred, collapses any adjacent duplicates created
+    // by removal, and keeps m_cursor valid. Returns the number of matching entries removed.
+    template <typename Pred>
+    size_t RemoveIf(Pred&& pred) {
+        if (m_entries.empty()) {
+            return 0;
+        }
+        std::vector<T> kept;
+        kept.reserve(m_entries.size());
+        size_t newCursor = kNoCursor;
+        size_t removedCount = 0;
+
+        for (size_t i = 0; i < m_entries.size(); ++i) {
+            if (pred(m_entries[i])) {
+                ++removedCount;
+                continue;
+            }
+            const bool isOldCursor = (i == m_cursor);
+            if (!kept.empty() && kept.back() == m_entries[i]) {
+                if (isOldCursor) {
+                    newCursor = kept.size() - 1;
+                }
+                continue;
+            }
+            if (isOldCursor) {
+                newCursor = kept.size();
+            } else if (newCursor == kNoCursor && m_cursor != kNoCursor && i > m_cursor) {
+                newCursor = kept.empty() ? 0 : (kept.size() - 1);
+            }
+            kept.push_back(m_entries[i]);
+        }
+
+        if (removedCount == 0 && kept.size() == m_entries.size()) {
+            return 0;
+        }
+
+        if (kept.empty()) {
+            m_entries.clear();
+            m_cursor = kNoCursor;
+        } else {
+            if (newCursor == kNoCursor || newCursor >= kept.size()) {
+                newCursor = kept.size() - 1;
+            }
+            m_entries = std::move(kept);
+            m_cursor = newCursor;
+        }
+        ++m_version;
+        return removedCount;
+    }
+
+    size_t Remove(const T& entry) {
+        return RemoveIf([&entry](const T& item) { return item == entry; });
     }
 
     template <typename IsAliveFn>
@@ -107,7 +164,7 @@ public:
             return std::nullopt;
         }
         CommitBack(*candidate);
-        return m_entries[m_cursor];
+        return Current();
     }
 
     template <typename IsAliveFn>
@@ -117,11 +174,12 @@ public:
             return std::nullopt;
         }
         CommitForward(*candidate);
-        return m_entries[m_cursor];
+        return Current();
     }
 
     // Attempts to navigate backward by invoking selectFn(target).
-    // Only moves the cursor if selectFn returns true (e.g. not vetoed).
+    // Only moves the cursor if selectFn returns true (e.g. not vetoed) and no
+    // re-entrant mutation invalidated the pre-computed candidate during selectFn.
     template <typename IsAliveFn, typename SelectFn>
     bool NavigateBack(IsAliveFn&& isAlive, SelectFn&& selectFn) {
         const auto candidate = FindPreviousAlive(isAlive);
@@ -129,15 +187,19 @@ public:
             return false;
         }
         const T target = m_entries[candidate->index];
+        const uint64_t versionBeforeSelect = m_version;
         if (!selectFn(target)) {
             return false;
         }
-        CommitBack(*candidate);
+        if (m_version == versionBeforeSelect) {
+            CommitBack(*candidate);
+        }
         return true;
     }
 
     // Attempts to navigate forward by invoking selectFn(target).
-    // Only moves the cursor if selectFn returns true (e.g. not vetoed).
+    // Only moves the cursor if selectFn returns true (e.g. not vetoed) and no
+    // re-entrant mutation invalidated the pre-computed candidate during selectFn.
     template <typename IsAliveFn, typename SelectFn>
     bool NavigateForward(IsAliveFn&& isAlive, SelectFn&& selectFn) {
         const auto candidate = FindNextAlive(isAlive);
@@ -145,10 +207,13 @@ public:
             return false;
         }
         const T target = m_entries[candidate->index];
+        const uint64_t versionBeforeSelect = m_version;
         if (!selectFn(target)) {
             return false;
         }
-        CommitForward(*candidate);
+        if (m_version == versionBeforeSelect) {
+            CommitForward(*candidate);
+        }
         return true;
     }
 
@@ -169,6 +234,7 @@ private:
             if (!isAlive(m_entries[idx]) || (cursorAlive && m_entries[idx] == m_entries[m_cursor])) {
                 m_entries.erase(m_entries.begin() + static_cast<std::ptrdiff_t>(idx));
                 --m_cursor;
+                ++m_version;
                 continue;
             }
             return Candidate{ idx, cursorAlive };
@@ -186,6 +252,7 @@ private:
             const size_t idx = m_cursor + 1;
             if (!isAlive(m_entries[idx]) || (cursorAlive && m_entries[idx] == m_entries[m_cursor])) {
                 m_entries.erase(m_entries.begin() + static_cast<std::ptrdiff_t>(idx));
+                ++m_version;
                 continue;
             }
             return Candidate{ idx, cursorAlive };
@@ -194,22 +261,40 @@ private:
     }
 
     void CommitBack(const Candidate& candidate) {
+        if (m_entries.empty() || m_cursor >= m_entries.size() || candidate.index >= m_entries.size()) {
+            return;
+        }
         if (!candidate.cursorAlive) {
             m_entries.erase(m_entries.begin() + static_cast<std::ptrdiff_t>(m_cursor));
         }
-        m_cursor = candidate.index;
+        if (candidate.index < m_entries.size()) {
+            m_cursor = candidate.index;
+        } else if (!m_entries.empty()) {
+            m_cursor = m_entries.size() - 1;
+        } else {
+            m_cursor = kNoCursor;
+        }
+        ++m_version;
     }
 
     void CommitForward(const Candidate& candidate) {
+        if (m_entries.empty() || m_cursor >= m_entries.size() || candidate.index >= m_entries.size()) {
+            return;
+        }
         if (!candidate.cursorAlive) {
             m_entries.erase(m_entries.begin() + static_cast<std::ptrdiff_t>(m_cursor));
             // candidate.index was m_cursor + 1, which shifted down to m_cursor.
+            if (m_cursor >= m_entries.size()) {
+                m_cursor = m_entries.empty() ? kNoCursor : (m_entries.size() - 1);
+            }
         } else {
             m_cursor = candidate.index;
         }
+        ++m_version;
     }
 
     std::vector<T> m_entries;
     size_t m_cursor = kNoCursor;
     size_t m_maxEntries = kDefaultMaxEntries;
+    uint64_t m_version = 0;
 };

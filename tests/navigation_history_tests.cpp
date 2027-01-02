@@ -331,6 +331,131 @@ void TestVetoedSelectionLeavesCursorUnchanged() {
     EXPECT_EQ(*history.Current(), 3);
 }
 
+void TestRemoveAndRemoveIf() {
+    auto alwaysAlive = [](int) { return true; };
+
+    // Removing entries collapses adjacent duplicates and preserves cursor
+    NavigationHistory<int> history;
+    history.Record(3);
+    history.Record(1);
+    history.Record(2);
+    history.Record(1);
+    EXPECT_EQ(history.Remove(2), 1u);
+    EXPECT_EQ(history.Size(), 2u); // [3, 1]
+    EXPECT_EQ(*history.Current(), 1);
+    EXPECT_TRUE(history.CanGoBack(alwaysAlive));
+    EXPECT_FALSE(history.CanGoForward(alwaysAlive));
+    EXPECT_EQ(*history.GoBack(alwaysAlive), 3);
+
+    // Removing non-existent entry is a no-op
+    EXPECT_EQ(history.Remove(999), 0u);
+    EXPECT_EQ(history.Size(), 2u);
+    EXPECT_EQ(*history.Current(), 3);
+
+    // Removing the cursor entry keeps remaining entries valid
+    NavigationHistory<int> cursorRemoved;
+    cursorRemoved.Record(10);
+    cursorRemoved.Record(20);
+    cursorRemoved.Record(30);
+    EXPECT_EQ(*cursorRemoved.GoBack(alwaysAlive), 20);
+    EXPECT_EQ(cursorRemoved.Remove(20), 1u);
+    EXPECT_EQ(cursorRemoved.Size(), 2u); // [10, 30]
+    EXPECT_EQ(*cursorRemoved.Current(), 10);
+    EXPECT_FALSE(cursorRemoved.CanGoBack(alwaysAlive));
+    EXPECT_TRUE(cursorRemoved.CanGoForward(alwaysAlive));
+    EXPECT_EQ(*cursorRemoved.GoForward(alwaysAlive), 30);
+
+    // RemoveIf emptying the entire stack resets cursor
+    EXPECT_EQ(cursorRemoved.RemoveIf([](int) { return true; }), 2u);
+    EXPECT_TRUE(cursorRemoved.Empty());
+    EXPECT_FALSE(cursorRemoved.Current().has_value());
+    EXPECT_FALSE(cursorRemoved.CanGoBack(alwaysAlive));
+    EXPECT_FALSE(cursorRemoved.CanGoForward(alwaysAlive));
+}
+
+void TestReentrancySafetyInNavigateBackAndForward() {
+    auto alwaysAlive = [](int) { return true; };
+
+    // Case 1: selectFn calls Clear() during NavigateBack
+    {
+        NavigationHistory<int> history;
+        history.Record(1);
+        history.Record(2);
+        history.Record(3);
+
+        EXPECT_TRUE(history.NavigateBack(alwaysAlive, [&](int target) {
+            EXPECT_EQ(target, 2);
+            history.Clear();
+            return true;
+        }));
+        EXPECT_TRUE(history.Empty());
+        EXPECT_FALSE(history.Current().has_value());
+        EXPECT_EQ(history.Cursor(), NavigationHistory<int>::kNoCursor);
+    }
+
+    // Case 2: selectFn calls Record() during NavigateBack with dead cursor
+    {
+        std::unordered_set<int> alive{ 1, 2, 3 };
+        auto isAlive = [&alive](int id) { return alive.count(id) > 0; };
+
+        NavigationHistory<int> history;
+        history.Record(1);
+        history.Record(2);
+        history.Record(3);
+        alive.erase(3); // dead cursor so CommitBack would erase at old m_cursor if unguarded
+
+        EXPECT_TRUE(history.NavigateBack(isAlive, [&](int target) {
+            EXPECT_EQ(target, 2);
+            history.Clear();
+            history.Record(99);
+            return true;
+        }));
+        EXPECT_EQ(history.Size(), 1u);
+        EXPECT_EQ(*history.Current(), 99);
+    }
+
+    // Case 3: selectFn calls Clear() during NavigateForward with dead cursor
+    {
+        std::unordered_set<int> alive{ 1, 2, 3 };
+        auto isAlive = [&alive](int id) { return alive.count(id) > 0; };
+
+        NavigationHistory<int> history;
+        history.Record(1);
+        history.Record(2);
+        history.Record(3);
+        EXPECT_EQ(*history.GoBack(isAlive), 2);
+        alive.erase(2); // dead cursor
+
+        EXPECT_TRUE(history.NavigateForward(isAlive, [&](int target) {
+            EXPECT_EQ(target, 3);
+            history.Clear();
+            return true;
+        }));
+        EXPECT_TRUE(history.Empty());
+        EXPECT_FALSE(history.Current().has_value());
+    }
+
+    // Case 4: selectFn calls Remove() shrinking history during NavigateForward
+    {
+        NavigationHistory<int> history;
+        history.Record(1);
+        history.Record(2);
+        history.Record(3);
+        history.Record(4);
+        EXPECT_EQ(*history.GoBack(alwaysAlive), 3);
+        EXPECT_EQ(*history.GoBack(alwaysAlive), 2);
+
+        EXPECT_TRUE(history.NavigateForward(alwaysAlive, [&](int target) {
+            EXPECT_EQ(target, 3);
+            history.Remove(3);
+            history.Remove(4);
+            return true;
+        }));
+        EXPECT_EQ(history.Size(), 2u); // [1, 2]
+        EXPECT_EQ(*history.Current(), 2);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -343,6 +468,8 @@ int main() {
     TestDeadEntryPruningCollapsesAdjacentDuplicates();
     TestDeadCursorEntryNavigation();
     TestVetoedSelectionLeavesCursorUnchanged();
+    TestRemoveAndRemoveIf();
+    TestReentrancySafetyInNavigateBackAndForward();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " test assertion(s) failed.\n";

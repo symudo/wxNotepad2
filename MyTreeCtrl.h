@@ -5,6 +5,7 @@
 #include <wx/bmpbndl.h>
 #include <wx/vector.h>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -181,8 +182,20 @@ private:
     wxTreeItemId m_hiddenRoot;
     wxTreeItemId m_currentItem;	//当前节点
     wxTreeItemId m_contextMenuTarget;	//卡片右键菜单目标节点（不切换树选中项）
+    struct NavHistoryKey {
+        enum class Kind : uint8_t {
+            PathOrRoot = 0,
+            Tag = 1,
+            RecentSub = 2,
+        };
+        Kind kind = Kind::PathOrRoot;
+        int id = 0;
+
+        bool operator==(const NavHistoryKey& other) const noexcept = default;
+    };
+
     wxTreeItemId m_draggedItem;	//拖动节点
-    NavigationHistory<wxTreeItemId> m_navHistory;
+    NavigationHistory<NavHistoryKey> m_navHistory;
     bool m_navigatingHistory = false;
     std::unordered_map<int, MyTreeItemData*> m_idToData;
     int m_IconCache[12][8] = { 0 };
@@ -213,7 +226,11 @@ private:
     //事件辅助，非数据库操作
     inline bool IsTreeItemDescendant(wxTreeItemId parent, wxTreeItemId child);
     bool IsTreeItemAlive(const wxTreeItemId& target) const;
-    bool SelectHistoryTarget(const wxTreeItemId& target);
+    std::optional<NavHistoryKey> MakeHistoryKey(const wxTreeItemId& item);
+    std::optional<NavHistoryKey> MakeHistoryKey(const wxTreeItemId& item, int itemType) const;
+    bool IsHistoryKeyAlive(const NavHistoryKey& key) const;
+    wxTreeItemId ResolveHistoryKeyToItem(const NavHistoryKey& key) const;
+    bool SelectHistoryTarget(const NavHistoryKey& key);
     wxTreeItemId ResolveCardTargetItem(int nodeId);
     wxTreeItemId GetMenuActionTarget() const;
     void ShowItemContextMenu(const wxTreeItemId& clickedItem, const wxPoint& popupPos, bool selectItem = true);
